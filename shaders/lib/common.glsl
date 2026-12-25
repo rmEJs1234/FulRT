@@ -10,6 +10,7 @@
 #define CLOUDS
 #define LIGHT_SHAFTS
 #define WIND 1.0 // [0.0 0.5 1.0 1.5 2.0]
+#define MOTION_BLUR 0.5 // [0.0 0.25 0.5 0.75 1.0]
 #define BLOOM 0.18 // [0.0 0.04 0.08 0.12 0.18 0.26]
 
 const ivec3 VOL = ivec3(256, 128, 256);

@@ -33,7 +33,11 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis) {
     vec3 through = vec3(1.0);
     for (int b = 0; b < RT_BOUNCES; b++) {
         vec3 dir = cosineDir(n);
-        Hit h = trace(o, dir, 1e9, ivec3(-1), true);
+        if (b > 0) { // every other later bounce is enough, counted double
+            if (rand() < 0.5) break;
+            through *= 2.0;
+        }
+        Hit h = trace(o, dir, 64.0, ivec3(-1), true);
         if (!h.hit) {
             total += through * skyRadiance(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis;
             break;
@@ -48,7 +52,7 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis) {
         n = h.normal;
         // Sunlit things light up what is next to them, stronger and more colourful than real
         vec3 tint = max(mix(vec3(lum(albedo)), albedo, 1.8), 0.0) / max(albedo, vec3(0.004));
-        total += through * (sampleSun(o, n) * skyVis * BOUNCE_LIGHT * min(tint, vec3(1.8)) + sampleLights(o, n));
+        total += through * ((skyVis > 0.0 ? sampleSun(o, n) * skyVis * BOUNCE_LIGHT * min(tint, vec3(1.8)) : vec3(0.0)) + sampleLights(o, n));
     }
     return min(total, vec3(12.0));
 }

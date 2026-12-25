@@ -5,6 +5,7 @@
 #include "/lib/sky.glsl"
 #include "/lib/water.glsl"
 #include "/lib/mob_shadow.glsl"
+#include "/lib/room.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
@@ -64,7 +65,8 @@ vec3 waterShafts(vec3 dir, float dist) {
 // The same for air. A few samples a frame are far too noisy for a thin beam, so they are averaged over the last 48
 // frames, each frame continuing one evenly spread sequence instead of drawing new random numbers.
 vec4 airShafts(vec3 dir, float dist) {
-    float dust = roomDust(), c = dot(dir, lightDir());
+    // Air in rooms and caves is dusty, so sun coming through a hole shows as a beam
+    float dust = closedIn, c = dot(dir, lightDir());
     int n = dust > 0.0 ? 8 : 1;
     float reach = min(dist, dust > 0.0 ? 48.0 : 96.0);
     float open = (min(phase(c, 0.65), 4.0) + 0.15) * mix(0.0003, 0.0005, smoothstep(0.45, 0.05, abs(sunDir().y)));
@@ -87,7 +89,7 @@ vec4 airShafts(vec3 dir, float dist) {
             // Only air under a roof is dusty. Looking up away from the sun sees that roof even from right below the hole
             vec3 l = lightDir();
             Hit roof = trace(o, normalize(vec3(-l.x, max(abs(l.y), 0.5), -l.z)), 1e9, ivec3(-1), true);
-            if (roof.hit) air += closed * min(t * 0.25, 1.0) * exp(-t * 0.03 - length(roof.pos - o) * 0.10); // no glare from a beam right at the eye
+            if (roof.hit && !isLeafBlock(roof)) air += closed * min(t * 0.25, 1.0) * exp(-t * 0.03 - length(roof.pos - o) * 0.10); // no glare from a beam right at the eye
         }
         air *= cloudShadow(p) * w * reach;
         sum += air;

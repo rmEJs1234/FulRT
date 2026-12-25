@@ -83,6 +83,4 @@ float waterFresnel(float c, bool fromBelow) {
     }
     return WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - c, 5.0);
 }
-// Air in rooms and caves is dusty, so sun coming through a hole shows as a beam
-float roomDust() { return 1.0 - smoothstep(0.80, 1.0, clamp(float(eyeBrightnessSmooth.y) / 240.0, 0.0, 1.0)); }
 float eyeSkyLight() { return clamp(float(eyeBrightnessSmooth.y) / 240.0, 0.0, 1.0); }

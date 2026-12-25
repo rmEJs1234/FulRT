@@ -11,7 +11,7 @@ layout(r32ui) uniform uimage3D headImg;
 layout(r32ui) uniform uimage3D uvSideImg;
 layout(r32ui) uniform uimage3D uvTopImg;
 layout(r32ui) writeonly uniform uimage3D brickImg;
-layout(std430, binding = 0) buffer LightList { uint lightCount; uint triCount; uint nodeCount; uint unused; uint lights[]; };
+layout(std430, binding = 0) buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
 layout(std430, binding = 2) writeonly buffer Triangles { uint tris[]; };
 layout(std430, binding = 3) writeonly buffer Nodes { uint nodes[]; };
 uniform sampler2D gtexture;
@@ -148,7 +148,7 @@ void main() {
 
     if (!inVolume(cell)) return;
     // Max keeps the result independent of draw order
-    uint prev = imageAtomicMax(voxelImg, cell, word);
+    uint prev = imageAtomicMax(voxelImg, cell, word | (id == 40 ? 1u << 31 : 0u)); // leaves are marked, see isLeafBlock
     if (listed && ((prev >> 30) & 1u) == 0u) {
         uint slot = atomicAdd(lightCount, 1u);
         if (slot < MAX_LIGHTS) {

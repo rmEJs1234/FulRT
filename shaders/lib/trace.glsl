@@ -99,6 +99,7 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipMobs) {
     return h;
 }
 
+bool isLeafBlock(Hit h) { return h.texel.x >= 0 && (h.data >> 31) != 0u; }
 vec3 hitAlbedo(Hit h) {
     if (h.texel.x < 0) return voxelColor(h.data);
     vec3 c = toLinear(texelFetch(atlasTex, h.texel, 0).rgb);

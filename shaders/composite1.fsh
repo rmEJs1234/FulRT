@@ -3,6 +3,7 @@
 #include "/lib/common.glsl"
 #include "/lib/sky.glsl"
 #include "/lib/water.glsl"
+#include "/lib/room.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
@@ -132,7 +133,7 @@ void main() {
     else if (isEyeInWater == 0 && hasSkylight && depth >= 0.56 && depth < 1.0) // rain hides the distance
         color = mix(skyRadiance(vec3(pos.x, max(pos.y, 0.0), pos.z) / dist), color, exp(-dist * 0.005 * rainStrength * smoothstep(0.1, 0.8, eyeSkyLight())));
 #ifdef LIGHT_SHAFTS
-    if (isEyeInWater == 0) color += readLow(colortex11, depthtex0, px, depth, roomDust() > 0.0 ? 2 : 1, true).r * lightRadiance();
+    if (isEyeInWater == 0) color += readLow(colortex11, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true).r * lightRadiance();
     else color += readLow(colortex11, depthtex0, px, depth, 1, false).rgb;
 #endif
     if (isEyeInWater == 2) color = mix(vec3(1.2, 0.25, 0.03), color, exp(-dist * 1.5));
