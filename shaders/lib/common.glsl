@@ -2,7 +2,7 @@
 #define TAA
 #define RT_SPP 1 // [1 2 4 8]
 #define RT_BOUNCES 2 // [1 2 3 4]
-#define LIGHT_STRENGTH 7.0 // [2.0 3.5 5.0 7.0 10.0]
+#define LIGHT_STRENGTH 10.0 // [2.0 3.5 5.0 7.0 10.0]
 #define BOUNCE_LIGHT 3.0 // [1.0 1.6 2.2 3.0 4.0]
 #define SUN_SOFTNESS 0.010 // [0.002 0.005 0.010 0.020 0.040]
 #define EXPOSURE 1.0 // [0.5 0.7 0.85 1.0 1.2 1.5 2.0]
@@ -81,6 +81,12 @@ vec3 voxelColor(uint v) {
     return toLinear(vec3((v >> 16) & 255u, (v >> 8) & 255u, v & 255u) / 255.0);
 }
 
+// Colour of the light a lamp gives off. Yellow lamps shine orange, their textures are paler than fire
+vec3 lampColor(uint v) {
+    vec3 c = voxelColor(v);
+    return c * mix(vec3(1.0), vec3(1.30, 0.82, 0.62), clamp((c.r - c.b) / max(c.r, 0.01), 0.0, 1.0));
+}
+
 vec2 rtSignNotZero(vec2 v) { return vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0); }
 vec2 encodeNormal(vec3 n) {
     n /= abs(n.x) + abs(n.y) + abs(n.z);
@@ -140,8 +146,9 @@ vec3 lightDir() { return normalize(mat3(gbufferModelViewInverse) * shadowLightPo
 vec3 lightRadiance() {
     if (!hasSkylight) return vec3(0.0);
     float s = sunDir().y;
-    vec3 day = mix(vec3(2.0, 0.84, 0.29), vec3(2.7, 2.4, 2.05), smoothstep(0.0, 0.42, s));
-    vec3 c = s > 0.0 ? day : vec3(0.05, 0.08, 0.14);
+    vec3 day = mix(vec3(2.5, 1.05, 0.32), vec3(2.9, 2.38, 1.80), smoothstep(0.0, 0.42, s));
+    vec3 c = s > 0.0 ? day : vec3(0.085, 0.115, 0.22);
+    c = mix(c, vec3(0.88, 1.00, 1.20) * lum(c), rainStrength * 0.9);
     return c * smoothstep(0.0, 0.1, abs(s)) * (1.0 - 0.9 * rainStrength);
 }
 
@@ -149,23 +156,31 @@ vec3 skyRadiance(vec3 d) {
     if (!hasSkylight) return toLinear(fogColor) * 0.6 + 0.03;
     vec3 sun = sunDir();
     float day = smoothstep(-0.12, 0.25, sun.y);
-    vec3 zenith = mix(vec3(0.004, 0.007, 0.017), vec3(0.12, 0.28, 0.70), day);
-    vec3 horizon = mix(vec3(0.010, 0.015, 0.028), vec3(0.42, 0.60, 0.90), day);
-    vec3 c = mix(horizon, zenith, 1.0 - exp(-4.0 * max(d.y, 0.0)));
-    // Sunset, after photographs: calm grey-blue overhead, warm haze along the horizon, gold only around the sun
+    vec3 zenith = mix(vec3(0.002, 0.006, 0.028), vec3(0.070, 0.19, 0.66), day);
+    vec3 horizon = mix(vec3(0.009, 0.015, 0.046), vec3(0.34, 0.58, 1.15), day);
+    vec3 c = mix(horizon, zenith, 1.0 - exp(-5.5 * max(d.y, 0.0)));
+    // Sunset: violet blue overhead, pink below it, orange along the horizon and gold around the sun
     float dusk = smoothstep(0.40, 0.20, sun.y) * smoothstep(-0.26, -0.06, sun.y);
     if (dusk > 0.0) {
-        float up = max(d.y, 0.0), side = dot(d, sun) * 0.5 + 0.5, near = pow(side, 10.0), late = smoothstep(0.12, -0.10, sun.y);
-        vec3 high = mix(vec3(0.113, 0.176, 0.260), vec3(0.044, 0.067, 0.126), late);
-        vec3 mid = mix(mix(vec3(0.224, 0.253, 0.310), vec3(0.523, 0.301, 0.205), near), mix(vec3(0.113, 0.117, 0.176), vec3(0.393, 0.170, 0.135), near), late);
-        vec3 low = mix(mix(vec3(0.418, 0.284, 0.245), vec3(1.425, 0.328, 0.093), near), mix(vec3(0.199, 0.135, 0.160), vec3(0.864, 0.165, 0.054), near), late);
-        c = mix(c, mix(mix(high, mid, exp(-3.0 * up)), low, exp(-10.0 * up)), dusk);
+        float up = max(d.y, 0.0), side = dot(d, sun) * 0.5 + 0.5, near = pow(side, 9.0), late = smoothstep(0.12, -0.10, sun.y);
+        vec3 high = mix(mix(vec3(0.070, 0.090, 0.260), vec3(0.120, 0.080, 0.190), near), vec3(0.045, 0.055, 0.150), late);
+        vec3 mid = mix(mix(vec3(0.210, 0.130, 0.240), vec3(0.560, 0.180, 0.130), near), mix(vec3(0.110, 0.090, 0.180), vec3(0.400, 0.120, 0.110), near), late);
+        vec3 low = mix(mix(vec3(0.700, 0.240, 0.190), vec3(3.200, 0.600, 0.120), near), mix(vec3(0.300, 0.130, 0.170), vec3(2.200, 0.380, 0.070), near), late);
+        c = mix(c, mix(mix(high, mid, exp(-3.0 * up)), low, exp(-7.0 * up)), dusk);
     }
-    return mix(c, vec3(0.92, 0.97, 1.05) * lum(c) * 0.50, rainStrength * 0.9);
+    return mix(c, vec3(0.81, 1.00, 1.38) * lum(c) * 0.80, rainStrength * 0.9);
+}
+
+// Light from the sky on the ground: less blue than the sky looks, and more of it when the sun is low or it rains
+vec3 skyFill(vec3 d) {
+    vec3 c = skyRadiance(d);
+    float s = sunDir().y;
+    float low = smoothstep(0.40, 0.15, s) * smoothstep(-0.26, -0.06, s) * (1.0 - rainStrength);
+    return mix(vec3(lum(c)), c, 0.66 + 0.34 * rainStrength) * (1.1 + 0.35 * rainStrength) * mix(vec3(1.0), vec3(2.9, 2.3, 1.7), low);
 }
 
 vec3 applyFog(vec3 c, vec3 dir, float dist) {
-    return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)), smoothstep(0.65, 1.0, dist / far));
+    return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)) * (1.0 - 0.45 * rainStrength), smoothstep(0.65, 1.0, dist / far));
 }
 
 uint rngState;

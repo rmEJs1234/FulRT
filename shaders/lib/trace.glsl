@@ -146,12 +146,12 @@ vec3 sampleLights(vec3 p, vec3 n) {
     vec3 d = vec3(chosen) + 0.5 + (vec3(rand(), rand(), rand()) - 0.5) * 0.5 - p;
     float len = length(d);
     if (trace(p, d / len, len, chosen, false).hit) return vec3(0.0);
-    return voxelColor(texelFetch(voxelTex, chosen, 0).r) * sum * float(count) / float(tries);
+    return lampColor(texelFetch(voxelTex, chosen, 0).r) * sum * float(count) / float(tries);
 }
 
 vec3 emittedLight(uint v) {
     float level = float((v >> 24) & 15u) / 15.0;
-    return voxelColor(v) * level * level * LIGHT_STRENGTH;
+    return lampColor(v) * level * level * LIGHT_STRENGTH;
 }
 bool isLava(uint v) { return ((v >> 29) & 1u) != 0u; }
 

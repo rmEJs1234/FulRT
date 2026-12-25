@@ -130,10 +130,15 @@ void main() {
         vec3 left = exp(-waterAbsorb(WATER_TINT) * min(dist, 200.0));
         color = color * left + waterScatter(WATER_TINT, eyeSkyLight()) * mix(0.45, 1.5, pos.y / dist * 0.5 + 0.5) * (1.0 - left);
     }
-    else if (isEyeInWater == 0 && hasSkylight && depth >= 0.56 && depth < 1.0) // rain hides the distance
-        color = mix(skyRadiance(vec3(pos.x, max(pos.y, 0.0), pos.z) / dist), color, exp(-dist * 0.005 * rainStrength * smoothstep(0.1, 0.8, eyeSkyLight())));
+    else if (isEyeInWater == 0 && hasSkylight && depth >= 0.56 && depth < 1.0 && rainStrength > 0.0) { // rain hides the distance, and mist collects over low ground
+        const float LOW = 62.0, THICK = 6.0; // shortcut: low means near sea level, valleys up in the mountains get none
+        float rise = pos.y / THICK, down = exp(-max(cameraPosition.y - LOW, 0.0) / THICK);
+        float mist = down * (abs(rise) > 1e-3 ? (1.0 - exp(-clamp(rise, -12.0, 12.0))) / rise : 1.0) * 0.048 * (0.20 + 1.3 * noise2((pos.xz + cameraPosition.xz) * 0.03 + frameTimeCounter * 0.05));
+        float air = exp(-max(dist - 14.0, 0.0) * (0.0016 + mist) * rainStrength * smoothstep(0.1, 0.8, eyeSkyLight()));
+        color = mix(skyRadiance(vec3(pos.x, 0.0, pos.z) / max(length(pos.xz), 1e-3)) * 0.50, color, air);
+    }
 #ifdef LIGHT_SHAFTS
-    if (isEyeInWater == 0) color += readLow(colortex11, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true).r * lightRadiance();
+    if (isEyeInWater == 0) color += readLow(colortex11, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true).r * lightRadiance() * mix(vec3(1.0), vec3(1.02, 0.99, 0.96), closedIn);
     else color += readLow(colortex11, depthtex0, px, depth, 1, false).rgb;
 #endif
     if (isEyeInWater == 2) color = mix(vec3(1.2, 0.25, 0.03), color, exp(-dist * 1.5));

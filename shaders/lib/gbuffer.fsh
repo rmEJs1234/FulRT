@@ -45,7 +45,7 @@ void main() {
 #ifdef UNTEXTURED
     if (renderStage != MC_RENDER_STAGE_STARS) discard;
 #endif
-    outColor = vec4(toLinear(c.rgb) * 2.0, c.a);
+    outColor = vec4(toLinear(c.rgb) * 3.5, c.a);
     return;
 #else
 #ifndef COLOR_ONLY

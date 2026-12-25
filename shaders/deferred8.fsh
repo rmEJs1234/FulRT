@@ -72,7 +72,7 @@ void main() {
         vec3 seen = vec3(ndl);
         // Looking towards the sun: rough surfaces shine along their edges, leaves glow in their own colour
         if (ndl > 0.0) seen += 1.6 * against * against * against * edge * edge * edge * edge;
-        if (leaf) seen += max(mix(vec3(1.0), base / max(lum(base), 0.01), 0.25), 0.0) * vec3(1.15, 1.0, 0.75) * (0.18 + 1.9 * pow(against, 4.0));
+        if (leaf) seen += max(mix(vec3(1.0), base / max(lum(base), 0.01), 0.25), 0.0) * mix(vec3(2.2, 1.0, 0.45), vec3(1.15, 1.0, 0.75), smoothstep(0.05, 0.40, sunDir().y)) * (0.18 + 1.2 * pow(against, 4.0));
         light += lightRadiance() * seen * sunSeen * cloudShadow(pos);
     }
     light += emission * emission * LIGHT_STRENGTH * smoothstep(0.05, 0.6, lum(base));

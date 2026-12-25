@@ -29,21 +29,24 @@ float dither(vec2 p) {
 float phase(float c, float g) { return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5); }
 
 float cloudCover(vec2 q) {
-    float c = noise2(q * 0.0021) * 0.55 + noise2(q * 0.0057 + 17.0) * 0.30 + noise2(q * 0.0150 + 5.0) * 0.15;
-    return c - mix(0.50, 0.10, rainStrength);
+    float c = noise2(q * 0.0026) * 0.46 + noise2(q * 0.0070 + 17.0) * 0.34 + noise2(q * 0.0180 + 5.0) * 0.20;
+    return c - mix(0.51, 0.10, rainStrength);
 }
 // p in world blocks
 float cloudDensity(vec3 p, bool fine) {
     float h = (p.y - CLOUD_LOW) / (CLOUD_HIGH - CLOUD_LOW);
     if (h <= 0.0 || h >= 1.0) return 0.0;
     vec3 q = vec3(p.x + frameTimeCounter * CLOUD_WIND.x, p.y, p.z + frameTimeCounter * CLOUD_WIND.y);
-    float d = cloudCover(q.xz) * 5.0;
+    h -= 0.20 * noise2(q.xz * 0.019 + 41.0) * (1.0 - h); // lumpy undersides
+    if (h <= 0.0) return 0.0;
+    float d = cloudCover(q.xz) * mix(4.0, 5.0, rainStrength);
     d = min(d, 1.0) - h * h * 0.9;
     if (d <= 0.0) return 0.0;
-    float n = noise3(q * 0.026) * 0.55;
-    n += fine ? noise3(q * 0.067) * 0.28 + noise3(q * 0.17) * 0.12 + noise3(q * 0.41) * 0.05 : 0.225;
-    d = (d - n * 0.75) * smoothstep(0.0, 0.10, h);
-    return clamp(d * 2.5, 0.0, 1.0);
+    float n = noise3(q * 0.026) * 0.50;
+    // folded noise has round bumps with sharp creases between them, like a cauliflower
+    n += fine ? abs(noise3(q * 0.060) * 2.0 - 1.0) * 0.36 + abs(noise3(q * 0.140) * 2.0 - 1.0) * 0.20 + abs(noise3(q * 0.330) * 2.0 - 1.0) * 0.10 : 0.23;
+    d = (d - n * 0.80) * smoothstep(0.0, 0.10, h);
+    return clamp(d * 5.0, 0.0, 1.0);
 }
 
 // rgb light scattered towards the camera, a = how much of the background is left
@@ -56,8 +59,18 @@ vec4 marchClouds(vec3 dir, float maxDist, float jitter, int steps) {
     if (t1 <= t0 || t0 > 5000.0) return vec4(0.0, 0.0, 0.0, 1.0);
     t1 = min(t1, t0 + 500.0);
     float dt = (t1 - t0) / float(steps);
-    vec3 l = lightDir(), sun = lightRadiance(), ambient = skyRadiance(vec3(0.0, 1.0, 0.0)) * (1.1 + 1.6 * rainStrength);
-    float c = dot(dir, l), forward = min(phase(c, 0.75), 6.0) * 0.5 + 0.45;
+    vec3 l = lightDir(), sun = lightRadiance(), top = skyRadiance(vec3(0.0, 1.0, 0.0));
+    vec3 ambient = mix(top, skyRadiance(normalize(vec3(dir.x, 0.35 * length(dir.xz) + 1e-3, dir.z))), 0.45), breaks = vec3(0.0);
+    if (rainStrength > 0.0) { // rain clouds are one closed sheet, thick and dark here, thin enough for daylight there
+        vec2 q = cameraPosition.xz + dir.xz / (abs(dir.y) + 0.14) * 130.0 + frameTimeCounter * CLOUD_WIND; // less flattened towards the horizon than it should be
+        q += 60.0 * noise2(q * 0.006 + 3.0);
+        float thin = noise2(q * 0.0046) * 0.36 + noise2(q * 0.0115 + 7.0) * 0.28 + noise2(q * 0.027 + 1.0) * 0.19 + noise2(q * 0.060 + 11.0) * 0.11 + noise2(q * 0.130 + 2.0) * 0.06;
+        ambient = mix(ambient, top * mix(0.55, 2.3, smoothstep(0.30, 0.72, thin)), rainStrength);
+        breaks = top * rainStrength * 10.0 * pow(smoothstep(0.51, 0.78, thin), 1.7) * mix(1.0, 0.25, smoothstep(0.12, 0.55, abs(dir.y)));
+    }
+    float c = dot(dir, l), high = smoothstep(0.05, 0.40, abs(sunDir().y)), forward = min(phase(c, 0.75), mix(2.6, 5.0, high)) * mix(0.30, 0.42, high) + mix(0.12, 0.26, high);
+    sun *= mix(vec3(1.05, 0.44, 0.40), vec3(sunDir().y > 0.0 ? 0.76 : 1.5), high); // low sunlight has come a long way through the air
+    ambient *= mix(0.40, 0.90, high);
     vec3 sum = vec3(0.0);
     float left = 1.0;
     for (int i = 0; i < steps && left > 0.02; i++) {
@@ -71,12 +84,13 @@ vec4 marchClouds(vec3 dir, float maxDist, float jitter, int steps) {
         }
         float h = (p.y - CLOUD_LOW) / (CLOUD_HIGH - CLOUD_LOW);
         // the second term stands in for light that bounced around inside the cloud
-        vec3 light = sun * (exp(-depth * 0.10) * forward + exp(-depth * 0.022) * 0.30) + ambient * mix(0.45, 1.0, h);
-        float pass = exp(-d * dt * 0.09);
+        vec3 light = sun * (exp(-depth * 0.10) * forward + exp(-depth * 0.022) * mix(0.07, 0.15, high)) + ambient * mix(0.60, 1.0, h) + breaks;
+        float pass = exp(-d * dt * 0.13);
         sum += light * left * (1.0 - pass);
         left *= pass;
     }
-    float haze = exp(-t0 * t0 / mix(6.0e6, 4.0e5, rainStrength));
+    left = max(left - 0.02, 0.0) / 0.98; // the march stops at 0.02, enough for the sun to show through as a disc
+    float haze = exp(-t0 * t0 / mix(6.0e6, 1.0e6, rainStrength));
     left = mix(1.0, left, smoothstep(5000.0, 3000.0, t0));
     return vec4(mix(skyRadiance(dir), sum / max(1.0 - left, 1e-3), haze) * (1.0 - left), left);
 #else
@@ -113,8 +127,10 @@ vec3 skyView(vec3 d, float sunDisc) {
     vec3 sun = sunDir();
     float s = max(dot(d, sun), 0.0), up = smoothstep(-0.02, 0.02, d.y) * smoothstep(-0.06, 0.02, sun.y) * (1.0 - rainStrength);
     float high = smoothstep(0.0, 0.35, sun.y);
-    vec3 tint = mix(vec3(1.0, 0.50, 0.16), vec3(1.0, 0.88, 0.70), high);
-    c += tint * (mix(0.03, 0.10, high) * pow(s, 8.0) + mix(0.45, 0.30, high) * pow(s, 90.0) + 1.6 * pow(s, 1500.0)) * up;
+    vec3 tint = mix(vec3(1.4, 0.42, 0.08), vec3(1.0, 0.88, 0.70), high);
+    c += tint * (mix(0.10, 0.06, high) * pow(s, 8.0) + mix(0.80, 0.30, high) * pow(s, 90.0) + 3.0 * pow(s, 1200.0)) * up;
+    float m = max(-dot(d, sun), 0.0);
+    c += vec3(0.30, 0.42, 0.85) * (0.10 * pow(m, 60.0) + 0.35 * pow(m, 900.0)) * smoothstep(0.0, -0.15, sun.y) * smoothstep(-0.02, 0.02, d.y) * (1.0 - rainStrength); // moon
     c += tint * smoothstep(0.99945, 0.99965, s) * sunDisc * up;
     return c;
 }

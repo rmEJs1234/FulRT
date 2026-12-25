@@ -35,7 +35,7 @@ vec3 shadeHit(Hit h, float skyVis) {
         for (uint i = 0u; i < count; i++) {
             ivec3 cell;
             float w = lightWeight(grid[base + 1 + int(i)], h.pos, h.normal, cell);
-            if (w > 0.002) light += voxelColor(texelFetch(voxelTex, cell, 0).r) * w;
+            if (w > 0.002) light += lampColor(texelFetch(voxelTex, cell, 0).r) * w;
         }
     }
     vec3 albedo = hitAlbedo(h);
@@ -69,7 +69,7 @@ vec4 airShafts(vec3 dir, float dist) {
     int n = dust > 0.0 ? 8 : 1;
     float reach = min(dist, dust > 0.0 ? 48.0 : 96.0);
     float open = (min(phase(c, 0.65), 4.0) + 0.15) * mix(0.0003, 0.0005, smoothstep(0.45, 0.05, abs(sunDir().y)));
-    float closed = (min(phase(c, 0.5), 3.0) * 0.5 + 0.5) * 0.085 * dust;
+    float closed = (min(phase(c, 0.5), 3.0) * 0.5 + 0.5) * 0.120 * dust;
     uint seed = hash(uint(gl_FragCoord.x) + hash(uint(gl_FragCoord.y)));
     vec4 start = vec4(seed & 255u, (seed >> 8) & 255u, (seed >> 16) & 255u, seed >> 24) / 256.0;
     float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + 0.6180340 * float(frameCounter % 1024));

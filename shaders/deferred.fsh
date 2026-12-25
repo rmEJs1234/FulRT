@@ -39,7 +39,7 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, bool hand) {
         }
         Hit h = trace(o, dir, 64.0, ivec3(-1), hand && b == 0);
         if (!h.hit) {
-            total += through * skyRadiance(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis;
+            total += through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis;
             break;
         }
         if (isLava(h.data)) {

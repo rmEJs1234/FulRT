@@ -5,7 +5,6 @@
 #include "/lib/sky.glsl"
 #include "/lib/room.glsl"
 uniform sampler2D depthtex0;
-uniform sampler2D colortex1;
 uniform sampler2D colortex0;
 uniform sampler2D colortex2;
 uniform vec3 relativeEyePosition; // camera to player, not zero in third person
@@ -29,7 +28,7 @@ vec3 blurred(vec2 p, float lod) {
 // shortcut: it rains or not by the biome the camera is in, a biome border cannot have rain on one side only
 float rainStreaks(vec3 dir, float dist) {
     const vec2 WIND_LEAN = vec2(0.16, 0.05);
-    const float GAP = 2.6;
+    const float GAP = 3.4;
     vec2 d = dir.xz + WIND_LEAN * dir.y; // leaned over with the rain, so that drops fall straight down
     float flatness = length(d), left = 1.0, near = 0.6, cellSize = 0.36;
     if (flatness < 0.10) return 0.0;
@@ -47,15 +46,15 @@ float rainStreaks(vec3 dir, float dist) {
             float t = dot(to, d) / (flatness * flatness), away = t * flatness;
             if (min(next.x, next.y) * cellSize * flatness + near > end + cellSize * 1.5 || t > dist + 1.0) break;
             if (t > 0.0 && t < dist) {
-                float across = abs(to.x * d.y - to.y * d.x) / flatness, w = max(0.0065, t * pixel * 0.95); // never thinner than a pixel and a half, but then more transparent
+                float across = abs(to.x * d.y - to.y * d.x) / flatness, w = max(0.0038 + 0.0045 * r1 * r1, t * pixel * 0.95); // never thinner than a pixel and a half, but then more transparent
                 if (across < w) {
                     float y = dir.y * t, fall = (y + cameraPosition.y + frameTimeCounter * (17.0 + 7.0 * r1)) / GAP + r * 17.0;
                     int drop = int(floor(fall));
-                    float r2 = hashCell(ivec3(cell, drop * 4 + layer + 40)), size = 0.75 + 0.75 * r2;
+                    float r2 = hashCell(ivec3(cell, drop * 4 + layer + 40)), size = 1.1 + 1.3 * r2;
                     float along = (fract(fall) - 0.25 - 0.5 * hashCell(ivec3(cell, drop * 4 + layer + 80))) * GAP;
                     float a = smoothstep(w, w * 0.2, across) * smoothstep(size * 0.5, size * 0.15, abs(along)) * clamp(0.0110 / w, 0.25, 0.85);
                     a *= smoothstep(near * 0.85, near * 1.15, away) * smoothstep(end * 1.15, end * 0.85, away); // one grid fades into the next
-                    if (r2 < rainStrength * 0.9 && a > 0.004 && !trace(toVoxel(dir * t), vec3(0.0, 1.0, 0.0), 1e9, ivec3(-1), true).hit) left *= 1.0 - a;
+                    if (r2 < rainStrength * (layer == 0 ? 0.75 : 0.45) && a > 0.004 && !trace(toVoxel(dir * t), vec3(0.0, 1.0, 0.0), 1e9, ivec3(-1), true).hit) left *= 1.0 - a;
                 }
             }
             int axis = next.x < next.y ? 0 : 1;
@@ -66,24 +65,6 @@ float rainStreaks(vec3 dir, float dist) {
         cellSize *= 2.1;
     }
     return (1.0 - left) * smoothstep(0.10, 0.25, flatness);
-}
-
-// Where drops hit flat ground or water: a flat fleck that spreads and is gone within a twentieth of a second.
-// Nothing flies up, drops that rise and fall look like bouncing balls
-float rainSplashes(vec2 ground, float dist) {
-    float a = 0.0, pixel = 2.0 * dist / (gbufferProjection[1][1] * viewHeight);
-    for (int layer = 0; layer < 2; layer++) {
-        vec2 q = ground * 6.5 + float(layer) * 5.37;
-        ivec2 cell = ivec2(floor(q));
-        float clock = frameTimeCounter * 4.5 + hashCell(ivec3(cell, layer + 7)) * 9.0;
-        int drop = int(floor(clock));
-        float age = fract(clock) * 4.0, r = hashCell(ivec3(cell, drop * 3 + layer));
-        if (age > 1.0 || r > rainStrength * 0.85) continue;
-        float d = length(fract(q) - 0.25 - 0.5 * vec2(r / 0.85, hashCell(ivec3(cell, drop * 3 + 50)))) / 6.5;
-        float size = 0.008 + 0.022 * age, w = max(size, pixel);
-        a = max(a, smoothstep(w, w * 0.4, d) * (1.0 - age) * size / w);
-    }
-    return a * smoothstep(20.0, 8.0, dist);
 }
 
 // The hand, and in third person the player: they move with the camera and stay sharp
@@ -133,18 +114,17 @@ void main() {
         float depth = texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r;
         vec3 dir = rayDir(uv), pos = (gbufferModelViewInverse * vec4(viewFromDepth(uv, depth), 1.0)).xyz;
         float dist = depth >= 1.0 ? 1e9 : length(pos);
-        vec4 g = texelFetch(colortex1, ivec2(gl_FragCoord.xy), 0);
-        float splash = depth < 1.0 && depth >= 0.56 && g.w > 0.9 && decodeNormal(g.xy).y > 0.75 ? rainSplashes(pos.xz + cameraPosition.xz, dist) : 0.0;
         // a drop is a tiny lens: mostly the blurred surroundings, brightened by the sky
-        vec3 lens = blurred(uv, 5.0) * 0.8 + skyRadiance(vec3(0.0, 1.0, 0.0)) * 0.9 + 0.01;
-        c = mix(c, lens, 1.0 - (1.0 - rainStreaks(dir, dist) * 0.30) * (1.0 - splash * 0.45));
+        vec3 lens = blurred(uv, 5.0) * 0.8 + skyRadiance(vec3(0.0, 1.0, 0.0)) * 1.7 + 0.01;
+        c = mix(c, lens, rainStreaks(dir, dist) * 0.32);
     }
     // eyes get used to dark rooms, not to lamps
     vec2 eyes = clamp(vec2(eyeBrightnessSmooth) / 240.0, 0.0, 1.0);
-    float adapt = hasSkylight && isEyeInWater == 0 ? 1.0 + 1.6 * closedIn * (1.0 - smoothstep(0.2, 0.95, eyes.y)) * (1.0 - smoothstep(0.1, 0.8, eyes.x)) : 1.0;
+    float adapt = hasSkylight && isEyeInWater == 0 ? 1.0 + 4.0 * closedIn * (1.0 - smoothstep(0.2, 0.95, eyes.y)) * (1.0 - smoothstep(0.1, 0.8, eyes.x)) : 1.0;
     c = max(c, vec3(0.0)) * EXPOSURE * 0.62 * adapt;
     c = clamp(c * (2.51 * c + 0.09) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); // ACES fit with lifted shadows
     c = pow(c, vec3(1.0 / 2.2));
+    c = clamp(mix(vec3(lum(c)), c, 1.10 - 0.20 * rainStrength), 0.0, 1.0);
     initRng(ivec2(gl_FragCoord.xy));
     outColor = vec4(c + (rand() - 0.5) / 255.0, 1.0);
 }
