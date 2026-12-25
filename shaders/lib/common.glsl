@@ -23,7 +23,7 @@ const uint HAS_TRIS = 1u << 16; // faceTex: bits 0-5 opaque faces, 8-13 cutout f
 
 const float shadowDistance = 128.0;
 const float shadowDistanceRenderMul = 1.0;
-const int shadowMapResolution = 2048; // only mobs and players are drawn into it
+const int shadowMapResolution = 128; // the shadow pass only collects geometry, nothing is rasterised
 const float sunPathRotation = -30.0;
 
 uniform mat4 gbufferModelView;
@@ -71,9 +71,6 @@ vec3 specularOf(vec4 material, vec3 albedo, float facing) {
 
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
-
-// More of the shadow map for what is close to the camera
-vec2 shadowWarp(vec2 p) { return p / (0.1 + 0.9 * length(p)); }
 
 // Player space (camera-relative, world axes) <-> voxel volume space
 vec3 toVoxel(vec3 p) { return p + fract(cameraPosition) + vec3(VOL) * 0.5; }

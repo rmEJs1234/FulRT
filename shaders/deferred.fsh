@@ -28,7 +28,7 @@ const vec4 colortex0ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 /* RENDERTARGETS: 6 */
 layout(location = 0) out vec4 outLight;    // rgb light, a = 0 for sky, else 1 + sun visibility
 
-vec3 tracePath(vec3 o, vec3 n, float skyVis) {
+vec3 tracePath(vec3 o, vec3 n, float skyVis, bool hand) {
     vec3 total = sampleLights(o, n);
     vec3 through = vec3(1.0);
     for (int b = 0; b < RT_BOUNCES; b++) {
@@ -37,7 +37,7 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis) {
             if (rand() < 0.5) break;
             through *= 2.0;
         }
-        Hit h = trace(o, dir, 64.0, ivec3(-1), true);
+        Hit h = trace(o, dir, 64.0, ivec3(-1), hand && b == 0);
         if (!h.hit) {
             total += through * skyRadiance(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis;
             break;
@@ -84,10 +84,10 @@ void main() {
         vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
         // Past the traced volume skylight is the only hint left
         sun = max(a.x, max(a.y, a.z)) > 0.97 ? smoothstep(0.85, 0.95, lm.y)
-            : trace(behind ? toVoxel(pos) + l * 1.1 : o, l, 1e9, ivec3(-1), true).hit ? 0.0 : 1.0;
+            : trace(behind ? toVoxel(pos) + l * 1.1 : o, l, 1e9, ivec3(-1), depth < 0.56).hit ? 0.0 : 1.0;
     }
     if (edge < 1.0) {
-        for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis);
+        for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis, depth < 0.56);
         light /= float(RT_SPP);
     }
     vec3 vanilla = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y * 0.8 : 1.0)

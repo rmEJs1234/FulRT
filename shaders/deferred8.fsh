@@ -2,7 +2,6 @@
 // Combines albedo, traced light and direct sun
 #include "/lib/common.glsl"
 #include "/lib/sky.glsl"
-#include "/lib/mob_shadow.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
@@ -64,7 +63,6 @@ void main() {
     vec3 light = texelFetch(colortex5, px, 0).rgb;
     float sunSeen = sunVisibility(px, n);
 #endif
-    if (hasSkylight && sunSeen > 0.0 && depth >= 0.56) sunSeen *= mobShadow(pos, n);
     light += 0.004 + nightVision * 0.4;
     float ndl = max(dot(n, lightDir()), 0.0);
     bool leaf = isLeaf(material);

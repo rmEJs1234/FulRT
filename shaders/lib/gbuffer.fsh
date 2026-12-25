@@ -13,7 +13,6 @@ flat in float emission;
 
 #ifdef FORWARD
 #include "/lib/trace.glsl"
-#include "/lib/mob_shadow.glsl"
 #endif
 #ifdef TERRAIN
 flat in vec2 tileMid;
@@ -73,7 +72,7 @@ void main() {
     if (c.b > c.r * 1.3) discard; // final.fsh draws the rain, this is only for snow
 #endif
     vec3 so = toVoxel(playerPos) + n * 0.02;
-    float sunVis = hasSkylight && !trace(so, lightDir(), 1e9, ivec3(-1), true).hit ? mobShadow(playerPos, n) : 0.0;
+    float sunVis = hasSkylight && !trace(so, lightDir(), 1e9, ivec3(-1), false).hit ? 1.0 : 0.0;
     vec3 light = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y : 1.0)
         + lightRadiance() * max(dot(n, lightDir()), 0.0) * sunVis
         + vec3(1.0, 0.65, 0.35) * pow(lm.x, 4.0) * 1.5 + 0.02 + nightVision * 0.4;

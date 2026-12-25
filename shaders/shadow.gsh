@@ -1,7 +1,6 @@
 #version 430 compatibility
 // Turns the shadow pass into a scene builder: full block faces go into the voxel volume, every other
 // triangle (plants, stairs, fences, mobs, players) into per-voxel triangle lists.
-// Mobs and players are also drawn into the shadow map: rays only see them in reflections.
 #include "/lib/common.glsl"
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 3) out;
@@ -23,8 +22,6 @@ in vec4 vMidBlock[];
 in vec3 vPos[];
 in vec3 vRest[];
 flat in int vId[];
-flat in int vBlockEntity[];
-out vec2 gUv;
 
 bool inVolume(ivec3 c) { return all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, VOL)); }
 
@@ -87,15 +84,7 @@ void main() {
             sum += vec4(s.rgb * s.a, s.a);
         }
         if (sum.a * vColor[0].a < 1.0) return; // mostly transparent overlay layers
-        bool mob = vBlockEntity[0] == 0;
-        addTriangle((1u << 31) | (mob ? 1u << 30 : 0u) | packWord(sum.rgb / sum.a * vColor[0].rgb));
-        if (!mob) return;
-        for (int i = 0; i < 3; i++) {
-            gl_Position = vec4(shadowWarp(gl_in[i].gl_Position.xy), gl_in[i].gl_Position.zw);
-            gUv = vUv[i];
-            EmitVertex();
-        }
-        EndPrimitive();
+        addTriangle((1u << 31) | packWord(sum.rgb / sum.a * vColor[0].rgb));
         return;
     }
 

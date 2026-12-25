@@ -4,7 +4,6 @@
 #include "/lib/trace.glsl"
 #include "/lib/sky.glsl"
 #include "/lib/water.glsl"
-#include "/lib/mob_shadow.glsl"
 #include "/lib/room.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
@@ -29,7 +28,7 @@ vec3 shadeHit(Hit h, float skyVis) {
         float seen = length(viewFromDepth(hitUv, texture(depthtex1, hitUv).r));
         if (abs(seen - length(view.xyz)) < 0.1 + 0.02 * seen) return texture(colortex0, hitUv).rgb;
     }
-    vec3 light = skyRadiance(h.normal) * 0.5 * skyVis + sampleSun(h.pos, h.normal) * mobShadow(p, h.normal) * skyVis + 0.02;
+    vec3 light = skyRadiance(h.normal) * 0.5 * skyVis + sampleSun(h.pos, h.normal) * skyVis + 0.02;
     int base = gridBase(h.pos);
     if (base >= 0) {
         uint count = min(grid[base], 63u);
