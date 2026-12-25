@@ -3,18 +3,21 @@
 #define RT_SPP 1 // [1 2 4 8]
 #define RT_BOUNCES 2 // [1 2 3 4]
 #define LIGHT_STRENGTH 7.0 // [2.0 3.5 5.0 7.0 10.0]
+#define SUN_SOFTNESS 0.010 // [0.002 0.005 0.010 0.020 0.040]
 #define EXPOSURE 1.0 // [0.5 0.7 0.85 1.0 1.2 1.5 2.0]
 #define REFLECTIONS
 
 const ivec3 VOL = ivec3(256, 128, 256);
 const ivec3 GRID = ivec3(16, 8, 16);
 const float LIGHT_RANGE = 24.0;
-const uint MAX_LIGHTS = 4095u;
-const float SHADOW_DIST = 128.0;
+const uint MAX_LIGHTS = 4092u;
+const uint MAX_TRIS = 1000000u;
+const uint MAX_NODES = 2000000u;
+const uint HAS_TRIS = 1u << 16; // faceTex: bits 0-5 opaque faces, 8-13 cutout faces
 
 const float shadowDistance = 128.0;
 const float shadowDistanceRenderMul = 1.0;
-const int shadowMapResolution = 4096;
+const int shadowMapResolution = 128; // the shadow pass only collects geometry, nothing is rasterised
 const float sunPathRotation = -30.0;
 
 uniform mat4 gbufferModelView;
@@ -23,9 +26,7 @@ uniform mat4 gbufferProjection;
 uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferPreviousModelView;
 uniform mat4 gbufferPreviousProjection;
-uniform mat4 shadowModelView;
 uniform mat4 shadowModelViewInverse;
-uniform mat4 shadowProjection;
 uniform vec3 cameraPosition;
 uniform vec3 previousCameraPosition;
 uniform vec3 sunPosition;
@@ -50,7 +51,7 @@ vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
 vec3 toVoxel(vec3 p) { return p + fract(cameraPosition) + vec3(VOL) * 0.5; }
 vec3 fromVoxel(vec3 v) { return v - fract(cameraPosition) - vec3(VOL) * 0.5; }
 
-// Voxel word: solid(1) lit(1) lava(1) topFace(1) level(4) rgb8
+// Surface word: entity(1) lit(1) lava(1) topFace(1) level(4) rgb8 (tint, or light colour when level > 0)
 vec3 voxelColor(uint v) {
     return toLinear(vec3((v >> 16) & 255u, (v >> 8) & 255u, v & 255u) / 255.0);
 }
@@ -128,10 +129,6 @@ vec3 skyRadiance(vec3 d) {
 
 vec3 applyFog(vec3 c, vec3 dir, float dist) {
     return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)), smoothstep(0.65, 1.0, dist / far));
-}
-
-vec3 distortShadow(vec3 clip) {
-    return vec3(clip.xy / (length(clip.xy) * 0.85 + 0.15), clip.z * 0.25);
 }
 
 uint rngState;

@@ -21,12 +21,12 @@ const vec4 colortex0ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 /* RENDERTARGETS: 6 */
 layout(location = 0) out vec4 outLight;    // rgb light, a = 1 when a surface was hit
 
-vec3 tracePath(vec3 o, vec3 n, float skyVis) {
+vec3 tracePath(vec3 o, vec3 n, float skyVis, bool hand) {
     vec3 total = sampleLights(o, n);
     vec3 through = vec3(1.0);
     for (int b = 0; b < RT_BOUNCES; b++) {
         vec3 dir = cosineDir(n);
-        Hit h = trace(o, dir, 1e9, ivec3(-1));
+        Hit h = trace(o, dir, 1e9, ivec3(-1), hand && b == 0);
         if (!h.hit) {
             total += through * skyRadiance(dir) * (dir.y < 0.0 ? 0.35 : 1.0) * skyVis;
             break;
@@ -35,7 +35,7 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis) {
             total += through * emittedLight(h.data);
             break;
         }
-        through *= voxelColor(h.data);
+        through *= hitAlbedo(h);
         o = h.pos;
         n = h.normal;
         total += through * (sampleSun(o, n) * skyVis + sampleLights(o, n));
@@ -65,7 +65,7 @@ void main() {
     vec3 light = vec3(0.0);
     if (edge < 1.0) {
         vec3 o = toVoxel(pos) + n * (0.01 + dist * 0.0005);
-        for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis);
+        for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis, depth < 0.56);
         light /= float(RT_SPP);
     }
     vec3 vanilla = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y * 0.8 : 1.0)

@@ -1,9 +1,18 @@
 #version 430 compatibility
+// Turns the shadow pass into a scene builder: full block faces go into the voxel volume, every other
+// triangle (plants, stairs, fences, mobs, players) into per-voxel triangle lists.
 #include "/lib/common.glsl"
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 3) out;
 layout(r32ui) uniform uimage3D voxelImg;
-layout(std430, binding = 0) buffer LightList { uint lightCount; uint lights[]; };
+layout(r32ui) uniform uimage3D faceImg;
+layout(r32ui) uniform uimage3D headImg;
+layout(r32ui) uniform uimage3D uvSideImg;
+layout(r32ui) uniform uimage3D uvTopImg;
+layout(r32ui) writeonly uniform uimage3D brickImg;
+layout(std430, binding = 0) buffer LightList { uint lightCount; uint triCount; uint nodeCount; uint unused; uint lights[]; };
+layout(std430, binding = 2) writeonly buffer Triangles { uint tris[]; };
+layout(std430, binding = 3) writeonly buffer Nodes { uint nodes[]; };
 uniform sampler2D gtexture;
 uniform int renderStage;
 in vec2 vUv[];
@@ -12,53 +21,120 @@ in vec4 vColor[];
 in vec4 vMidBlock[];
 in vec3 vPos[];
 flat in int vId[];
-out vec2 gUv;
-out float gAlpha;
 
-void voxelize() {
-    if (renderStage != MC_RENDER_STAGE_TERRAIN_SOLID && renderStage != MC_RENDER_STAGE_TERRAIN_CUTOUT
-        && renderStage != MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED && renderStage != MC_RENDER_STAGE_TERRAIN_TRANSLUCENT) return;
+bool inVolume(ivec3 c) { return all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, VOL)); }
+
+void addTriangle(uint word) {
+    vec3 a = toVoxel(vPos[0]), b = toVoxel(vPos[1]), c = toVoxel(vPos[2]);
+    vec3 lo = min(a, min(b, c)), hi = max(a, max(b, c));
+    vec3 mid = (lo + hi) * 0.5;
+    ivec3 from = max(ivec3(floor(min(lo + 0.001, mid))), ivec3(0));
+    ivec3 to = min(ivec3(floor(max(hi - 0.001, mid))), VOL - 1);
+    if (any(greaterThan(from, to))) return;
+    to = min(to, from + 5);
+    uint slot = atomicAdd(triCount, 1u);
+    if (slot >= MAX_TRIS) return;
+    int t = int(slot) * 10;
+    vec3 e1 = b - a, e2 = c - a;
+    tris[t] = floatBitsToUint(a.x);
+    tris[t + 1] = floatBitsToUint(a.y);
+    tris[t + 2] = floatBitsToUint(a.z);
+    tris[t + 3] = packHalf2x16(e1.xy);
+    tris[t + 4] = packHalf2x16(vec2(e1.z, e2.x));
+    tris[t + 5] = packHalf2x16(e2.yz);
+    tris[t + 6] = packUnorm2x16(vUv[0]);
+    tris[t + 7] = packUnorm2x16(vUv[1]);
+    tris[t + 8] = packUnorm2x16(vUv[2]);
+    tris[t + 9] = word;
+    for (int z = from.z; z <= to.z; z++) {
+        for (int y = from.y; y <= to.y; y++) {
+            for (int x = from.x; x <= to.x; x++) {
+                uint node = atomicAdd(nodeCount, 1u);
+                if (node >= MAX_NODES) return;
+                nodes[node * 2u] = slot;
+                nodes[node * 2u + 1u] = imageAtomicExchange(headImg, ivec3(x, y, z), node + 1u);
+                imageAtomicOr(faceImg, ivec3(x, y, z), HAS_TRIS);
+                imageStore(brickImg, ivec3(x, y, z) >> 3, uvec4(1u));
+            }
+        }
+    }
+}
+
+uint packWord(vec3 c) {
+    uvec3 q = uvec3(clamp(c, 0.0, 1.0) * 255.0 + 0.5);
+    return (q.r << 16) | (q.g << 8) | q.b;
+}
+
+void main() {
+    bool terrain = renderStage == MC_RENDER_STAGE_TERRAIN_SOLID || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT
+        || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED || renderStage == MC_RENDER_STAGE_TERRAIN_TRANSLUCENT;
+    vec3 n = cross(vPos[1] - vPos[0], vPos[2] - vPos[0]);
+    float area = length(n);
+    if (area < 1e-7) return;
+    n /= area;
+
+    if (!terrain) {
+        // Every mob has its own texture, so its colour is baked per triangle
+        vec2 mid = (vUv[0] + vUv[1] + vUv[2]) / 3.0;
+        vec4 sum = textureLod(gtexture, mid, 0.0);
+        sum = vec4(sum.rgb * sum.a, sum.a);
+        for (int i = 0; i < 3; i++) {
+            vec4 s = textureLod(gtexture, mix(mid, vUv[i], 0.6), 0.0);
+            sum += vec4(s.rgb * s.a, s.a);
+        }
+        if (sum.a * vColor[0].a < 1.0) return; // mostly transparent overlay layers
+        addTriangle((1u << 31) | packWord(sum.rgb / sum.a * vColor[0].rgb));
+        return;
+    }
+
     int id = vId[0];
     if (id == 1 || id == 2) return;
-
-    vec3 a = vMidBlock[0].xyz, b = vMidBlock[1].xyz, c = vMidBlock[2].xyz;
-    vec3 n = normalize(cross(vPos[1] - vPos[0], vPos[2] - vPos[0]));
-    vec3 corner = min(abs(a), min(abs(b), abs(c)));
-    bool edgeXZ = min(corner.x, corner.z) > 0.49;
-    bool horizontal = abs(n.y) > 0.99;
     bool lava = id == 10;
-    ivec3 cell = ivec3(floor(toVoxel(vPos[0] + a)));
-
-    bool solid = lava || (edgeXZ && corner.y > 0.49);
-    // Slabs, farmland and paths cull the block below them, so a full-width top must count as solid.
-    // Carpet and thin snow give their colour to the block underneath instead.
-    if (!solid && edgeXZ && horizontal) {
-        solid = true;
-        if (a.y > 0.01 && b.y > 0.01) cell.y -= 1;
-    }
     float level = lava ? 15.0 : vMidBlock[0].w;
-    if (!solid && level < 0.5) return;
-    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VOL))) return;
+    ivec3 cell = ivec3(floor(toVoxel(vPos[0] + vMidBlock[0].xyz)));
 
     vec4 tex = vec4(0.0);
     for (int i = 0; i < 3; i++) {
         vec4 s = textureLod(gtexture, mix(vMidUv[0], vUv[i], 0.5), 2.0);
         tex += vec4(s.rgb * s.a, s.a);
     }
-    vec3 col = tex.rgb / max(tex.a, 0.01) * vColor[0].rgb;
+    vec3 col = vColor[0].rgb;
     if (level > 0.5) {
         if (lava) col = vec3(1.0, 0.55, 0.20);
         else if (id == 20) col = vec3(1.0, 0.72, 0.42);
         else if (id == 21) col = vec3(0.35, 0.85, 1.0);
         else if (id == 22) col = vec3(1.0, 0.22, 0.12);
         else if (id == 23) col = vec3(0.50, 1.0, 0.55);
-        else col = mix(vec3(1.0), col / max(max(col.r, col.g), max(col.b, 0.05)), 0.7);
+        else {
+            col *= tex.rgb / max(tex.a, 0.01);
+            col = mix(vec3(1.0), col / max(max(col.r, col.g), max(col.b, 0.05)), 0.7);
+        }
+    }
+    bool listed = level > 0.5 && !lava;
+    uint word = (listed ? 1u << 30 : 0u) | (lava ? 1u << 29 : 0u) | (n.y > 0.9 ? 1u << 28 : 0u)
+        | (uint(level + 0.5) << 24) | packWord(col);
+
+    // A triangle whose corners are all block corners is half of a full block face
+    vec3 corner = min(abs(vMidBlock[0].xyz), min(abs(vMidBlock[1].xyz), abs(vMidBlock[2].xyz)));
+    vec3 an = abs(n);
+    if (min(corner.x, min(corner.y, corner.z)) > 0.49 && max(an.x, max(an.y, an.z)) > 0.99) {
+        if (!inVolume(cell)) return;
+        int axis = an.x > 0.99 ? 0 : an.y > 0.99 ? 1 : 2;
+        int face = axis * 2 + (n[axis] > 0.0 ? 1 : 0);
+        bool opaque = tex.a > 2.92;
+        imageAtomicOr(faceImg, cell, 1u << (opaque ? face : face + 8));
+        imageStore(brickImg, cell >> 3, uvec4(1u));
+        vec2 size = vec2(textureSize(gtexture, 0));
+        vec2 ext = max(abs(vUv[0] - vMidUv[0]), max(abs(vUv[1] - vMidUv[0]), abs(vUv[2] - vMidUv[0]))) * size * 2.0;
+        uvec2 m = uvec2(vMidUv[0] * size * 0.5 + 0.5);
+        uint tile = (opaque ? 1u << 31 : 0u) | (uint(log2(max(max(ext.x, ext.y), 1.0)) + 0.5) << 26) | (min(m.y, 8191u) << 13) | min(m.x, 8191u);
+        if (axis == 1) imageAtomicMax(uvTopImg, cell, tile);
+        else imageAtomicMax(uvSideImg, cell, tile);
+    } else if (!(an.y < 0.01 && abs(an.x - an.z) < 0.01 && n.x < 0.0)) { // cross plants store both sides, one is enough
+        addTriangle(word);
     }
 
-    bool listed = level > 0.5 && !lava;
-    uvec3 q = uvec3(clamp(col, 0.0, 1.0) * 255.0 + 0.5);
-    uint word = (solid ? 1u << 31 : 0u) | (listed ? 1u << 30 : 0u) | (lava ? 1u << 29 : 0u)
-        | (n.y > 0.9 ? 1u << 28 : 0u) | (uint(level + 0.5) << 24) | (q.r << 16) | (q.g << 8) | q.b;
+    if (!inVolume(cell)) return;
     // Max keeps the result independent of draw order
     uint prev = imageAtomicMax(voxelImg, cell, word);
     if (listed && ((prev >> 30) & 1u) == 0u) {
@@ -67,15 +143,4 @@ void voxelize() {
             lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | (uint(level + 0.5) << 23);
         }
     }
-}
-
-void main() {
-    voxelize();
-    for (int i = 0; i < 3; i++) {
-        gl_Position = gl_in[i].gl_Position;
-        gUv = vUv[i];
-        gAlpha = vColor[i].a;
-        EmitVertex();
-    }
-    EndPrimitive();
 }

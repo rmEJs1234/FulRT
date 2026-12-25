@@ -14,7 +14,6 @@ void main() {
     vec4 view = gl_ModelViewMatrix * gl_Vertex;
     vPos = (shadowModelViewInverse * view).xyz;
     gl_Position = gl_ProjectionMatrix * view;
-    gl_Position.xyz = distortShadow(gl_Position.xyz);
     vUv = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
     vMidUv = mc_midTexCoord.xy;
     vColor = gl_Color;

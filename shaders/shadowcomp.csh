@@ -2,7 +2,7 @@
 #include "/lib/common.glsl"
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 const ivec3 workGroups = ivec3(2, 1, 2);
-layout(std430, binding = 0) readonly buffer LightList { uint lightCount; uint lights[]; };
+layout(std430, binding = 0) readonly buffer LightList { uint lightCount; uint triCount; uint nodeCount; uint unused; uint lights[]; };
 layout(std430, binding = 1) writeonly buffer LightGrid { uint grid[]; };
 
 void main() {

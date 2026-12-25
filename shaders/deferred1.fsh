@@ -1,7 +1,8 @@
 #version 430 compatibility
 // Rebuilds full-resolution light from the low-resolution rays: surface-aware upsampling of this
-// frame's samples, blended into a reprojected history
+// frame's samples, blended into a reprojected history. Also traces one full-resolution sun ray per pixel.
 #include "/lib/common.glsl"
+#include "/lib/trace.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex1;
 uniform sampler2D colortex3;
@@ -10,7 +11,7 @@ uniform sampler2D colortex6;
 in vec2 uv;
 /* RENDERTARGETS: 3,4 */
 layout(location = 0) out vec4 outLight;    // rgb light, a history length
-layout(location = 1) out vec4 outSurface;  // xyz normal, w distance (0 = sky)
+layout(location = 1) out vec4 outSurface;  // xy normal, z distance (0 = sky), w sun visibility
 
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
@@ -21,7 +22,8 @@ void main() {
     bool hand = depth < 0.56;
     vec2 size = vec2(viewWidth, viewHeight);
     ivec2 limit = ivec2(size) - 1;
-    vec3 n = decodeNormal(texelFetch(colortex1, px, 0).xy);
+    vec4 g = texelFetch(colortex1, px, 0);
+    vec3 n = decodeNormal(g.xy);
     vec3 view = viewFromDepth(uv, depth);
     vec3 pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz;
     float dist = length(view);
@@ -59,6 +61,7 @@ void main() {
     float prevDist = hand ? dist : length(prevView);
     vec4 hist = vec4(0.0);
     float weight = 0.0;
+    float histSun = 0.0;
     if (clip.w > 0.0 && all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0)))) {
         vec2 q = prevUv * size - 0.5;
         ivec2 base = ivec2(floor(q));
@@ -69,15 +72,27 @@ void main() {
             ivec2 c = clamp(base + k, ivec2(0), limit);
             vec4 s = texelFetch(colortex4, c, 0);
             float w = (k.x == 1 ? f.x : 1.0 - f.x) * (k.y == 1 ? f.y : 1.0 - f.y);
-            if (abs(s.w - prevDist) > 0.05 + 0.01 * prevDist / slope || dot(s.xyz, n) < 0.85) w = 0.0;
+            if (abs(s.z - prevDist) > 0.05 + 0.01 * prevDist / slope || dot(decodeNormal(s.xy), n) < 0.85) w = 0.0;
+            histSun += s.w * w;
             hist += texelFetch(colortex3, c, 0) * w;
             weight += w;
         }
     }
-    if (weight > 0.01) hist /= weight; else hist = vec4(0.0);
+    if (weight > 0.01) { hist /= weight; histSun /= weight; } else hist = vec4(0.0);
     if (any(isnan(hist)) || any(isinf(hist))) hist = vec4(0.0);
     float len = min(hist.a + 1.0, hand ? 8.0 : 48.0);
     outLight = now.a > 0.0 ? vec4(mix(hist.rgb, now.rgb, 1.0 / len), len) : hist;
     outLight.a = max(outLight.a, 1.0);
-    outSurface = vec4(n, dist);
+
+    float sun = 0.0;
+    if (hasSkylight && dot(n, lightDir()) > 0.0) {
+        initRng(px);
+        vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
+        vec3 a = abs(pos) / vec3(VOL / 2);
+        // Past the traced volume skylight is the only hint left
+        sun = max(a.x, max(a.y, a.z)) > 0.97 ? smoothstep(0.85, 0.95, g.w)
+            : trace(toVoxel(pos) + n * (0.01 + dist * 0.0005), l, 1e9, ivec3(-1), hand).hit ? 0.0 : 1.0;
+    }
+    sun = mix(histSun, sun, 1.0 / min(outLight.a, 6.0));
+    outSurface = vec4(encodeNormal(n), dist, sun);
 }

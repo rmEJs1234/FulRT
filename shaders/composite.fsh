@@ -31,7 +31,8 @@ vec3 shadeHit(Hit h, float skyVis) {
             if (w > 0.002) light += voxelColor(texelFetch(voxelTex, cell, 0).r) * w;
         }
     }
-    return voxelColor(h.data) * light + emittedLight(h.data);
+    vec3 albedo = hitAlbedo(h);
+    return albedo * (light + (((h.data >> 24) & 15u) != 0u ? emittedLight(h.data) : vec3(0.0)));
 }
 
 void main() {
@@ -52,7 +53,7 @@ void main() {
         vec3 r = reflect(v, n);
         float skyVis = hasSkylight ? smoothstep(0.0, 0.2, g.w) : 1.0;
         float fresnel = f0 + (1.0 - f0) * pow(1.0 - max(-dot(n, v), 0.0), 5.0);
-        Hit h = trace(toVoxel(pos) + n * 0.01, r, 1e9, ivec3(-1));
+        Hit h = trace(toVoxel(pos) + n * 0.01, r, 1e9, ivec3(-1), depth < 0.56);
         vec3 refl = h.hit ? shadeHit(h, skyVis) : skyRadiance(vec3(r.x, abs(r.y), r.z)) * skyVis;
         color = mix(color, refl, fresnel * (1.0 - smoothstep(0.65, 1.0, dist / far)));
     }

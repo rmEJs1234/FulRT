@@ -12,7 +12,7 @@ flat in int blockId;
 flat in float emission;
 
 #ifdef FORWARD
-#include "/lib/shadowmap.glsl"
+#include "/lib/trace.glsl"
 #endif
 
 #if defined SKY || defined COLOR_ONLY || (defined FORWARD && !defined WATER)
@@ -69,8 +69,10 @@ void main() {
         if (n.y > 0.5) n = waterNormal(playerPos.xz + cameraPosition.xz);
     }
 #endif
+    vec3 so = toVoxel(playerPos) + n * 0.02;
+    float sunVis = hasSkylight && !trace(so, lightDir(), 1e9, ivec3(-1), false).hit ? 1.0 : 0.0;
     vec3 light = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y : 1.0)
-        + lightRadiance() * max(dot(n, lightDir()), 0.0) * sunShadow(playerPos, n)
+        + lightRadiance() * max(dot(n, lightDir()), 0.0) * sunVis
         + vec3(1.0, 0.65, 0.35) * pow(lm.x, 4.0) * 1.5 + 0.02 + nightVision * 0.4;
     float dist = length(playerPos);
     outColor = vec4(applyFog(albedo * (light + emission * LIGHT_STRENGTH), playerPos / dist, dist), c.a);
