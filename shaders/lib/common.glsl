@@ -1,3 +1,5 @@
+#define RT_RENDER_SCALE 50 // [33 50 100]
+#define TAA
 #define RT_SPP 1 // [1 2 4 8]
 #define RT_BOUNCES 2 // [1 2 3 4]
 #define LIGHT_STRENGTH 7.0 // [2.0 3.5 5.0 7.0 10.0]
@@ -66,12 +68,37 @@ vec3 decodeNormal(vec2 e) {
     return normalize(n);
 }
 
+#if RT_RENDER_SCALE == 33
+#define RT_STRIDE 3
+#elif RT_RENDER_SCALE == 50
+#define RT_STRIDE 2
+#else
+#define RT_STRIDE 1
+#endif
+// Full-resolution pixel that a low-resolution ray pixel stands for this frame; cycles through all of them
+ivec2 rayPixel(ivec2 low) {
+    int i = (frameCounter * (RT_STRIDE == 3 ? 5 : 3)) % (RT_STRIDE * RT_STRIDE);
+    return min(low * RT_STRIDE + ivec2(i % RT_STRIDE, i / RT_STRIDE), ivec2(viewWidth, viewHeight) - 1);
+}
+
+// Sub-pixel camera offset in NDC (R2 sequence, 16 frames)
+vec2 taaJitter(int frame) {
+#ifdef TAA
+    float i = float((frame + 16) % 16) + 1.0;
+    return (fract(vec2(0.7548777, 0.5698403) * i) - 0.5) * 2.0 / vec2(viewWidth, viewHeight);
+#else
+    return vec2(0.0);
+#endif
+}
+
 vec3 viewFromDepth(vec2 uv, float depth) {
+    uv -= taaJitter(frameCounter) * 0.5;
     if (depth < 0.56) depth = (depth - 0.5) / MC_HAND_DEPTH + 0.5;
     vec4 p = gbufferProjectionInverse * vec4(vec3(uv, depth) * 2.0 - 1.0, 1.0);
     return p.xyz / p.w;
 }
 vec3 rayDir(vec2 uv) {
+    uv -= taaJitter(frameCounter) * 0.5;
     vec4 p = gbufferProjectionInverse * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
     return mat3(gbufferModelViewInverse) * normalize(p.xyz / p.w);
 }

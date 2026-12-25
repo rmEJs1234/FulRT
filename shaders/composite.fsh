@@ -16,7 +16,7 @@ vec3 shadeHit(Hit h, float skyVis) {
     vec3 p = fromVoxel(h.pos);
     vec4 view = gbufferModelView * vec4(p, 1.0);
     vec4 clip = gbufferProjection * view;
-    vec2 hitUv = clip.xy / clip.w * 0.5 + 0.5;
+    vec2 hitUv = (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
     if (clip.w > 0.0 && all(greaterThan(hitUv, vec2(0.0))) && all(lessThan(hitUv, vec2(1.0)))) {
         float seen = length(viewFromDepth(hitUv, texture(depthtex1, hitUv).r));
         if (abs(seen - length(view.xyz)) < 0.1 + 0.02 * seen) return texture(colortex0, hitUv).rgb;

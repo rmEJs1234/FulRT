@@ -14,6 +14,7 @@ flat out float emission;
 void main() {
     vec4 view = gl_ModelViewMatrix * gl_Vertex;
     gl_Position = gl_ProjectionMatrix * view;
+    gl_Position.xy += taaJitter(frameCounter) * gl_Position.w;
     playerPos = (gbufferModelViewInverse * view).xyz;
     uv = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
     lm = clamp(((gl_TextureMatrix[1] * gl_MultiTexCoord1).xy - 1.0 / 32.0) * 16.0 / 15.0, 0.0, 1.0);

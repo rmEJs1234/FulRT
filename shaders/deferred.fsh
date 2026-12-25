@@ -1,11 +1,9 @@
 #version 430 compatibility
-// Path traces indirect + block light through the voxel volume and accumulates it over time
+// Path traces indirect + block light through the voxel volume at the ray render scale
 #include "/lib/common.glsl"
 #include "/lib/trace.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex1;
-uniform sampler2D colortex3;
-uniform sampler2D colortex4;
 /*
 const int colortex0Format = RGBA16F;
 const int colortex1Format = RGBA16;
@@ -13,14 +11,15 @@ const int colortex2Format = RGBA8;
 const int colortex3Format = RGBA16F;
 const int colortex4Format = RGBA16F;
 const int colortex5Format = RGBA16F;
+const int colortex6Format = RGBA16F;
+const int colortex7Format = RGBA16F;
 */
 const bool colortex3Clear = false;
 const bool colortex4Clear = false;
+const bool colortex7Clear = false;
 const vec4 colortex0ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
-in vec2 uv;
-/* RENDERTARGETS: 3,4 */
-layout(location = 0) out vec4 outLight;    // rgb light, a history length
-layout(location = 1) out vec4 outSurface;  // xyz normal, w distance (0 = sky)
+/* RENDERTARGETS: 6 */
+layout(location = 0) out vec4 outLight;    // rgb light, a = 1 when a surface was hit
 
 vec3 tracePath(vec3 o, vec3 n, float skyVis) {
     vec3 total = sampleLights(o, n);
@@ -44,19 +43,16 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis) {
     return min(total, vec3(12.0));
 }
 
+
 void main() {
-    ivec2 px = ivec2(gl_FragCoord.xy);
+    ivec2 px = rayPixel(ivec2(gl_FragCoord.xy));
+    outLight = vec4(0.0);
     float depth = texelFetch(depthtex0, px, 0).r;
-    if (depth >= 1.0) {
-        outLight = vec4(0.0);
-        outSurface = vec4(0.0);
-        return;
-    }
-    bool hand = depth < 0.56;
+    if (depth >= 1.0) return;
     vec4 g = texelFetch(colortex1, px, 0);
     vec3 n = decodeNormal(g.xy);
     vec2 lm = g.zw;
-    vec3 view = viewFromDepth(uv, depth);
+    vec3 view = viewFromDepth((vec2(px) + 0.5) / vec2(viewWidth, viewHeight), depth);
     vec3 pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz;
     float dist = length(view);
     initRng(px);
@@ -75,34 +71,6 @@ void main() {
     vec3 vanilla = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y * 0.8 : 1.0)
         + vec3(1.0, 0.65, 0.35) * pow(lm.x, 4.0) * 1.5;
     light = mix(light, vanilla, edge);
-
-    // Temporal accumulation with per-tap surface checks
-    vec3 prevView = (gbufferPreviousModelView * vec4(pos + cameraPosition - previousCameraPosition, 1.0)).xyz;
-    vec4 clip = gbufferPreviousProjection * vec4(prevView, 1.0);
-    vec2 prevUv = hand ? uv : clip.xy / clip.w * 0.5 + 0.5;
-    float prevDist = hand ? dist : length(prevView);
-    vec4 hist = vec4(0.0);
-    float weight = 0.0;
-    if (clip.w > 0.0 && all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0)))) {
-        vec2 q = prevUv * vec2(viewWidth, viewHeight) - 0.5;
-        ivec2 base = ivec2(floor(q));
-        vec2 f = q - vec2(base);
-        ivec2 limit = ivec2(viewWidth, viewHeight) - 1;
-        for (int i = 0; i < 4; i++) {
-            ivec2 k = ivec2(i & 1, i >> 1);
-            ivec2 c = clamp(base + k, ivec2(0), limit);
-            vec4 s = texelFetch(colortex4, c, 0);
-            float w = (k.x == 1 ? f.x : 1.0 - f.x) * (k.y == 1 ? f.y : 1.0 - f.y);
-            float slope = max(abs(dot(n, view) / dist), 0.05);
-            if (abs(s.w - prevDist) > 0.05 + 0.01 * prevDist / slope || dot(s.xyz, n) < 0.85) w = 0.0;
-            hist += texelFetch(colortex3, c, 0) * w;
-            weight += w;
-        }
-    }
-    if (weight > 0.01) hist /= weight; else hist = vec4(0.0);
-    if (any(isnan(hist)) || any(isinf(hist))) hist = vec4(0.0);
-    if (any(isnan(light)) || any(isinf(light))) light = hist.rgb;
-    float len = min(hist.a + 1.0, hand ? 8.0 : 48.0);
-    outLight = vec4(mix(hist.rgb, light, 1.0 / len), len);
-    outSurface = vec4(n, dist);
+    if (any(isnan(light)) || any(isinf(light))) light = vec3(0.0);
+    outLight = vec4(light, 1.0);
 }

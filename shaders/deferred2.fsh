@@ -1,4 +1,4 @@
 #version 430 compatibility
-#define SRC colortex5
-#define STEP 2
+#define SRC colortex3
+#define STEP 1
 #include "/lib/atrous.glsl"
