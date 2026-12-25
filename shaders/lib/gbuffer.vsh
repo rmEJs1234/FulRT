@@ -1,0 +1,29 @@
+#include "/lib/common.glsl"
+#ifdef TERRAIN
+in vec2 mc_Entity;
+in vec4 at_midBlock;
+#endif
+out vec2 uv;
+out vec2 lm;
+out vec4 color;
+out vec3 normal;
+out vec3 playerPos;
+flat out int blockId;
+flat out float emission;
+
+void main() {
+    vec4 view = gl_ModelViewMatrix * gl_Vertex;
+    gl_Position = gl_ProjectionMatrix * view;
+    playerPos = (gbufferModelViewInverse * view).xyz;
+    uv = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
+    lm = clamp(((gl_TextureMatrix[1] * gl_MultiTexCoord1).xy - 1.0 / 32.0) * 16.0 / 15.0, 0.0, 1.0);
+    color = gl_Color;
+    normal = mat3(gbufferModelViewInverse) * (gl_NormalMatrix * gl_Normal);
+    blockId = -1;
+    emission = 0.0;
+#ifdef TERRAIN
+    color.a = 1.0; // separateAo: alpha is vanilla AO, which the traced light replaces
+    blockId = int(mc_Entity.x + 0.5);
+    emission = at_midBlock.w / 15.0;
+#endif
+}
