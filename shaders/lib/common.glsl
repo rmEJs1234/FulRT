@@ -1,4 +1,4 @@
-#define RT_RENDER_SCALE 50 // [33 50 100]
+#define RT_RENDER_SCALE 33 // [25 33 50 100]
 #define TAA
 #define RT_SPP 1 // [1 2 4 8]
 #define RT_BOUNCES 2 // [1 2 3 4]
@@ -69,7 +69,9 @@ vec3 decodeNormal(vec2 e) {
     return normalize(n);
 }
 
-#if RT_RENDER_SCALE == 33
+#if RT_RENDER_SCALE == 25
+#define RT_STRIDE 4
+#elif RT_RENDER_SCALE == 33
 #define RT_STRIDE 3
 #elif RT_RENDER_SCALE == 50
 #define RT_STRIDE 2
@@ -78,7 +80,7 @@ vec3 decodeNormal(vec2 e) {
 #endif
 // Full-resolution pixel that a low-resolution ray pixel stands for this frame; cycles through all of them
 ivec2 rayPixel(ivec2 low) {
-    int i = (frameCounter * (RT_STRIDE == 3 ? 5 : 3)) % (RT_STRIDE * RT_STRIDE);
+    int i = (frameCounter * (RT_STRIDE == 4 ? 7 : RT_STRIDE == 3 ? 5 : 3)) % (RT_STRIDE * RT_STRIDE);
     return min(low * RT_STRIDE + ivec2(i % RT_STRIDE, i / RT_STRIDE), ivec2(viewWidth, viewHeight) - 1);
 }
 

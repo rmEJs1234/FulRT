@@ -1,5 +1,5 @@
 #version 430 compatibility
-// Path traces indirect + block light through the voxel volume at the ray render scale
+// Path traces indirect + block light, and one shadow ray towards the sun, at the ray render scale
 #include "/lib/common.glsl"
 #include "/lib/trace.glsl"
 uniform sampler2D depthtex0;
@@ -13,13 +13,16 @@ const int colortex4Format = RGBA16F;
 const int colortex5Format = RGBA16F;
 const int colortex6Format = RGBA16F;
 const int colortex7Format = RGBA16F;
+const int colortex8Format = RGBA16F;
+const int colortex9Format = RGBA16F;
 */
 const bool colortex3Clear = false;
 const bool colortex4Clear = false;
 const bool colortex7Clear = false;
+const bool colortex9Clear = false;
 const vec4 colortex0ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 /* RENDERTARGETS: 6 */
-layout(location = 0) out vec4 outLight;    // rgb light, a = 1 when a surface was hit
+layout(location = 0) out vec4 outLight;    // rgb light, a = 0 for sky, else 1 + sun visibility
 
 vec3 tracePath(vec3 o, vec3 n, float skyVis, bool hand) {
     vec3 total = sampleLights(o, n);
@@ -63,8 +66,15 @@ void main() {
     // Sky seen from places without skylight is just geometry missing from the volume
     float skyVis = hasSkylight ? smoothstep(0.0, 0.2, lm.y) : 1.0;
     vec3 light = vec3(0.0);
+    vec3 o = toVoxel(pos) + n * (0.01 + dist * 0.0005);
+    float sun = 0.0;
+    if (hasSkylight && dot(n, lightDir()) > 0.0) {
+        vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
+        // Past the traced volume skylight is the only hint left
+        sun = max(a.x, max(a.y, a.z)) > 0.97 ? smoothstep(0.85, 0.95, lm.y)
+            : trace(o, l, 1e9, ivec3(-1), depth < 0.56).hit ? 0.0 : 1.0;
+    }
     if (edge < 1.0) {
-        vec3 o = toVoxel(pos) + n * (0.01 + dist * 0.0005);
         for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis, depth < 0.56);
         light /= float(RT_SPP);
     }
@@ -72,5 +82,5 @@ void main() {
         + vec3(1.0, 0.65, 0.35) * pow(lm.x, 4.0) * 1.5;
     light = mix(light, vanilla, edge);
     if (any(isnan(light)) || any(isinf(light))) light = vec3(0.0);
-    outLight = vec4(light, 1.0);
+    outLight = vec4(light, 1.0 + sun);
 }
