@@ -13,6 +13,14 @@ flat in float emission;
 
 #ifdef FORWARD
 #include "/lib/trace.glsl"
+#include "/lib/mob_shadow.glsl"
+#endif
+#ifdef TERRAIN
+flat in vec2 tileMid;
+flat in vec2 tileHalf;
+in vec2 leafSpeed;
+#include "/lib/sky.glsl"
+#include "/lib/water.glsl"
 #endif
 
 #if defined SKY || defined COLOR_ONLY || (defined FORWARD && !defined WATER)
@@ -25,15 +33,6 @@ layout(location = 1) out vec4 outNormal;
 layout(location = 2) out vec4 outMaterial;
 #define HAS_GBUFFER
 #endif
-
-vec3 waterNormal(vec2 p) {
-    float t = frameTimeCounter;
-    vec2 g = vec2(0.0);
-    g += vec2(0.8, 0.6) * cos(dot(p, vec2(0.8, 0.6)) * 1.7 + t * 1.3);
-    g += vec2(-0.6, 0.8) * cos(dot(p, vec2(-0.6, 0.8)) * 2.9 + t * 1.9) * 0.7;
-    g += vec2(0.28, -0.96) * cos(dot(p, vec2(0.28, -0.96)) * 5.3 + t * 2.7) * 0.5;
-    return normalize(vec3(g.x * 0.018, 1.0, g.y * 0.018));
-}
 
 void main() {
     vec4 c = color;
@@ -65,18 +64,38 @@ void main() {
 #ifdef WATER
     if (blockId == 1) {
         albedo = toLinear(color.rgb) * 0.25;
-        c.a = 0.6;
-        if (n.y > 0.5) n = waterNormal(playerPos.xz + cameraPosition.xz);
+        // composite1 colours the water by its depth. Falling water has no depth to speak of, so it keeps some body here
+        c.a = n.y > 0.5 ? 0.04 : 0.45;
+        if (n.y > 0.5) n = waterNormal(playerPos.xz + cameraPosition.xz, length(playerPos));
     }
 #endif
+#ifdef WEATHER
+    if (c.b > c.r * 1.3) discard; // final.fsh draws the rain, this is only for snow
+#endif
     vec3 so = toVoxel(playerPos) + n * 0.02;
-    float sunVis = hasSkylight && !trace(so, lightDir(), 1e9, ivec3(-1), false).hit ? 1.0 : 0.0;
+    float sunVis = hasSkylight && !trace(so, lightDir(), 1e9, ivec3(-1), true).hit ? mobShadow(playerPos, n) : 0.0;
     vec3 light = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y : 1.0)
         + lightRadiance() * max(dot(n, lightDir()), 0.0) * sunVis
         + vec3(1.0, 0.65, 0.35) * pow(lm.x, 4.0) * 1.5 + 0.02 + nightVision * 0.4;
     float dist = length(playerPos);
     outColor = vec4(applyFog(albedo * (light + emission * LIGHT_STRENGTH), playerPos / dist, dist), c.a);
 #elif !defined SKY && !defined COLOR_ONLY
+#ifdef TERRAIN
+    float puddle = 0.0;
+    if (wetness > 0.0 && biome_precipitation == 1 && n.y > 0.9 && blockId != 10) {
+        vec2 p = playerPos.xz + cameraPosition.xz;
+        float dist = length(playerPos), wet = wetness * smoothstep(0.88, 0.96, lm.y); // skylight stands in for "rained on"
+        puddle = wet * smoothstep(0.50, 0.60, noise2(p * 0.23) * 0.65 + noise2(p * 0.9) * 0.35);
+        albedo *= mix(1.0, 0.55, wet);
+        if (puddle > 0.5) {
+            vec2 s = rainRings(p, dist);
+            n = normalize(vec3(-s.x, 1.0, -s.y));
+        }
+    }
+#else
+    // Raindrops hitting the ground come as saturated blue pixels, final.fsh draws its own
+    if (rainStrength > 0.0 && c.b > 0.6 && c.b > c.g * 1.8 && c.b > c.r * 2.5) discard;
+#endif
     outColor = vec4(albedo, c.a);
 #endif
 
@@ -85,18 +104,44 @@ void main() {
 #ifdef GLOW
     glow = 1.0;
 #endif
-    float f0 = 0.0;
+    float f0 = 0.0, rough = 0.0;
 #ifdef WATER
-    f0 = blockId == 1 ? 0.02 : 0.04;
+    f0 = 0.04;
 #else
-    if (blockId == 30) f0 = 0.5;
-    if (blockId == 31) f0 = 0.05;
+#if defined TERRAIN && !defined FORWARD
+    vec3 px = dFdx(playerPos), py = dFdy(playerPos);
+    vec2 ux = dFdx(uv), uy = dFdy(uv);
+    if (puddle > 0.5) f0 = 0.04;
+    else if (blockId >= 30 && blockId <= 34) {
+        f0 = blockId < 33 ? 1.0 : blockId == 33 ? 0.04 : 0.06;
+        // The texture stands in for the height of the surface: its bright parts are worn smooth, its dark lines are dents
+        float mean = lum(toLinear(textureLod(gtexture, tileMid, 4.0).rgb * color.rgb));
+        rough = float[5](0.26, 0.34, 0.50, 0.36, 0.16)[blockId - 30] * mix(1.45, 0.85, smoothstep(0.5, 1.2, lum(albedo) / max(mean, 0.01)));
+        vec2 texel = 1.0 / vec2(textureSize(gtexture, 0)), lo = tileMid - tileHalf + texel * 0.5, hi = tileMid + tileHalf - texel * 0.5;
+        vec2 slope = vec2(lum(textureLod(gtexture, clamp(uv + vec2(texel.x, 0.0), lo, hi), 0.0).rgb) - lum(textureLod(gtexture, clamp(uv - vec2(texel.x, 0.0), lo, hi), 0.0).rgb),
+            lum(textureLod(gtexture, clamp(uv + vec2(0.0, texel.y), lo, hi), 0.0).rgb) - lum(textureLod(gtexture, clamp(uv - vec2(0.0, texel.y), lo, hi), 0.0).rgb));
+        float turn = ux.x * uy.y - ux.y * uy.x;
+        if (abs(turn) > 0.0) {
+            vec3 t = normalize((px * uy.y - py * ux.y) * sign(turn)), b = normalize((py * ux.x - px * uy.x) * sign(turn));
+            n = normalize(n - (t * slope.x + b * slope.y) * 0.45 * smoothstep(32.0, 8.0, length(playerPos)));
+        }
+    }
+#endif
 #endif
     outNormal = vec4(encodeNormal(n), lm);
 #ifdef ENTITY
     outMaterial = vec4(glow, f0, 1.0, 1.0); // b: moves on its own
 #else
-    outMaterial = vec4(glow, f0, 0.0, 1.0);
+    outMaterial = vec4(glow, f0, 0.0, 1.0 - min(rough, 0.9));
+#ifdef TERRAIN
+    if (blockId >= 40 && blockId <= 44) {
+        vec2 v = (clamp(leafSpeed / LEAF_SPEED, -1.0, 1.0) * 127.0 + 128.0) / 255.0;
+        outMaterial = vec4(v.x, 0.0, 0.25, v.y);
+    }
+#endif
+#ifdef WATER
+    if (blockId == 1) outMaterial = vec4(color.r, WATER_F0, color.b, color.g); // rest of the material is the biome tint
+#endif
 #endif
 #endif
 }

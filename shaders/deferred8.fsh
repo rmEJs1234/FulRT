@@ -1,0 +1,90 @@
+#version 430 compatibility
+// Combines albedo, traced light and direct sun
+#include "/lib/common.glsl"
+#include "/lib/sky.glsl"
+#include "/lib/mob_shadow.glsl"
+uniform sampler2D depthtex0;
+uniform sampler2D colortex0;
+uniform sampler2D colortex1;
+uniform sampler2D colortex2;
+uniform sampler2D colortex4;
+uniform sampler2D colortex5;
+uniform sampler2D colortex10;
+in vec2 uv;
+#ifdef VOXELRT_DLSS
+// DLSS cleans up the raw rays itself: use them as they are and keep the albedo for it
+uniform sampler2D colortex6;
+/* RENDERTARGETS: 0,3 */
+layout(location = 1) out vec4 outAlbedo;
+#else
+/* RENDERTARGETS: 0,5 */
+layout(location = 1) out vec4 outAlbedo;
+#endif
+layout(location = 0) out vec4 outColor;
+
+// Cleans the last noise out of soft shadow edges, leaves hard ones alone
+float sunVisibility(ivec2 px, vec3 n) {
+    vec4 c = texelFetch(colortex4, px, 0);
+    float sum = c.w, total = 1.0;
+    ivec2 limit = ivec2(viewWidth, viewHeight) - 1;
+    for (int y = -2; y <= 2; y++) {
+        for (int x = -2; x <= 2; x++) {
+            vec4 s = texelFetch(colortex4, clamp(px + ivec2(x, y), ivec2(0), limit), 0);
+            float dv = s.w - c.w;
+            float w = exp(-dv * dv * 10.0 - float(x * x + y * y) * 0.2);
+            if (abs(s.z - c.z) > 0.02 * c.z + 0.05 || dot(decodeNormal(s.xy), n) < 0.9) w = 0.0;
+            sum += s.w * w;
+            total += w;
+        }
+    }
+    return sum / total;
+}
+
+void main() {
+    ivec2 px = ivec2(gl_FragCoord.xy);
+    float depth = texelFetch(depthtex0, px, 0).r;
+    vec3 base = texelFetch(colortex0, px, 0).rgb;
+    outAlbedo = vec4(base, 1.0);
+#ifdef VOXELRT_DLSS
+    vec4 raw = texelFetch(colortex6, min(px / RT_STRIDE, textureSize(colortex6, 0) - 1), 0);
+#endif
+    vec4 cloud = readLow(colortex10, depthtex0, px, depth, 1, false);
+    if (depth >= 1.0) {
+        outColor = vec4((skyView(rayDir(uv), 40.0) + base) * cloud.a + cloud.rgb, 1.0);
+        return;
+    }
+    vec3 pos = (gbufferModelViewInverse * vec4(viewFromDepth(uv, depth), 1.0)).xyz;
+    vec3 n = decodeNormal(texelFetch(colortex1, px, 0).xy);
+    vec4 material = texelFetch(colortex2, px, 0);
+    float emission = isLeaf(material) ? 0.0 : material.r;
+#ifdef VOXELRT_DLSS
+    vec3 light = raw.rgb;
+    float sunSeen = max(raw.a - 1.0, 0.0);
+#else
+    vec3 light = texelFetch(colortex5, px, 0).rgb;
+    float sunSeen = sunVisibility(px, n);
+#endif
+    if (hasSkylight && sunSeen > 0.0 && depth >= 0.56) sunSeen *= mobShadow(pos, n);
+    light += 0.004 + nightVision * 0.4;
+    float ndl = max(dot(n, lightDir()), 0.0);
+    bool leaf = isLeaf(material);
+    if (hasSkylight && sunSeen > 0.0 && (ndl > 0.0 || leaf)) {
+        vec3 v = normalize(pos);
+        float against = max(dot(v, lightDir()), 0.0), edge = 1.0 - min(abs(dot(n, v)), 1.0);
+        vec3 seen = vec3(ndl);
+        // Looking towards the sun: rough surfaces shine along their edges, leaves glow in their own colour
+        if (ndl > 0.0) seen += 1.6 * against * against * against * edge * edge * edge * edge;
+        if (leaf) seen += max(mix(vec3(1.0), base / max(lum(base), 0.01), 0.25), 0.0) * vec3(1.15, 1.0, 0.75) * (0.18 + 1.9 * pow(against, 4.0));
+        light += lightRadiance() * seen * sunSeen * cloudShadow(pos);
+    }
+    light += emission * emission * LIGHT_STRENGTH * smoothstep(0.05, 0.6, lum(base));
+    float dist = length(pos);
+    vec3 color = base * light * (isMetal(material) ? 0.22 : 1.0); // metal has no colour of its own beside what it mirrors
+    float a = (1.0 - material.a) * (1.0 - material.a);
+    if (material.g > 0.01 && a > 0.0025 && ndl > 0.0 && hasSkylight) { // the sun in a rough surface, too small for the mirror rays to find
+        vec3 v = pos / dist, h = normalize(lightDir() - v);
+        float nh = max(dot(n, h), 0.0), lh = max(dot(lightDir(), h), 0.0), d = nh * nh * (a * a - 1.0) + 1.0;
+        color += min(lightRadiance() * ndl * sunSeen * cloudShadow(pos) * specularOf(material, base, lh) * a * a / (d * d) / (4.0 * max(lh * lh, 0.1) * (a + 0.5)), vec3(8.0));
+    }
+    outColor = vec4(applyFog(color, pos / dist, dist) * cloud.a + cloud.rgb, 1.0);
+}

@@ -1,18 +1,31 @@
 #version 430 compatibility
-// Rebuilds full-resolution reflections from the low-resolution mirror rays, then medium fog
+// Looks through water, rebuilds full-resolution reflections from the low-resolution mirror rays, then medium fog
 #include "/lib/common.glsl"
+#include "/lib/sky.glsl"
+#include "/lib/water.glsl"
 uniform sampler2D depthtex0;
+uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
 uniform sampler2D colortex2;
+uniform sampler2D colortex6;
 uniform sampler2D colortex8;
 uniform sampler2D colortex9;
+uniform sampler2D colortex10;
+uniform sampler2D colortex11;
+#ifdef VOXELRT_DLSS
+uniform sampler2D colortex3;
+#define ALBEDO colortex3
+#else
+uniform sampler2D colortex5;
+#define ALBEDO colortex5
+#endif
 in vec2 uv;
 /* RENDERTARGETS: 0,9 */
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outHistory; // rgb reflection, a = summed sample confidence
 
-vec4 resolveReflection(ivec2 px, vec3 n, vec3 pos, float dist) {
+vec4 resolveReflection(ivec2 px, vec3 n, vec3 pos, float dist, float rough) {
     vec4 sum = vec4(0.0);
     vec3 mean = vec3(0.0), sq = vec3(0.0);
     float count = 0.0, best = 0.0, reach = 0.0;
@@ -27,7 +40,7 @@ vec4 resolveReflection(ivec2 px, vec3 n, vec3 pos, float dist) {
             vec2 d = vec2(q - px);
             float w = exp(-dot(d, d) * 1.5) + 1e-5;
             vec3 qp = (gbufferModelViewInverse * vec4(viewFromDepth((vec2(q) + 0.5) / vec2(viewWidth, viewHeight), texelFetch(depthtex0, q, 0).r), 1.0)).xyz;
-            if (dot(decodeNormal(texelFetch(colortex1, q, 0).xy), n) < 0.97 || abs(dot(n, qp - pos)) > 0.05 + 0.01 * dist) w *= 1e-3;
+            if (dot(decodeNormal(texelFetch(colortex1, q, 0).xy), n) < (rough > 0.05 ? 0.85 : 0.97) || abs(dot(n, qp - pos)) > 0.05 + 0.01 * dist) w *= 1e-3;
             else { mean += s.rgb; sq += s.rgb * s.rgb; count += 1.0; best = max(best, w); }
             sum += vec4(s.rgb, 1.0) * w;
             reach += s.a * w;
@@ -39,14 +52,44 @@ vec4 resolveReflection(ivec2 px, vec3 n, vec3 pos, float dist) {
     mean /= count;
     vec3 dev = sqrt(max(sq / count - mean * mean, vec3(0.0))) * 1.5;
     // What a mirror shows moves like an object that far behind its surface
-    vec3 virtualPos = pos * (1.0 + reach / sum.a / dist) + cameraPosition - previousCameraPosition;
+    vec3 virtualPos = pos * (1.0 + (rough > 0.05 ? 0.0 : reach / sum.a / dist)) + cameraPosition - previousCameraPosition;
     vec4 clip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(virtualPos, 1.0));
     vec2 prevUv = (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
     vec4 hist = vec4(0.0);
     if (clip.w > 0.0 && all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0)))) hist = texture(colortex9, prevUv);
     if (!(hist.a > 0.01)) return vec4(now, best);
-    float trust = min(hist.a, 6.0);
+    float trust = min(hist.a, rough > 0.05 ? 24.0 : 6.0);
+    if (rough > 0.05) dev = dev * 2.0 + 0.05;
     return vec4(mix(clamp(hist.rgb, mean - dev, mean + dev), now, best / (trust + best)), trust + best);
+}
+
+vec3 playerPos(ivec2 px, float depth) {
+    return (gbufferModelViewInverse * vec4(viewFromDepth((vec2(px) + 0.5) / vec2(viewWidth, viewHeight), depth), 1.0)).xyz;
+}
+// Wave-focused sunlight on something under water
+vec3 withCaustics(vec3 color, vec3 pos, ivec2 px) {
+    float sun = clamp(texelFetch(colortex6, min(px / RT_STRIDE, textureSize(colortex6, 0) - 1), 0).a - 1.0, 0.0, 1.0);
+    return hasSkylight ? color * mix(1.0, caustic(alongLight(pos + cameraPosition)), sun * smoothstep(0.0, 0.1, lightDir().y) * 0.85) : color;
+}
+// What is behind a water surface: bent by the waves, coloured by how much water there is
+vec3 throughWater(ivec2 px, vec3 pos, vec3 n, vec4 material, float skyLight) {
+    vec2 size = vec2(viewWidth, viewHeight);
+    float near = texelFetch(depthtex0, px, 0).r, depth = texelFetch(depthtex1, px, 0).r;
+    bool below = isEyeInWater == 1;
+    float thick = depth >= 1.0 ? 40.0 : length(playerPos(px, depth) - pos);
+    vec2 bend = (mat3(gbufferModelView) * vec3(n.x, 0.0, n.z)).xy * min(thick * 0.25, 1.0) * (below ? 0.9 : 0.45) / (1.0 + length(pos) * 0.08);
+    ivec2 q = clamp(px + ivec2(bend * size.y), ivec2(0), ivec2(size) - 1);
+#ifdef VOXELRT_DLSS // only the traced pixels hold finished light
+    q = rayPixel(q / RT_STRIDE);
+#endif
+    float bent = texelFetch(depthtex1, q, 0).r;
+    if (bent < near || !isWater(texelFetch(colortex2, q, 0))) { q = px; bent = depth; }
+    vec3 color = texelFetch(colortex0, q, 0).rgb;
+    if (below) return color;
+    vec3 ground = playerPos(q, bent), tint = material.rab, absorb = waterAbsorb(tint);
+    thick = bent >= 1.0 ? 40.0 : length(ground - pos);
+    if (bent < 1.0) color = mix(color, withCaustics(color, ground, q), smoothstep(0.0, 2.5, thick) * 0.8) * exp(-absorb * max(pos.y - ground.y, 0.0));
+    return color * exp(-absorb * thick) + 0.7 * waterScatter(tint, skyLight * skyLight * mix(0.4, 1.0, cloudShadow(pos))) * (1.0 - exp(-absorb * thick * 1.5));
 }
 
 void main() {
@@ -56,22 +99,42 @@ void main() {
     vec3 view = viewFromDepth(uv, depth);
     float dist = length(view);
     outHistory = vec4(0.0);
+    vec4 material = texelFetch(colortex2, px, 0), g = texelFetch(colortex1, px, 0);
+    vec3 pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz, n = decodeNormal(g.xy);
+    float f0 = material.g;
+    bool water = depth < 1.0 && isWater(material);
+    if (water) {
+        color = throughWater(px, pos, n, material, g.w);
+        if (cameraPosition.y > CLOUD_LOW) { // the water was drawn over clouds that are in front of it
+            vec4 cloud = readLow(colortex10, depthtex1, px, texelFetch(depthtex1, px, 0).r, 1, false);
+            color = color * cloud.a + cloud.rgb;
+        }
+        color = applyFog(color, pos / dist, dist);
+    } else if (isEyeInWater == 1 && depth >= 0.56 && depth < 1.0) color = withCaustics(color, pos, px);
 #ifdef REFLECTIONS
-    float f0 = texelFetch(colortex2, px, 0).g;
-    if (depth < 1.0 && f0 > 0.01 && isEyeInWater == 0) {
-        vec3 n = decodeNormal(texelFetch(colortex1, px, 0).xy);
-        vec3 pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz;
+    if (depth < 1.0 && f0 > 0.01 && (isEyeInWater == 0 || (water && isEyeInWater == 1))) {
 #ifdef VOXELRT_DLSS
         outHistory = texelFetch(colortex8, min(px / RT_STRIDE, textureSize(colortex8, 0) - 1), 0);
-        if (outHistory.a <= 0.0) outHistory = vec4(skyRadiance(reflect(pos / dist, n)), 0.0);
+        if (outHistory.a <= 0.0) outHistory = vec4(isEyeInWater == 1 ? waterScatter(WATER_TINT, eyeSkyLight()) : skyRadiance(reflect(pos / dist, n)), 0.0);
 #else
-        outHistory = resolveReflection(px, n, pos, dist);
+        outHistory = resolveReflection(px, n, pos, dist, water ? 0.0 : 1.0 - material.a);
 #endif
-        float fresnel = f0 + (1.0 - f0) * pow(1.0 - min(abs(dot(n, pos / dist)), 1.0), 5.0);
-        color = mix(color, outHistory.rgb, fresnel * (1.0 - smoothstep(0.65, 1.0, dist / far)));
+        float facing = min(abs(dot(n, pos / dist)), 1.0);
+        vec3 fresnel = water ? vec3(waterFresnel(facing, isEyeInWater == 1)) : specularOf(material, texelFetch(ALBEDO, px, 0).rgb, facing);
+        fresnel *= 1.0 - smoothstep(0.65, 1.0, dist / far);
+        color = color * (!water && isMetal(material) ? vec3(1.0) : 1.0 - fresnel) + outHistory.rgb * fresnel;
     }
 #endif
-    if (isEyeInWater == 1) color = mix(vec3(0.01, 0.07, 0.10) * (0.1 + lum(skyRadiance(vec3(0.0, 1.0, 0.0)))), color, exp(-dist * 0.05));
+    if (isEyeInWater == 1) {
+        vec3 left = exp(-waterAbsorb(WATER_TINT) * min(dist, 200.0));
+        color = color * left + waterScatter(WATER_TINT, eyeSkyLight()) * mix(0.45, 1.5, pos.y / dist * 0.5 + 0.5) * (1.0 - left);
+    }
+    else if (isEyeInWater == 0 && hasSkylight && depth >= 0.56 && depth < 1.0) // rain hides the distance
+        color = mix(skyRadiance(vec3(pos.x, max(pos.y, 0.0), pos.z) / dist), color, exp(-dist * 0.005 * rainStrength * smoothstep(0.1, 0.8, eyeSkyLight())));
+#ifdef LIGHT_SHAFTS
+    if (isEyeInWater == 0) color += readLow(colortex11, depthtex0, px, depth, roomDust() > 0.0 ? 2 : 1, true).r * lightRadiance();
+    else color += readLow(colortex11, depthtex0, px, depth, 1, false).rgb;
+#endif
     if (isEyeInWater == 2) color = mix(vec3(1.2, 0.25, 0.03), color, exp(-dist * 1.5));
     if (isEyeInWater == 3) color = mix(vec3(0.6, 0.75, 0.9), color, exp(-dist * 1.5));
     color *= mix(1.0, exp(-dist * 0.35), max(blindness, darknessFactor));

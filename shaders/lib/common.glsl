@@ -3,9 +3,14 @@
 #define RT_SPP 1 // [1 2 4 8]
 #define RT_BOUNCES 2 // [1 2 3 4]
 #define LIGHT_STRENGTH 7.0 // [2.0 3.5 5.0 7.0 10.0]
+#define BOUNCE_LIGHT 3.0 // [1.0 1.6 2.2 3.0 4.0]
 #define SUN_SOFTNESS 0.010 // [0.002 0.005 0.010 0.020 0.040]
 #define EXPOSURE 1.0 // [0.5 0.7 0.85 1.0 1.2 1.5 2.0]
 #define REFLECTIONS
+#define CLOUDS
+#define LIGHT_SHAFTS
+#define WIND 1.0 // [0.0 0.5 1.0 1.5 2.0]
+#define BLOOM 0.18 // [0.0 0.04 0.08 0.12 0.18 0.26]
 
 const ivec3 VOL = ivec3(256, 128, 256);
 const ivec3 GRID = ivec3(16, 8, 16);
@@ -17,7 +22,7 @@ const uint HAS_TRIS = 1u << 16; // faceTex: bits 0-5 opaque faces, 8-13 cutout f
 
 const float shadowDistance = 128.0;
 const float shadowDistanceRenderMul = 1.0;
-const int shadowMapResolution = 128; // the shadow pass only collects geometry, nothing is rasterised
+const int shadowMapResolution = 2048; // only mobs and players are drawn into it
 const float sunPathRotation = -30.0;
 
 uniform mat4 gbufferModelView;
@@ -33,19 +38,41 @@ uniform vec3 sunPosition;
 uniform vec3 shadowLightPosition;
 uniform vec3 fogColor;
 uniform float rainStrength;
+uniform float wetness;
+uniform int biome_precipitation; // where the camera is: 0 dry, 1 rain, 2 snow
 uniform float viewWidth;
 uniform float viewHeight;
 uniform float far;
 uniform float frameTimeCounter;
+uniform float frameTime;
 uniform float nightVision;
 uniform float blindness;
 uniform float darknessFactor;
 uniform int frameCounter;
 uniform int isEyeInWater;
+uniform ivec2 eyeBrightnessSmooth;
 uniform bool hasSkylight;
+
+// Leaves and plants, which light shines through. Entities have 1.0 there and water its tint, but water has a g as well
+bool isLeaf(vec4 material) { return material.g == 0.0 && material.b > 0.1 && material.b < 0.5; }
+
+// How far the wind moved a leaf since the last frame, its r and a hold it (128 = still)
+const float LEAF_SPEED = 0.04;
+vec3 leafMovement(vec4 material) {
+    return isLeaf(material) ? vec3(floor(material.r * 255.0 + 0.5) - 128.0, 0.0, floor(material.a * 255.0 + 0.5) - 128.0) / 127.0 * LEAF_SPEED : vec3(0.0);
+}
+bool isMetal(vec4 material) { return material.g > 0.5; }
+// Share of the light a solid surface mirrors
+vec3 specularOf(vec4 material, vec3 albedo, float facing) {
+    vec3 f0 = isMetal(material) ? albedo : vec3(material.g);
+    return f0 + (max(vec3(material.a), f0) - f0) * pow(1.0 - facing, 5.0);
+}
 
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
+
+// More of the shadow map for what is close to the camera
+vec2 shadowWarp(vec2 p) { return p / (0.1 + 0.9 * length(p)); }
 
 // Player space (camera-relative, world axes) <-> voxel volume space
 vec3 toVoxel(vec3 p) { return p + fract(cameraPosition) + vec3(VOL) * 0.5; }
@@ -85,6 +112,8 @@ ivec2 rayPixel(ivec2 low) {
     return min(low * RT_STRIDE + ivec2(i % RT_STRIDE, i / RT_STRIDE), ivec2(viewWidth, viewHeight) - 1);
 }
 
+ivec2 centerPixel(ivec2 low) { return min(low * RT_STRIDE + RT_STRIDE / 2, ivec2(viewWidth, viewHeight) - 1); }
+
 // Sub-pixel camera offset in NDC (R2 sequence, 16 frames)
 vec2 taaJitter(int frame) {
 #if defined TAA || defined VOXELRT_DLSS
@@ -113,7 +142,7 @@ vec3 lightDir() { return normalize(mat3(gbufferModelViewInverse) * shadowLightPo
 vec3 lightRadiance() {
     if (!hasSkylight) return vec3(0.0);
     float s = sunDir().y;
-    vec3 day = mix(vec3(3.4, 1.4, 0.45), vec3(2.7, 2.4, 2.05), smoothstep(0.0, 0.4, s));
+    vec3 day = mix(vec3(2.0, 0.84, 0.29), vec3(2.7, 2.4, 2.05), smoothstep(0.0, 0.42, s));
     vec3 c = s > 0.0 ? day : vec3(0.05, 0.08, 0.14);
     return c * smoothstep(0.0, 0.1, abs(s)) * (1.0 - 0.9 * rainStrength);
 }
@@ -123,11 +152,18 @@ vec3 skyRadiance(vec3 d) {
     vec3 sun = sunDir();
     float day = smoothstep(-0.12, 0.25, sun.y);
     vec3 zenith = mix(vec3(0.004, 0.007, 0.017), vec3(0.12, 0.28, 0.70), day);
-    vec3 horizon = mix(vec3(0.010, 0.015, 0.028), vec3(0.50, 0.65, 0.88), day);
-    float dusk = smoothstep(0.35, 0.0, abs(sun.y));
-    horizon += vec3(1.0, 0.33, 0.07) * dusk * pow(dot(d, sun) * 0.5 + 0.5, 5.0);
+    vec3 horizon = mix(vec3(0.010, 0.015, 0.028), vec3(0.42, 0.60, 0.90), day);
     vec3 c = mix(horizon, zenith, 1.0 - exp(-4.0 * max(d.y, 0.0)));
-    return mix(c, vec3(lum(c) * 0.6), rainStrength * 0.85);
+    // Sunset, after photographs: calm grey-blue overhead, warm haze along the horizon, gold only around the sun
+    float dusk = smoothstep(0.40, 0.20, sun.y) * smoothstep(-0.26, -0.06, sun.y);
+    if (dusk > 0.0) {
+        float up = max(d.y, 0.0), side = dot(d, sun) * 0.5 + 0.5, near = pow(side, 10.0), late = smoothstep(0.12, -0.10, sun.y);
+        vec3 high = mix(vec3(0.113, 0.176, 0.260), vec3(0.044, 0.067, 0.126), late);
+        vec3 mid = mix(mix(vec3(0.224, 0.253, 0.310), vec3(0.523, 0.301, 0.205), near), mix(vec3(0.113, 0.117, 0.176), vec3(0.393, 0.170, 0.135), near), late);
+        vec3 low = mix(mix(vec3(0.418, 0.284, 0.245), vec3(1.425, 0.328, 0.093), near), mix(vec3(0.199, 0.135, 0.160), vec3(0.864, 0.165, 0.054), near), late);
+        c = mix(c, mix(mix(high, mid, exp(-3.0 * up)), low, exp(-10.0 * up)), dusk);
+    }
+    return mix(c, vec3(0.92, 0.97, 1.05) * lum(c) * 0.50, rainStrength * 0.9);
 }
 
 vec3 applyFog(vec3 c, vec3 dir, float dist) {

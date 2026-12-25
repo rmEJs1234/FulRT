@@ -21,7 +21,7 @@ ivec2 cubeTexel(ivec3 cell, vec3 p, int axis) {
 }
 
 // Closest triangle of one voxel's list
-bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, inout Hit h) {
+bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipMobs, inout Hit h) {
     bool found = false;
     uint node = texelFetch(headTex, cell, 0).r;
     for (int i = 0; i < 1024 && node != 0u; i++) {
@@ -29,7 +29,7 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
         node = nodes[(node - 1u) * 2u + 1u];
         uint word = tris[t + 9];
         bool entity = (word >> 31) != 0u;
-        if (entity && skipEntities) continue;
+        if (entity && skipMobs && ((word >> 30) & 1u) != 0u) continue;
         vec2 h0 = unpackHalf2x16(tris[t + 3]), h1 = unpackHalf2x16(tris[t + 4]), h2 = unpackHalf2x16(tris[t + 5]);
         vec3 e1 = vec3(h0, h1.x), e2 = vec3(h1.y, h2);
         vec3 pv = cross(d, e2);
@@ -60,7 +60,8 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
 
 // Voxel DDA: full faces are tested on entry, triangle lists inside each voxel.
 // `stopCell` ends the ray early without a hit (used for shadow rays towards a light).
-Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
+// Only mirror rays see mobs, their shadow is in mob_shadow.glsl.
+Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipMobs) {
     Hit h = Hit(false, o, vec3(0.0), 0u, ivec2(-1));
     ivec3 cell = ivec3(floor(o));
     if (cell == stopCell || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VOL))) return h;
@@ -73,7 +74,7 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
         bool air = texelFetch(brickTex, brick, 0).r == 0u;
         vec3 side = (vec3(air ? (brick + ahead) * 8 : cell + ahead) - o) * inv;
         float t = min(side.x, min(side.y, side.z));
-        if ((faces & HAS_TRIS) != 0u && hitTriangles(cell, o, d, min(t + 0.001, tMax), skipEntities, h)) return h;
+        if ((faces & HAS_TRIS) != 0u && hitTriangles(cell, o, d, min(t + 0.001, tMax), skipMobs, h)) return h;
         if (t > tMax) return h;
         int axis = side.x < side.y && side.x < side.z ? 0 : side.y < side.z ? 1 : 2;
         if (air) {
@@ -144,7 +145,7 @@ vec3 sampleLights(vec3 p, vec3 n) {
     if (chosen.x < 0) return vec3(0.0);
     vec3 d = vec3(chosen) + 0.5 + (vec3(rand(), rand(), rand()) - 0.5) * 0.5 - p;
     float len = length(d);
-    if (trace(p, d / len, len, chosen, false).hit) return vec3(0.0);
+    if (trace(p, d / len, len, chosen, true).hit) return vec3(0.0);
     return voxelColor(texelFetch(voxelTex, chosen, 0).r) * sum * float(count) / float(tries);
 }
 
@@ -159,5 +160,5 @@ vec3 sampleSun(vec3 p, vec3 n) {
     vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
     float ndl = dot(n, l);
     if (ndl <= 0.0 || radiance.x <= 0.0) return vec3(0.0);
-    return trace(p, l, 1e9, ivec3(-1), false).hit ? vec3(0.0) : radiance * ndl;
+    return trace(p, l, 1e9, ivec3(-1), true).hit ? vec3(0.0) : radiance * ndl;
 }

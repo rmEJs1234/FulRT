@@ -2,6 +2,8 @@
 // DLSS only: collects this frame's traced pixels and their surface data for Ray Reconstruction.
 // Rows are flipped because DLSS counts from the top of the screen.
 #include "/lib/common.glsl"
+#include "/lib/sky.glsl"
+#include "/lib/water.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
 #if RT_STRIDE == 3
 const vec2 workGroupsRender = vec2(0.334, 0.334);
@@ -14,6 +16,7 @@ uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
+uniform sampler2D colortex10;
 uniform sampler2D colortex2;
 uniform sampler2D colortex3;
 uniform sampler2D colortex8;
@@ -49,22 +52,24 @@ void main() {
     vec3 view = viewFromDepth(uv, depth);
     vec3 pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz;
 
+    vec4 material = texelFetch(colortex2, px, 0);
+    bool water = isWater(material);
     vec3 diffuse = vec3(0.5), specular = vec3(0.0), n = vec3(0.0);
     float roughness = 0.0, z = far * 4.0, hit = 65504.0;
     if (depth < 1.0) {
         n = decodeNormal(texelFetch(colortex1, px, 0).xy);
         diffuse = texelFetch(colortex3, px, 0).rgb;
-        if (texelFetch(depthtex1, px, 0).r >= 1.0) diffuse = vec3(0.5); // water in front of nothing
+        if (water || texelFetch(depthtex1, px, 0).r >= 1.0) diffuse = vec3(0.3); // the colour of the ground says little about the water on it
         roughness = 1.0;
         z = -view.z;
         hit = 0.0;
-        float f0 = texelFetch(colortex2, px, 0).g;
+        float f0 = material.g;
         float reach = texelFetch(colortex8, min(low, textureSize(colortex8, 0) - 1), 0).a;
         if (f0 > 0.01 && reach > 0.0) {
-            float fresnel = f0 + (1.0 - f0) * pow(1.0 - min(abs(dot(n, normalize(pos))), 1.0), 5.0);
-            specular = vec3(fresnel);
-            diffuse *= 1.0 - fresnel;
-            roughness = 0.0;
+            float facing = min(abs(dot(n, normalize(pos))), 1.0);
+            specular = water ? vec3(waterFresnel(facing, isEyeInWater == 1)) : specularOf(material, diffuse, facing);
+            diffuse *= !water && isMetal(material) ? vec3(0.22) : 1.0 - specular;
+            roughness = water ? 0.0 : 1.0 - material.a;
             hit = reach;
         }
     }
@@ -72,7 +77,9 @@ void main() {
     vec2 motion = vec2(0.0);
     if (depth >= 0.56) { // the hand moves with the camera
         vec3 p = depth < 1.0 ? pos + cameraPosition - previousCameraPosition : pos;
-        if (depth < 1.0 && texelFetch(colortex2, px, 0).b > 0.5) p -= entityMovement(pos);
+        if (depth < 1.0 && material.b > 0.5 && !water) p -= entityMovement(pos);
+        if (depth < 1.0) p -= leafMovement(material);
+        if (depth >= 1.0 && texelFetch(colortex10, low, 0).a < 0.9) p = previousCloud(normalize(pos));
         vec4 clip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(p, 1.0));
         motion = (clip.xy / clip.w * 0.5 + 0.5 - (uv - taaJitter(frameCounter) * 0.5)) * screen / float(RT_STRIDE);
     }

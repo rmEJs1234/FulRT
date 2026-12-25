@@ -4,6 +4,7 @@
 #include "/lib/common.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex1;
+uniform sampler2D colortex2;
 uniform sampler2D colortex3;
 uniform sampler2D colortex4;
 uniform sampler2D colortex6;
@@ -65,7 +66,7 @@ void main() {
 #endif
 
     // Temporal accumulation with per-tap surface checks. Jitter is left out so a still camera never resamples.
-    vec3 prevView = (gbufferPreviousModelView * vec4(pos + cameraPosition - previousCameraPosition, 1.0)).xyz;
+    vec3 prevView = (gbufferPreviousModelView * vec4(pos + cameraPosition - previousCameraPosition - leafMovement(texelFetch(colortex2, px, 0)), 1.0)).xyz;
     vec4 clip = gbufferPreviousProjection * vec4(prevView, 1.0);
     vec2 prevUv = hand ? uv : (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
     float prevDist = hand ? dist : length(prevView);

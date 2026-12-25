@@ -1,6 +1,7 @@
 #version 430 compatibility
 // Turns the shadow pass into a scene builder: full block faces go into the voxel volume, every other
 // triangle (plants, stairs, fences, mobs, players) into per-voxel triangle lists.
+// Mobs and players are also drawn into the shadow map: rays only see them in reflections.
 #include "/lib/common.glsl"
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 3) out;
@@ -20,7 +21,10 @@ in vec2 vMidUv[];
 in vec4 vColor[];
 in vec4 vMidBlock[];
 in vec3 vPos[];
+in vec3 vRest[];
 flat in int vId[];
+flat in int vBlockEntity[];
+out vec2 gUv;
 
 bool inVolume(ivec3 c) { return all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, VOL)); }
 
@@ -68,7 +72,7 @@ uint packWord(vec3 c) {
 void main() {
     bool terrain = renderStage == MC_RENDER_STAGE_TERRAIN_SOLID || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT
         || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED || renderStage == MC_RENDER_STAGE_TERRAIN_TRANSLUCENT;
-    vec3 n = cross(vPos[1] - vPos[0], vPos[2] - vPos[0]);
+    vec3 n = cross(vRest[1] - vRest[0], vRest[2] - vRest[0]);
     float area = length(n);
     if (area < 1e-7) return;
     n /= area;
@@ -83,7 +87,15 @@ void main() {
             sum += vec4(s.rgb * s.a, s.a);
         }
         if (sum.a * vColor[0].a < 1.0) return; // mostly transparent overlay layers
-        addTriangle((1u << 31) | packWord(sum.rgb / sum.a * vColor[0].rgb));
+        bool mob = vBlockEntity[0] == 0;
+        addTriangle((1u << 31) | (mob ? 1u << 30 : 0u) | packWord(sum.rgb / sum.a * vColor[0].rgb));
+        if (!mob) return;
+        for (int i = 0; i < 3; i++) {
+            gl_Position = vec4(shadowWarp(gl_in[i].gl_Position.xy), gl_in[i].gl_Position.zw);
+            gUv = vUv[i];
+            EmitVertex();
+        }
+        EndPrimitive();
         return;
     }
 
@@ -91,7 +103,7 @@ void main() {
     if (id == 1 || id == 2) return;
     bool lava = id == 10;
     float level = lava ? 15.0 : vMidBlock[0].w;
-    ivec3 cell = ivec3(floor(toVoxel(vPos[0] + vMidBlock[0].xyz)));
+    ivec3 cell = ivec3(floor(toVoxel(vRest[0] + vMidBlock[0].xyz)));
 
     vec4 tex = vec4(0.0);
     for (int i = 0; i < 3; i++) {

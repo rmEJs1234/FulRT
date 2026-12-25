@@ -1,14 +1,19 @@
 #version 430 compatibility
-// Traces mirror reflections for water, glass, metal and polished blocks at the ray render scale
+// Traces mirror reflections for water, glass, metal and polished blocks, and light shafts, at the ray render scale
 #include "/lib/common.glsl"
 #include "/lib/trace.glsl"
+#include "/lib/sky.glsl"
+#include "/lib/water.glsl"
+#include "/lib/mob_shadow.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
 uniform sampler2D colortex2;
-/* RENDERTARGETS: 8 */
+uniform sampler2D colortex11;
+/* RENDERTARGETS: 8,11 */
 layout(location = 0) out vec4 outRefl;    // rgb, a = distance to what is mirrored (0 = not a mirror)
+layout(location = 1) out vec4 outShafts;  // in water: rgb. In air: strength, distance to the beam, distance to the surface, frames gathered
 
 vec3 shadeHit(Hit h, float skyVis) {
     // Use the rendered pixel when the hit point is on screen: full texture detail for free
@@ -23,7 +28,7 @@ vec3 shadeHit(Hit h, float skyVis) {
         float seen = length(viewFromDepth(hitUv, texture(depthtex1, hitUv).r));
         if (abs(seen - length(view.xyz)) < 0.1 + 0.02 * seen) return texture(colortex0, hitUv).rgb;
     }
-    vec3 light = skyRadiance(h.normal) * 0.5 * skyVis + sampleSun(h.pos, h.normal) * skyVis + 0.02;
+    vec3 light = skyRadiance(h.normal) * 0.5 * skyVis + sampleSun(h.pos, h.normal) * mobShadow(p, h.normal) * skyVis + 0.02;
     int base = gridBase(h.pos);
     if (base >= 0) {
         uint count = min(grid[base], 63u);
@@ -37,22 +42,124 @@ vec3 shadeHit(Hit h, float skyVis) {
     return albedo * (light + (((h.data >> 24) & 15u) != 0u ? emittedLight(h.data) : vec3(0.0)));
 }
 
+// Sunlight scattered by water on the way to the camera
+vec3 waterShafts(vec3 dir, float dist) {
+    const int N = 3;
+    float reach = min(dist, 36.0), jitter = dither(gl_FragCoord.xy), c = dot(dir, lightDir());
+    vec3 absorb = waterAbsorb(WATER_TINT), sum = vec3(0.0);
+    float depth = (1.0 - eyeSkyLight()) * 15.0; // skylight drops one level per block of water
+    for (int i = 0; i < N; i++) {
+        vec3 p = dir * reach * (float(i) + jitter) / float(N);
+        if (trace(toVoxel(p), lightDir(), 1e9, ivec3(-1), true).hit) continue;
+        float sun = cloudShadow(p) / float(N);
+        for (int k = 0; k < 4; k++) { // beams are thin, look for them more often than for shadows
+            float t = reach * (float(i) + (float(k) + jitter) * 0.25) / float(N);
+            p = dir * t;
+            sum += 0.25 * sun * pow(caustic(alongLight(p + cameraPosition) * 0.45), 1.3) * exp(-absorb * (t + max(depth - p.y, 0.0)));
+        }
+    }
+    return sum * reach * lightRadiance() * (min(phase(c, 0.6), 4.0) + 0.3) * waterBody(WATER_TINT) * 0.10;
+}
+
+// The same for air. A few samples a frame are far too noisy for a thin beam, so they are averaged over the last 48
+// frames, each frame continuing one evenly spread sequence instead of drawing new random numbers.
+vec4 airShafts(vec3 dir, float dist) {
+    float dust = roomDust(), c = dot(dir, lightDir());
+    int n = dust > 0.0 ? 8 : 1;
+    float reach = min(dist, dust > 0.0 ? 48.0 : 96.0);
+    float open = (min(phase(c, 0.65), 4.0) + 0.15) * mix(0.0003, 0.0005, smoothstep(0.45, 0.05, abs(sunDir().y)));
+    float closed = (min(phase(c, 0.5), 3.0) * 0.5 + 0.5) * 0.085 * dust;
+    uint seed = hash(uint(gl_FragCoord.x) + hash(uint(gl_FragCoord.y)));
+    vec4 start = vec4(seed & 255u, (seed >> 8) & 255u, (seed >> 16) & 255u, seed >> 24) / 256.0;
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + 0.6180340 * float(frameCounter % 1024));
+    float sum = 0.0, far = 0.0;
+    for (int i = 0; i < n; i++) {
+        float x = (float(i) + jitter) / float(n), t = reach * (dust > 0.0 ? x * x : x), w = (dust > 0.0 ? 2.0 * x : 1.0) / float(n);
+        vec3 p = dir * t, o = toVoxel(p), to = lightDir();
+        vec2 u = fract(start.xy + float((frameCounter % 1024) * n + i) * vec2(0.7548777, 0.5698403));
+        if (dust > 0.0) { // soft edges, wider further from the hole
+            float z = u.x * 2.0 - 1.0, a = 6.2831853 * u.y;
+            to = normalize(to + vec3(sqrt(1.0 - z * z) * vec2(cos(a), sin(a)), z) * 0.03);
+        }
+        if (trace(o, to, 1e9, ivec3(-1), true).hit) continue;
+        float air = open;
+        if (dust > 0.0) {
+            // Only air under a roof is dusty. Looking up away from the sun sees that roof even from right below the hole
+            vec3 l = lightDir();
+            Hit roof = trace(o, normalize(vec3(-l.x, max(abs(l.y), 0.5), -l.z)), 1e9, ivec3(-1), true);
+            if (roof.hit) air += closed * min(t * 0.25, 1.0) * exp(-t * 0.03 - length(roof.pos - o) * 0.10); // no glare from a beam right at the eye
+        }
+        air *= cloudShadow(p) * w * reach;
+        sum += air;
+        far += air * t;
+    }
+    vec4 old = texelFetch(colortex11, ivec2(gl_FragCoord.xy), 0);
+    far = sum > 0.0 ? max(far / sum, 3.0) : old.a > 0.0 ? old.g : reach * 0.5;
+    // Follow the beam itself, not the wall behind it
+    vec3 beam = dir * (old.a > 0.0 ? old.g : far), moved = cameraPosition - previousCameraPosition;
+    vec4 now = gbufferProjection * (gbufferModelView * vec4(beam, 1.0)), was = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(beam + moved, 1.0));
+    vec2 uv = gl_FragCoord.xy / vec2(textureSize(colortex11, 0)) + (was.xy / was.w - now.xy / now.w) * 0.5;
+    float wall = min(length(dir * dist + moved), 96.0), gathered = 0.0;
+    if (was.w > 0.0 && all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)))) {
+        // Reading the past a little off centre each time slowly smooths out what grain is left
+        vec2 off = (fract(start.zw + float(frameCounter % 1024) * vec2(0.7548777, 0.5698403)) - 0.5) * 2.0 / vec2(textureSize(colortex11, 0));
+        for (int i = dust > 0.0 ? 0 : 1; i < 2 && gathered == 0.0; i++) {
+            old = texture(colortex11, uv + (i == 0 ? off : vec2(0.0)));
+            if (old.a > 0.0 && abs(old.b - wall) < 0.4 + 0.2 * wall) gathered = min(old.a, 47.0 / (1.0 + 60.0 * length(moved))); // while walking, beams slide past each other and would smear
+        }
+    }
+    return vec4(mix(old.rg, vec2(sum, far), 1.0 / (gathered + 1.0)), min(dist, 96.0), gathered + 1.0);
+}
+
 void main() {
     ivec2 px = rayPixel(ivec2(gl_FragCoord.xy));
     outRefl = vec4(0.0);
+    outShafts = vec4(0.0);
+#ifdef LIGHT_SHAFTS
+    if (hasSkylight && isEyeInWater < 2) {
+        bool air = isEyeInWater == 0;
+        ivec2 at = air ? centerPixel(ivec2(gl_FragCoord.xy)) : px; // air is gathered over time, so it must not wander
+        vec3 eye = viewFromDepth((vec2(at) + 0.5) / vec2(viewWidth, viewHeight), texelFetch(depthtex0, at, 0).r);
+        vec3 dir = mat3(gbufferModelViewInverse) * normalize(eye);
+        if (air) outShafts = airShafts(dir, length(eye));
+        else outShafts.rgb = waterShafts(dir, length(eye));
+    }
+#endif
 #ifdef REFLECTIONS
     float depth = texelFetch(depthtex0, px, 0).r;
-    if (depth >= 1.0 || texelFetch(colortex2, px, 0).g <= 0.01 || isEyeInWater != 0) return;
+    vec4 material = texelFetch(colortex2, px, 0);
+    bool fromBelow = isEyeInWater == 1 && isWater(material);
+    if (depth >= 1.0 || material.g <= 0.01 || (isEyeInWater != 0 && !fromBelow)) return;
     initRng(px);
     vec4 g = texelFetch(colortex1, px, 0);
     vec3 n = decodeNormal(g.xy);
     vec3 pos = (gbufferModelViewInverse * vec4(viewFromDepth((vec2(px) + 0.5) / vec2(viewWidth, viewHeight), depth), 1.0)).xyz;
     vec3 v = normalize(pos);
     if (dot(n, v) > 0.0) n = -n;
+    if (fromBelow && waterFresnel(abs(dot(n, v)), true) < 0.02 + 1e-3) return; // looking straight out, nothing worth a ray
+    float a = isWater(material) ? 0.0 : (1.0 - material.a) * (1.0 - material.a);
     vec3 r = reflect(v, n);
+    if (a > 0.0025) { // rough: mirror off one of its many tiny facets (GGX), the average over time is a blurred mirror
+        float u = rand(), cosT = sqrt((1.0 - u) / (1.0 + (a * a - 1.0) * u)), sinT = sqrt(max(1.0 - cosT * cosT, 0.0)), phi = rand() * 6.2831853;
+        vec3 t = normalize(cross(abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), n));
+        r = reflect(v, t * cos(phi) * sinT + cross(n, t) * sin(phi) * sinT + n * cosT);
+        r -= 2.0 * min(dot(r, n), 0.0) * n;
+    }
     float skyVis = hasSkylight ? smoothstep(0.0, 0.2, g.w) : 1.0;
     vec3 o = toVoxel(pos) + n * 0.01;
     Hit h = trace(o, r, 1e9, ivec3(-1), depth < 0.56);
-    outRefl = h.hit ? vec4(shadeHit(h, skyVis), length(h.pos - o) + 0.01) : vec4(skyRadiance(vec3(r.x, abs(r.y), r.z)) * skyVis, 500.0);
+    if (h.hit) outRefl = vec4(shadeHit(h, skyVis), length(h.pos - o) + 0.01);
+    else if (fromBelow) outRefl = vec4(vec3(0.0), 60.0);
+    else if (r.y < 0.0 && a > 0.0025) outRefl = vec4(skyRadiance(vec3(r.x, 0.0, r.z)) * 0.3 * skyVis, 500.0);
+    else {
+        r = normalize(vec3(r.x, abs(r.y) + 0.001, r.z));
+        vec4 cloud = marchClouds(r, 1e9, rand(), 9);
+        outRefl = vec4((skyView(r, a > 0.0025 ? 0.0 : 12.0) * cloud.a + cloud.rgb) * skyVis, 500.0);
+    }
+    if (a > 0.0025) outRefl.rgb = min(outRefl.rgb, vec3(5.0)); // one lucky ray must not make a spark
+    if (fromBelow) {
+        vec3 left = exp(-waterAbsorb(WATER_TINT) * outRefl.a);
+        outRefl.rgb = outRefl.rgb * left + waterScatter(WATER_TINT, eyeSkyLight()) * (1.0 - left);
+    }
 #endif
 }

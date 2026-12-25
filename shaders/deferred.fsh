@@ -4,6 +4,7 @@
 #include "/lib/trace.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex1;
+uniform sampler2D colortex2;
 /*
 const int colortex0Format = RGBA16F;
 const int colortex1Format = RGBA16;
@@ -15,33 +16,39 @@ const int colortex6Format = RGBA16F;
 const int colortex7Format = RGBA16F;
 const int colortex8Format = RGBA16F;
 const int colortex9Format = RGBA16F;
+const int colortex10Format = RGBA16F;
+const int colortex11Format = RGBA16F;
 */
 const bool colortex3Clear = false;
 const bool colortex4Clear = false;
 const bool colortex7Clear = false;
 const bool colortex9Clear = false;
+const bool colortex11Clear = false;
 const vec4 colortex0ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 /* RENDERTARGETS: 6 */
 layout(location = 0) out vec4 outLight;    // rgb light, a = 0 for sky, else 1 + sun visibility
 
-vec3 tracePath(vec3 o, vec3 n, float skyVis, bool hand) {
+vec3 tracePath(vec3 o, vec3 n, float skyVis) {
     vec3 total = sampleLights(o, n);
     vec3 through = vec3(1.0);
     for (int b = 0; b < RT_BOUNCES; b++) {
         vec3 dir = cosineDir(n);
-        Hit h = trace(o, dir, 1e9, ivec3(-1), hand && b == 0);
+        Hit h = trace(o, dir, 1e9, ivec3(-1), true);
         if (!h.hit) {
-            total += through * skyRadiance(dir) * (dir.y < 0.0 ? 0.35 : 1.0) * skyVis;
+            total += through * skyRadiance(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis;
             break;
         }
         if (isLava(h.data)) {
             total += through * emittedLight(h.data);
             break;
         }
-        through *= hitAlbedo(h);
+        vec3 albedo = hitAlbedo(h);
+        through *= albedo;
         o = h.pos;
         n = h.normal;
-        total += through * (sampleSun(o, n) * skyVis + sampleLights(o, n));
+        // Sunlit things light up what is next to them, stronger and more colourful than real
+        vec3 tint = max(mix(vec3(lum(albedo)), albedo, 1.8), 0.0) / max(albedo, vec3(0.004));
+        total += through * (sampleSun(o, n) * skyVis * BOUNCE_LIGHT * min(tint, vec3(1.8)) + sampleLights(o, n));
     }
     return min(total, vec3(12.0));
 }
@@ -68,14 +75,15 @@ void main() {
     vec3 light = vec3(0.0);
     vec3 o = toVoxel(pos) + n * (0.01 + dist * 0.0005);
     float sun = 0.0;
-    if (hasSkylight && dot(n, lightDir()) > 0.0) {
+    bool leaf = isLeaf(texelFetch(colortex2, px, 0)), behind = dot(n, lightDir()) <= 0.0;
+    if (hasSkylight && (!behind || leaf)) {
         vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
         // Past the traced volume skylight is the only hint left
         sun = max(a.x, max(a.y, a.z)) > 0.97 ? smoothstep(0.85, 0.95, lm.y)
-            : trace(o, l, 1e9, ivec3(-1), depth < 0.56).hit ? 0.0 : 1.0;
+            : trace(behind ? toVoxel(pos) + l * 1.1 : o, l, 1e9, ivec3(-1), true).hit ? 0.0 : 1.0;
     }
     if (edge < 1.0) {
-        for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis, depth < 0.56);
+        for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis);
         light /= float(RT_SPP);
     }
     vec3 vanilla = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y * 0.8 : 1.0)

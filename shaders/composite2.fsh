@@ -1,9 +1,12 @@
 #version 430 compatibility
 // Temporal anti-aliasing: accumulates the jittered frames into a supersampled image
 #include "/lib/common.glsl"
+#include "/lib/sky.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex0;
+uniform sampler2D colortex2;
 uniform sampler2D colortex7;
+uniform sampler2D colortex10;
 in vec2 uv;
 /* RENDERTARGETS: 0,7 */
 layout(location = 0) out vec4 outColor;
@@ -58,7 +61,8 @@ void main() {
     if (depth >= 0.56) { // the hand moves with the camera
         vec2 frontUv = (vec2(front) + 0.5) / size;
         vec3 pos = (gbufferModelViewInverse * vec4(viewFromDepth(frontUv, depth), 1.0)).xyz;
-        if (depth < 1.0) pos += cameraPosition - previousCameraPosition;
+        if (depth < 1.0) pos += cameraPosition - previousCameraPosition - leafMovement(texelFetch(colortex2, front, 0));
+        else if (texelFetch(colortex10, px / RT_STRIDE, 0).a < 0.9) pos = previousCloud(normalize(pos));
         vec4 clip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(pos, 1.0));
         motion = clip.xy / clip.w * 0.5 + 0.5 - (frontUv - taaJitter(frameCounter) * 0.5);
     }
