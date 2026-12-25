@@ -61,7 +61,12 @@ void main() {
     if (depth < 1.0 && f0 > 0.01 && isEyeInWater == 0) {
         vec3 n = decodeNormal(texelFetch(colortex1, px, 0).xy);
         vec3 pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz;
+#ifdef VOXELRT_DLSS
+        outHistory = texelFetch(colortex8, min(px / RT_STRIDE, textureSize(colortex8, 0) - 1), 0);
+        if (outHistory.a <= 0.0) outHistory = vec4(skyRadiance(reflect(pos / dist, n)), 0.0);
+#else
         outHistory = resolveReflection(px, n, pos, dist);
+#endif
         float fresnel = f0 + (1.0 - f0) * pow(1.0 - min(abs(dot(n, pos / dist)), 1.0), 5.0);
         color = mix(color, outHistory.rgb, fresnel * (1.0 - smoothstep(0.65, 1.0, dist / far)));
     }

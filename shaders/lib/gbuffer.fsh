@@ -93,6 +93,10 @@ void main() {
     if (blockId == 31) f0 = 0.05;
 #endif
     outNormal = vec4(encodeNormal(n), lm);
+#ifdef ENTITY
+    outMaterial = vec4(glow, f0, 1.0, 1.0); // b: moves on its own
+#else
     outMaterial = vec4(glow, f0, 0.0, 1.0);
+#endif
 #endif
 }

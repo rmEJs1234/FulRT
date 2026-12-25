@@ -17,6 +17,9 @@ vec3 shadeHit(Hit h, float skyVis) {
     vec4 clip = gbufferProjection * view;
     vec2 hitUv = (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
     if (clip.w > 0.0 && all(greaterThan(hitUv, vec2(0.0))) && all(lessThan(hitUv, vec2(1.0)))) {
+#ifdef VOXELRT_DLSS // only the traced pixels hold finished light
+        hitUv = (vec2(rayPixel(ivec2(hitUv * vec2(viewWidth, viewHeight)) / RT_STRIDE)) + 0.5) / vec2(viewWidth, viewHeight);
+#endif
         float seen = length(viewFromDepth(hitUv, texture(depthtex1, hitUv).r));
         if (abs(seen - length(view.xyz)) < 0.1 + 0.02 * seen) return texture(colortex0, hitUv).rgb;
     }

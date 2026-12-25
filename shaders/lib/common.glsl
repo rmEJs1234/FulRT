@@ -69,9 +69,10 @@ vec3 decodeNormal(vec2 e) {
     return normalize(n);
 }
 
-#if RT_RENDER_SCALE == 25
+// VOXELRT_DLSS is defined by the FulRT DLSS mod; DLSS goes down to a third of the resolution at most
+#if RT_RENDER_SCALE == 25 && !defined VOXELRT_DLSS
 #define RT_STRIDE 4
-#elif RT_RENDER_SCALE == 33
+#elif RT_RENDER_SCALE <= 33
 #define RT_STRIDE 3
 #elif RT_RENDER_SCALE == 50
 #define RT_STRIDE 2
@@ -86,7 +87,7 @@ ivec2 rayPixel(ivec2 low) {
 
 // Sub-pixel camera offset in NDC (R2 sequence, 16 frames)
 vec2 taaJitter(int frame) {
-#ifdef TAA
+#if defined TAA || defined VOXELRT_DLSS
     float i = float((frame + 16) % 16) + 1.0;
     return (fract(vec2(0.7548777, 0.5698403) * i) - 0.5) * 2.0 / vec2(viewWidth, viewHeight);
 #else
@@ -134,9 +135,12 @@ vec3 applyFog(vec3 c, vec3 dir, float dist) {
 }
 
 uint rngState;
-void initRng(ivec2 p) {
-    rngState = uint(p.x) * 1973u + uint(p.y) * 9277u + uint(frameCounter) * 26699u + 1u;
+uint hash(uint v) { // PCG
+    v = v * 747796405u + 2891336453u;
+    v = ((v >> ((v >> 28) + 4u)) ^ v) * 277803737u;
+    return (v >> 22) ^ v;
 }
+void initRng(ivec2 p) { rngState = hash(uint(p.x) + hash(uint(p.y) + hash(uint(frameCounter)))); }
 float rand() {
     rngState = rngState * 747796405u + 2891336453u;
     uint w = ((rngState >> ((rngState >> 28) + 4u)) ^ rngState) * 277803737u;
