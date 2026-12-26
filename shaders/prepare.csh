@@ -29,9 +29,13 @@ void main() {
         o = h.pos - h.normal * 0.004 + d * 0.002; // on through the leaves
     }
     memoryBarrierShared(); barrier();
-    if (gl_LocalInvocationIndex == 0u && turn) {
-        float now = smoothstep(0.72, 0.92, float(blocked) / 64.0), old = closedIn >= 0.0 && closedIn <= 1.0 ? closedIn : now;
-        old = mix(old, now, 1.0 - exp(-frameTime * 5.0));
-        closedIn = abs(old - now) < 0.004 ? now : old;
+    if (gl_LocalInvocationIndex == 0u) {
+        if (turn) roomSeen = smoothstep(0.72, 0.92, float(blocked) / 64.0);
+        vec3 moved = cameraPosition - previousCameraPosition;
+        bool known = closedIn >= 0.0 && closedIn <= 1.0 && roomSoft >= 0.0 && roomSoft <= 1.0 && dot(moved, moved) < 25.0; // not after a teleport
+        float share = 1.0 - exp(-frameTime * 2.5); // one after the other, so that it sets in as gently as it ends, in about two seconds
+        roomSoft = known ? mix(roomSoft, roomSeen, share) : roomSeen;
+        closedIn = known ? mix(closedIn, roomSoft, share) : roomSeen;
+        if (max(abs(closedIn - roomSeen), abs(roomSoft - roomSeen)) < 0.004) closedIn = roomSoft = roomSeen;
     }
 }

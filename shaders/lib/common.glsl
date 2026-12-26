@@ -50,6 +50,7 @@ uniform vec3 shadowLightPosition;
 uniform vec3 fogColor;
 uniform float rainStrength;
 uniform float skyRain; // follows rainStrength slowly, see shaders.properties: the game changes the weather within 5 seconds
+uniform float rainHere; // 1 where it rains, 0 in dry and in snowy biomes, follows slowly
 uniform int biome_precipitation; // where the camera is: 0 dry, 1 rain, 2 snow
 uniform float viewWidth;
 uniform float viewHeight;

@@ -107,7 +107,7 @@ vec4 airShafts(vec3 dir, float dist) {
         }
         if (dark) n = 1;
     }
-    float reach = min(dist, dust > 0.0 ? 48.0 : 96.0);
+    float reach = min(dist, mix(96.0, 48.0, dust));
     float open = (min(phase(c, 0.65), 4.0) + 0.15) * mix(0.0003, 0.0005, smoothstep(0.45, 0.05, abs(sunDir().y))) * (1.0 + 2.5 * morningMist() * mistAtEye()); // sunbeams between trees show best in fog
     float closed = (min(phase(c, 0.5), 3.0) * 0.5 + 0.5) * 0.120 * dust;
     uint seed = hash(uint(gl_FragCoord.x) + hash(uint(gl_FragCoord.y)));

@@ -10,7 +10,6 @@ struct Frame {
     vec4 shadowLightPosition_;
     vec4 sunPosition_;
     ivec2 eyeBrightnessSmooth_;
-    int biome_precipitation_;
     float cold_;
     float far_;
     int frameCounter_;
@@ -20,6 +19,7 @@ struct Frame {
     int isEyeInWater_;
     int moonPhase_;
     float nightVision_;
+    float rainHere_;
     float rainStrength_;
     float skyRain_;
     float thunderStrength_;

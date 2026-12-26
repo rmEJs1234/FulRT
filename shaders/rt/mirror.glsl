@@ -16,7 +16,6 @@ struct Frame {
     vec4 shadowLightPosition_;
     vec4 sunPosition_;
     ivec2 eyeBrightnessSmooth_;
-    int biome_precipitation_;
     float cold_;
     float far_;
     int frameCounter_;
@@ -26,6 +25,7 @@ struct Frame {
     int isEyeInWater_;
     int moonPhase_;
     float nightVision_;
+    float rainHere_;
     float rainStrength_;
     float skyRain_;
     float thunderStrength_;
@@ -45,7 +45,7 @@ vec3 shadowLightPosition = frame.shadowLightPosition_.xyz;
 vec3 fogColor = frame.fogColor_.xyz;
 float rainStrength = frame.rainStrength_;
 float skyRain = frame.skyRain_;
-int biome_precipitation = frame.biome_precipitation_;
+float rainHere = frame.rainHere_;
 float viewWidth = frame.viewWidth_;
 float viewHeight = frame.viewHeight_;
 float far = frame.far_;
@@ -99,6 +99,7 @@ const float shadowDistance = 128.0;
 const float shadowDistanceRenderMul = 1.0;
 const int shadowMapResolution = 128; // the shadow pass only collects geometry, nothing is rasterised
 const float sunPathRotation = -30.0;
+
 
 
 
@@ -958,7 +959,7 @@ vec2 waveSlope(vec2 p, float dist) {
 // Rings from raindrops, as a slope. Two overlapping grids, one drop at a time in every cell
 vec2 rainRings(vec2 p, float dist) {
     vec2 slope = vec2(0.0);
-    float strength = rainStrength * smoothstep(40.0, 12.0, dist) * (biome_precipitation == 1 ? 1.0 : 0.0);
+    float strength = rainStrength * smoothstep(40.0, 12.0, dist) * rainHere;
     if (strength <= 0.0) return slope;
     for (int i = 0; i < 3; i++) {
         vec2 q = p * (1.7 + 0.45 * float(i)) + float(i) * 7.31;

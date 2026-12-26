@@ -5,7 +5,7 @@
 void measureLens() {
     float d = texelFetch(depthtex0, ivec2(viewWidth, viewHeight) / 2, 0).r;
     float want = d < 0.56 ? focusNear : d >= 1.0 ? 0.0 : 1.0 / max(length(viewFromDepth(vec2(0.5), d)), 1.6);
-    focusNear = focusNear >= 0.0 && focusNear < 2.0 ? mix(focusNear, want, 1.0 - exp(-frameTime * 5.0)) : want;
+    focusNear = focusNear >= 0.0 && focusNear < 2.0 ? mix(focusNear, want, 1.0 - exp(-frameTime * 3.0)) : want;
     float seen = 0.0;
     vec4 at = gbufferProjection * vec4(normalize(sunPosition), 1.0);
     if (at.w > 0.0 && hasSkylight && isEyeInWater == 0) for (int i = 0; i < 24; i++) {
@@ -14,7 +14,7 @@ void measureLens() {
         if (all(equal(q, clamp(q, 0.0, 0.9999))) && texelFetch(depthtex0, ivec2(q * vec2(viewWidth, viewHeight)), 0).r >= 1.0) seen += textureLod(colortex10, q, 0.0).a / 24.0;
     }
     seen *= smoothstep(-0.03, 0.05, sunDir().y) * (1.0 - skyRain);
-    sunSeen = sunSeen >= 0.0 && sunSeen <= 1.01 ? mix(sunSeen, seen, 1.0 - exp(-frameTime * 7.0)) : seen;
+    sunSeen = sunSeen >= 0.0 && sunSeen <= 1.01 ? mix(sunSeen, seen, 1.0 - exp(-frameTime * 2.5)) : seen;
 }
 
 // What lies behind the thing in focus gets soft, and only when that thing is near.

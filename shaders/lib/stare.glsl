@@ -1,7 +1,7 @@
 // The eyes of mobs shine like torches. What the air shows of that: a glow around the eyes and the beam in front of them. Needs common.glsl.
 // shadow.gsh lists the eyes, prepare.csh measures how far each beam gets
 struct Stare { vec4 place; vec4 way; }; // place from the camera, w = length of the beam; direction, w = colour and how wide the eye is
-layout(std430, binding = 6) buffer Stares { uint stareCount; uint starePad[3]; Stare stares[]; };
+layout(std430, binding = 6) buffer Stares { uint stareCount; float roomSeen, roomSoft; uint starePad; Stare stares[]; };
 const uint MAX_STARES = 64u;
 const float BEAM = 7.0;
 // half the width of an eye in steps of 1/64 block above the 9 bits of its colour

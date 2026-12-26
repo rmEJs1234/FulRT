@@ -90,12 +90,12 @@ float rainStreaks(vec3 dir, float dist) {
 // Eyes see detail in the shade and in bright sand at once, a film does not: shaded areas come closer to the average of
 // the picture while the contrast within them stays. An edge between light and dark counts for itself, or it would get a halo
 float localExposure(vec3 c, vec2 p, bool sky) {
-    if (!(eyes.a > 0.0 && eyes.a < 1e4) || isEyeInWater != 0) return 1.0;
+    if (!(eyes.a > 0.0 && eyes.a < 1e4) || isEyeInWater > 1) return 1.0;
     float l = max(lum(c), 1e-4), around = max(lum(blurred(p, floor(log2(viewHeight / 1080.0) + 5.5))), 1e-4), step_ = log2(l / around);
     float base = around * exp2(step_ * smoothstep(0.7, 2.5, abs(step_)));
     float even = clamp(pow(base / (eyes.a + 0.002), -0.20 * (1.0 - 0.3 * closedIn)), 1.0, 1.5);
     if (!sky) even *= exp2(clamp(step_ - log2(base / around), -0.6, 0.6) * 0.9 * smoothstep(0.5, 1.6, base)); // the film curve is flat up there, so the texture of bright sand needs more contrast to survive. Not the sky, the sun would get a dark ring
-    return even * mix(clamp(pow(0.55 / eyes.a, 0.5), 0.72, 1.0), 1.0, closedIn); // snow and deserts would blind
+    return mix(even * mix(clamp(pow(0.55 / eyes.a, 0.5), 0.72, 1.0), 1.0, closedIn), 1.0, inWater); // snow and deserts would blind
 }
 
 // Average colour and brightness of the picture, slowly following it
@@ -169,7 +169,7 @@ vec3 motionBlur(vec3 sharp) {
 
 // The picture through water in front of the eye: colours split towards the edges, blurred right after going in or out
 vec3 throughWet(vec2 p) {
-    vec2 d = p - 0.5, split = d * dot(d, d) * (0.022 * float(isEyeInWater == 1) + 0.03 * splash);
+    vec2 d = p - 0.5, split = d * dot(d, d) * (0.022 * inWater + 0.03 * splash);
     vec3 c = vec3(textureLod(colortex0, p + split, 0.0).r, textureLod(colortex0, p, 0.0).g, textureLod(colortex0, p - split, 0.0).b);
     float lod = splash * splash * 4.5;
     if (lod < 0.05) return c;
@@ -187,7 +187,7 @@ vec2 heatHaze(vec2 p) {
     for (int i = 0; i < 14; i++) {
         float t = reach * (float(i) + 0.5) / 14.0;
         vec3 q = (dir * t + inCells) / 64.0;
-        float h = (textureLod(heatTex, q - vec3(0.0, 1.4, 0.0) / 64.0, 0.0).r + 0.6 * textureLod(heatTex, q - vec3(0.0, 3.2, 0.0) / 64.0, 0.0).r) * smoothstep(0.5, 2.5, t);
+        float h = (textureLod(heatTex, q - vec3(0.0, 1.4, 0.0) / 64.0, 0.0).r + 0.6 * textureLod(heatTex, q - vec3(0.0, 3.2, 0.0) / 64.0, 0.0).r) * smoothstep(0.5, 2.5, t) * smoothstep(28.0, 20.0, t);
         sum += h;
         at += h * t;
     }
@@ -199,26 +199,27 @@ vec2 heatHaze(vec2 p) {
 
 void main() {
     vec2 p = uv;
-    bool wet = isEyeInWater == 1 || splash > 0.02;
+    float dry = 1.0 - smoothstep(0.0, 0.5, max(inWater, splash)); // what a dry lens does comes back bit by bit
+    bool wet = max(inWater, splash) > 0.0;
     if (isEyeInWater != 1 && wet) { // water running down the view
         vec2 q = p * vec2(viewWidth / viewHeight * 7.0, 2.6) + vec2(0.0, frameTimeCounter * 1.6);
         p = clamp(p + (vec2(noise2(q), noise2(q + 19.0)) - 0.5) * vec2(0.05, 0.03) * splash, 0.0, 1.0);
     }
-    if (isEyeInWater == 1) p = (p - 0.5) * 0.994 + 0.5 + vec2(sin(p.y * 14.0 + frameTimeCounter * 1.4), cos(p.x * 12.0 + frameTimeCounter * 1.1)) * 0.0016;
-    vec2 haze = wet ? vec2(0.0) : heatHaze(uv);
+    p = mix(p, (p - 0.5) * 0.994 + 0.5 + vec2(sin(p.y * 14.0 + frameTimeCounter * 1.4), cos(p.x * 12.0 + frameTimeCounter * 1.1)) * 0.0016, inWater);
+    vec2 haze = dry > 0.0 ? heatHaze(uv) * dry : vec2(0.0);
     bool hazy = dot(haze, haze) > 1e-9;
     p = clamp(p + haze, 0.0, 1.0);
     vec3 c = wet ? throughWet(p) : hazy ? textureLod(colortex0, p, 0.0).rgb : texelFetch(colortex0, ivec2(gl_FragCoord.xy), 0).rgb;
 #if defined TAA && !defined VOXELRT_DLSS
     if (SHARPNESS > 0.0 && !wet && !hazy) c = sharpened(ivec2(gl_FragCoord.xy), c);
 #endif
-    if (MOTION_BLUR > 0.0 && !wet) c = motionBlur(c);
-    if (CAMERA > 0.0 && !wet) c = cornerColours(depthOfField(c), p);
+    if (MOTION_BLUR > 0.0 && dry > 0.0) c = mix(c, motionBlur(c), dry);
+    if (CAMERA > 0.0 && dry > 0.0) c = mix(c, cornerColours(depthOfField(c), p), dry);
     if (BLOOM > 0.0) {
     float start = log2(viewHeight / 1080.0) + 2.0; // the same size on every screen
     vec3 glow = vec3(0.0);
     for (int i = 0; i < 5; i++) glow += blurred(p, max(floor(start + 0.5), 1.0) + float(i)) * 0.2;
-    c = mix(c, glow, isEyeInWater == 1 ? min(BLOOM * 2.0, 0.4) : BLOOM * 0.7);
+    c = mix(c, glow, mix(BLOOM * 0.7, min(BLOOM * 2.0, 0.4), inWater));
     c += max(glow - 0.7, 0.0) * BLOOM * 1.6; // bright things light up the air around them
     }
     if (isEyeInWater == 0) {
@@ -233,26 +234,30 @@ void main() {
         float depth = texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r;
         c += boltView(vec3(0.0), rayDir(uv + taaJitter(frameCounter) * 0.5), depth >= 1.0 ? 1e9 : length(viewFromDepth(uv, depth)));
     }
-    if (rainStrength > 0.0 && biome_precipitation == 1 && isEyeInWater == 0 && hasSkylight) {
+    if (rainStrength * rainHere > 0.0 && isEyeInWater == 0 && hasSkylight) {
         float depth = texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r;
         vec3 dir = rayDir(uv), pos = (gbufferModelViewInverse * vec4(viewFromDepth(uv, depth), 1.0)).xyz;
         float dist = depth >= 1.0 ? 1e9 : length(pos);
         // a drop is a tiny lens: mostly the blurred surroundings, brightened by the sky
         vec3 lens = blurred(uv, 5.0) * 0.8 + skyRadiance(vec3(0.0, 1.0, 0.0)) * 1.7 + 0.01 + FLASH * flashNow() * 0.5;
         lens = mix(lens, vec3(lum(lens)), 0.45); // water has no colour of its own
-        c = mix(c, lens, rainStreaks(dir, dist) * 0.32);
+        c = mix(c, lens, rainStreaks(dir, dist) * 0.32 * rainHere);
     }
     // In rooms and caves eyes get used to the light there: how much of it, and partly its colour
     if (ivec2(gl_FragCoord.xy) == ivec2(0)) { lookAround(); measureLens(); }
     c = max(c, vec3(0.0));
     if (CAMERA > 0.0) c = (c + lensFlare(uv)) * cornerShade(uv);
     c *= localExposure(c, p, texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r >= 1.0) * EXPOSURE * 0.62;
-    if (hasSkylight && isEyeInWater == 0 && closedIn > 0.0 && eyes.a > 0.0) {
+    // At night the same goes for lamps in the open, under a roof on posts for example
+    float room = closedIn * (1.0 - inWater), lamps = max(closedIn, smoothstep(0.05, -0.08, sunDir().y) * smoothstep(1.0, 2.0, eyes.r / max(eyes.b, 1e-4))) * (1.0 - inWater);
+    if (hasSkylight && isEyeInWater < 2 && lamps > 0.0 && eyes.a > 0.0) {
         float used = min(0.20 / eyes.a, 8.0);
         if (used < 0.4) used = 0.4 * pow(used / 0.4, 0.6); // a white room full of lamps stays bright, but must not dazzle
-        c *= mix(1.0, used > 1.0 ? pow(used, mix(0.28, 0.75, smoothstep(0.0, 160.0, float(eyeBrightnessSmooth.y)))) : used, closedIn); // only a little of that where no daylight gets to: caves are dark
+        c *= used > 1.0 ? mix(1.0, pow(used, mix(0.28, 0.75, smoothstep(0.0, 160.0, float(eyeBrightnessSmooth.y)))), room) : mix(1.0, used, lamps); // only a little of that where no daylight gets to: caves are dark
         vec3 tint = pow(clamp(lum(eyes.rgb) / max(eyes.rgb, vec3(1e-4)), 0.4, 3.0), vec3(0.35));
-        c *= mix(vec3(1.0), tint, closedIn * (1.0 - smoothstep(0.25, 1.0, lum(c)))); // what is nearly white already would turn blue
+        float warm = smoothstep(0.3, 0.8, 1.0 - c.b / max(c.r, 1e-4)) * (1.0 - smoothstep(2.8, 4.5, lum(c))); // the flame itself keeps its colour
+        c *= mix(vec3(1.0), tint, lamps * (1.0 - smoothstep(0.25, 1.0, lum(c)) * (1.0 - warm))); // what is nearly white already would turn blue
+        c = mix(c, vec3(lum(c)), 0.14 * warm * lamps) / (1.0 + 1.8 * lum(c) * warm * lamps); // wood beside a torch is the brightest and the most orange thing there is
     }
     c = clamp(c * (2.51 * c + 0.09) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); // ACES fit with lifted shadows
     c = pow(c, vec3(1.0 / 2.2));

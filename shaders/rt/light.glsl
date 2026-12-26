@@ -16,7 +16,6 @@ struct Frame {
     vec4 shadowLightPosition_;
     vec4 sunPosition_;
     ivec2 eyeBrightnessSmooth_;
-    int biome_precipitation_;
     float cold_;
     float far_;
     int frameCounter_;
@@ -26,6 +25,7 @@ struct Frame {
     int isEyeInWater_;
     int moonPhase_;
     float nightVision_;
+    float rainHere_;
     float rainStrength_;
     float skyRain_;
     float thunderStrength_;
@@ -95,6 +95,7 @@ const float shadowDistance = 128.0;
 const float shadowDistanceRenderMul = 1.0;
 const int shadowMapResolution = 128; // the shadow pass only collects geometry, nothing is rasterised
 const float sunPathRotation = -30.0;
+
 
 
 

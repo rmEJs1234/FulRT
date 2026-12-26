@@ -37,7 +37,6 @@ void main() {
         frame.shadowLightPosition_ = vec4(shadowLightPosition, 0.0);
         frame.sunPosition_ = vec4(sunPosition, 0.0);
         frame.eyeBrightnessSmooth_ = eyeBrightnessSmooth;
-        frame.biome_precipitation_ = biome_precipitation;
         frame.cold_ = cold;
         frame.far_ = far;
         frame.frameCounter_ = frameCounter;
@@ -47,6 +46,7 @@ void main() {
         frame.isEyeInWater_ = isEyeInWater;
         frame.moonPhase_ = moonPhase;
         frame.nightVision_ = nightVision;
+        frame.rainHere_ = rainHere;
         frame.rainStrength_ = rainStrength;
         frame.skyRain_ = skyRain;
         frame.thunderStrength_ = thunderStrength;

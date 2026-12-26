@@ -37,7 +37,7 @@ vec2 waveSlope(vec2 p, float dist) {
 // Rings from raindrops, as a slope. Two overlapping grids, one drop at a time in every cell
 vec2 rainRings(vec2 p, float dist) {
     vec2 slope = vec2(0.0);
-    float strength = rainStrength * smoothstep(40.0, 12.0, dist) * (biome_precipitation == 1 ? 1.0 : 0.0);
+    float strength = rainStrength * smoothstep(40.0, 12.0, dist) * rainHere;
     if (strength <= 0.0) return slope;
     for (int i = 0; i < 3; i++) {
         vec2 q = p * (1.7 + 0.45 * float(i)) + float(i) * 7.31;
