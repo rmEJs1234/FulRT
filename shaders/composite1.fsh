@@ -124,6 +124,16 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist) {
     return (sum.a > 0.0 ? sum.rgb / sum.a : texelFetch(colortex0, px, 0).rgb) * exp(-0.46 / max(abs(dot(side, pos)) / dist, 0.35)); // more glass to pass at an angle
 }
 
+// How much of the sky a spot on the water really sees. The game's skylight hardly drops under trees
+float skyAbove(vec3 pos) {
+    float seen = 0.0;
+    for (int i = 0; i < 5; i++) {
+        vec3 d = i == 0 ? vec3(0.0, 1.0, 0.0) : normalize(vec3(i < 3 ? float(i * 2 - 3) : 0.35, 1.1, i < 3 ? -0.35 : float(i * 2 - 7)));
+        if (!trace(toVoxel(pos + vec3(0.0, 0.02, 0.0)), d, 1e9, ivec3(-1), true).hit) seen += 0.2;
+    }
+    return seen;
+}
+
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
 #ifdef VOXELRT_DLSS
@@ -146,7 +156,7 @@ void main() {
             foamy = foam(w.xz, shoreNear(pos)) * mix(0.35, 0.9, smoothstep(4.0, 1.0, abs(w.y - 63.0))); // the sea has waves, lakes elsewhere hardly any
             float sun = foamy > 0.01 && !trace(toVoxel(pos + vec3(0.0, 0.02, 0.0)), lightDir(), 1e9, ivec3(-1), false).hit ? 1.0 : 0.0; // only the few pixels with foam need this ray
             vec3 sky = skyRadiance(vec3(0.0, 1.0, 0.0));
-            color = mix(color, 0.85 * (mix(vec3(lum(sky)), sky, 0.35) * g.w * g.w * 1.3 + lightRadiance() * max(lightDir().y, 0.0) * sun * cloudShadow(pos) + vec3(1.0, 0.65, 0.35) * pow(g.z, 4.0) * 1.5 + 0.01), foamy);
+            color = mix(color, 0.85 * (mix(vec3(lum(sky)), sky, 0.35) * g.w * g.w * 1.3 * (foamy > 0.01 ? mix(0.12, 1.0, skyAbove(pos)) : 1.0) + lightRadiance() * max(lightDir().y, 0.0) * sun * cloudShadow(pos) + vec3(1.0, 0.65, 0.35) * pow(g.z, 4.0) * 1.5 + 0.01), foamy);
         }
         if (cameraPosition.y > CLOUD_LOW) { // the water was drawn over clouds that are in front of it
             vec4 cloud = readLow(colortex10, depthtex1, px, texelFetch(depthtex1, px, 0).r, 1, false);

@@ -142,10 +142,14 @@ void main() {
     vec2 at = uv;
     vec3 wall = vec3(0.0);
     float turn = ux.x * uy.y - ux.y * uy.x, eyeDist = length(playerPos), carved = smoothstep(26.0, 12.0, eyeDist);
-    if (carved > 0.0 && turn != 0.0 && (blockId < 2 || (blockId >= 24 && blockId <= 25)) && textureLod(gtexture, tileMid, 4.0).a > 0.99) { // not where a texture has holes
+    if (carved > 0.0 && turn != 0.0 && (blockId < 2 || blockId == 5 || (blockId >= 24 && blockId <= 25)) && textureLod(gtexture, tileMid, 4.0).a > 0.99) { // not where a texture has holes
         Relief r = relief(uv, tileMid, tileHalf, (px * uy.y - py * ux.y) / turn, (py * ux.x - px * uy.x) / turn, n, playerPos / eyeDist, lightDir(), carved);
         at = (vec2(r.texel) + 0.5) / vec2(textureSize(gtexture, 0));
         wall = r.wall;
+        if (blockId == 5 && abs(n.y) < 0.5) { // the side of a grass block has a raw green under its painted grass, looking in from the side must not uncover it
+            vec3 raw = texelFetch(gtexture, r.texel, 0).rgb;
+            if (raw.g > raw.r * 1.1) { r.texel = ivec2(uv * vec2(textureSize(gtexture, 0))); at = uv; wall = vec3(0.0); }
+        }
         if (r.texel != ivec2(uv * vec2(textureSize(gtexture, 0)))) albedo = toLinear(color.rgb * textureGrad(gtexture, at, ux, uy).rgb);
         albedo *= (1.0 - 0.30 * r.low * carved) * (hasSkylight ? mix(1.0, 0.5, (1.0 - r.lit) * carved * smoothstep(0.8, 0.95, lm.y) * (1.0 - skyRain)) : 1.0); // shortcut: darkens the colour, so shaded blocks have these small sun shadows too
     }

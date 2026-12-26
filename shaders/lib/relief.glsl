@@ -4,7 +4,7 @@ const float RELIEF_DEPTH = 0.055; // of a block
 struct Relief { ivec2 texel; vec3 wall; float low; float lit; }; // wall = side of a column that was hit, 0 for its top. low = how deep, 0-1
 
 float sunk(ivec2 cell, ivec2 lo, ivec2 size, float mean) {
-    ivec2 c = lo + ivec2(mod(vec2(cell - lo), vec2(size))); // past its edge a tile goes on with itself
+    ivec2 c = clamp(cell, lo, lo + size - 1); // past its edge a tile keeps its last row
     return clamp((mean * 0.95 - lum(toLinear(texelFetch(gtexture, c, 0).rgb))) / max(mean, 0.02) * 1.5, 0.0, 1.0);
 }
 // pu, pv: how the position moves with the texture coordinates. fade: 1 near, 0 where the relief is too small to see
@@ -30,7 +30,7 @@ Relief relief(vec2 uv, vec2 mid, vec2 halfTile, vec3 pu, vec3 pv, vec3 n, vec3 v
         next[axis] += inv[axis];
     }
     r.low = z;
-    r.texel = lo + ivec2(mod(vec2(cell - lo), vec2(size)));
+    r.texel = clamp(cell, lo, lo + size - 1);
     float up = dot(l, n);
     if (z > 0.02 && up > 0.05) { // out again towards the sun
         p += d * z;
