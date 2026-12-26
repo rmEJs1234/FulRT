@@ -170,6 +170,7 @@ void main() {
         return;
     }
     if (!terrain && entityId == 51) addEyes();
+    if (!terrain && area < 0.0042) return; // mods build skins out of thousands of single pixels, every ray close by would have to test them all. The body below them stays
     if (!terrain) {
         // Every mob has its own texture, so its colour is baked per triangle
         vec2 mid = (vUv[0] + vUv[1] + vUv[2]) / 3.0;

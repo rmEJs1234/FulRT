@@ -71,6 +71,15 @@ vec4 airShafts(vec3 dir, float dist) {
     float dust = closedIn, c = dot(dir, lightDir());
     bool rest = dust <= 0.0 && ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + frameCounter) & 1) == 1; // in the open every other pixel takes turns
     int n = dust > 0.0 ? 8 : rest ? 0 : 1;
+    if (dust > 0.0) { // most of a cave never sees the sun: where no beam showed for a while, one ray a frame keeps watch
+        ivec2 q = ivec2(gl_FragCoord.xy), last = textureSize(colortex11, 0) - 1;
+        bool dark = true;
+        for (int i = 0; i < 5 && dark; i++) {
+            vec4 s = texelFetch(colortex11, clamp(q + ivec2[5](ivec2(0), ivec2(6, 2), ivec2(-2, 6), ivec2(-6, -2), ivec2(2, -6))[i], ivec2(0), last), 0);
+            dark = s.a >= 8.0 && s.r < 1e-6;
+        }
+        if (dark) n = 1;
+    }
     float reach = min(dist, dust > 0.0 ? 48.0 : 96.0);
     float open = (min(phase(c, 0.65), 4.0) + 0.15) * mix(0.0003, 0.0005, smoothstep(0.45, 0.05, abs(sunDir().y))) * (1.0 + 2.5 * morningMist() * mistAtEye()); // sunbeams between trees show best in fog
     float closed = (min(phase(c, 0.5), 3.0) * 0.5 + 0.5) * 0.120 * dust;
