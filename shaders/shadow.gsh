@@ -67,6 +67,8 @@ uint packWord(vec3 c) {
 }
 
 void main() {
+    if (abs(vPos[0].y) > float(VOL.y / 2 + 4)) return;
+    if (vId[0] > 40 && dot(vPos[0], vPos[0]) > 72.0 * 72.0) return; // grass that far away has no shadow worth the space
     bool terrain = renderStage == MC_RENDER_STAGE_TERRAIN_SOLID || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT
         || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED || renderStage == MC_RENDER_STAGE_TERRAIN_TRANSLUCENT;
     vec3 n = cross(vRest[1] - vRest[0], vRest[2] - vRest[0]);

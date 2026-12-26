@@ -67,6 +67,20 @@ float rainStreaks(vec3 dir, float dist) {
     return (1.0 - left) * smoothstep(0.10, 0.25, flatness);
 }
 
+layout(std430, binding = 4) buffer Eyes { vec4 eyes, eyesNext; };
+// Average colour and brightness of the picture, slowly following it
+void lookAround() {
+    vec4 sum = vec4(0.0);
+    float lod = log2(viewHeight / 9.0);
+    for (int i = 0; i < 144; i++) {
+        vec3 c = max(textureLod(colortex0, (vec2(i % 16, i / 16) + 0.5) / vec2(16.0, 9.0), lod).rgb, vec3(0.0));
+        sum += vec4(c / (1.0 + lum(c)), log(lum(c) + 0.002)) / 144.0;
+    }
+    vec4 now = vec4(sum.rgb, exp(sum.a));
+    bool known = eyes.a > 0.0 && eyes.a < 1e4;
+    eyesNext = known ? mix(eyes, now, 1.0 - exp(-frameTime * 2.0)) : now;
+}
+
 // The hand, and in third person the player: they move with the camera and stay sharp
 bool movesAlong(ivec2 q) {
     float depth = texelFetch(depthtex0, q, 0).r;
@@ -83,7 +97,7 @@ vec3 motionBlur(vec3 sharp) {
     if (dot(moved, moved) > 25.0 || movesAlong(px)) return sharp; // teleported
     float depth = texelFetch(depthtex0, px, 0).r;
     vec3 pos = (gbufferModelViewInverse * vec4(viewFromDepth(uv, depth), 1.0)).xyz;
-    vec4 clip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(depth < 1.0 ? pos + moved : pos, 1.0));
+    vec4 clip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(depth < 1.0 ? pos + moved * 0.35 : pos, 1.0)); // walking past a wall smears it far more than looking around
     if (clip.w <= 0.0) return sharp;
     vec2 v = (uv - taaJitter(frameCounter) * 0.5 - clip.xy / clip.w * 0.5 - 0.5) * MOTION_BLUR / (60.0 * max(frameTime, 0.002)) * vec2(viewWidth, viewHeight);
     float len = length(v), most = viewHeight * 0.06;
@@ -118,10 +132,14 @@ void main() {
         vec3 lens = blurred(uv, 5.0) * 0.8 + skyRadiance(vec3(0.0, 1.0, 0.0)) * 1.7 + 0.01;
         c = mix(c, lens, rainStreaks(dir, dist) * 0.32);
     }
-    // eyes get used to dark rooms, not to lamps
-    vec2 eyes = clamp(vec2(eyeBrightnessSmooth) / 240.0, 0.0, 1.0);
-    float adapt = hasSkylight && isEyeInWater == 0 ? 1.0 + 4.0 * closedIn * (1.0 - smoothstep(0.2, 0.95, eyes.y)) * (1.0 - smoothstep(0.1, 0.8, eyes.x)) : 1.0;
-    c = max(c, vec3(0.0)) * EXPOSURE * 0.62 * adapt;
+    // In rooms and caves eyes get used to the light there: how much of it, and partly its colour
+    if (ivec2(gl_FragCoord.xy) == ivec2(0)) lookAround();
+    c = max(c, vec3(0.0)) * EXPOSURE * 0.62;
+    if (hasSkylight && isEyeInWater == 0 && closedIn > 0.0 && eyes.a > 0.0) {
+        c *= mix(1.0, clamp(0.16 / eyes.a, 0.4, 8.0), closedIn);
+        vec3 tint = pow(clamp(lum(eyes.rgb) / max(eyes.rgb, vec3(1e-4)), 0.4, 3.0), vec3(0.35));
+        c *= mix(vec3(1.0), tint, closedIn * (1.0 - smoothstep(0.25, 1.0, lum(c)))); // what is nearly white already would turn blue
+    }
     c = clamp(c * (2.51 * c + 0.09) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); // ACES fit with lifted shadows
     c = pow(c, vec3(1.0 / 2.2));
     c = clamp(mix(vec3(lum(c)), c, 1.10 - 0.20 * rainStrength), 0.0, 1.0);

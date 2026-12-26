@@ -68,9 +68,15 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
     vec3 inv = vec3(stepDir) / max(abs(d), vec3(1e-6));
     ivec3 ahead = max(stepDir, ivec3(0));
     uint faces = texelFetch(faceTex, cell, 0).r;
+    int top = d.y > 0.0 ? int(texelFetch(brickTex, ivec3(0, 16, 0), 0).r) : 99;
+    ivec3 brick = ivec3(-1);
+    bool air = false;
     for (int i = 0; i < 384; i++) {
-        ivec3 brick = cell >> 3;
-        bool air = texelFetch(brickTex, brick, 0).r == 0u;
+        if (brick != cell >> 3) {
+            brick = cell >> 3;
+            if (brick.y >= top) return h;
+            air = texelFetch(brickTex, brick, 0).r == 0u;
+        }
         vec3 side = (vec3(air ? (brick + ahead) * 8 : cell + ahead) - o) * inv;
         float t = min(side.x, min(side.y, side.z));
         if ((faces & HAS_TRIS) != 0u && hitTriangles(cell, o, d, min(t + 0.001, tMax), skipEntities, h)) return h;
@@ -116,27 +122,27 @@ float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     float level = float(l >> 23) / 15.0;
     vec3 d = vec3(cell) + 0.5 - p;
     float d2 = dot(d, d);
-    float window = max(1.0 - d2 / (LIGHT_RANGE * LIGHT_RANGE), 0.0);
+    float reach = lightReach(l), window = max(1.0 - d2 / (reach * reach), 0.0);
     return max(dot(n, d) / sqrt(d2 + 1e-4), 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6);
 }
 
 int gridBase(vec3 p) {
     ivec3 g = ivec3(floor(p)) >> 4;
     if (any(lessThan(g, ivec3(0))) || any(greaterThanEqual(g, GRID))) return -1;
-    return (g.x + GRID.x * (g.y + GRID.y * g.z)) * 64;
+    return (g.x + GRID.x * (g.y + GRID.y * g.z)) * GRID_STRIDE;
 }
 
 // Resampled importance sampling over nearby light blocks, then one shadow ray to the winner
-vec3 sampleLights(vec3 p, vec3 n) {
+vec3 sampleLights(vec3 p, vec3 n, uint most) {
     int base = gridBase(p);
     if (base < 0) return vec3(0.0);
-    uint count = min(grid[base], 63u);
+    uint count = grid[base] & 255u;
     if (count == 0u) return vec3(0.0);
-    uint tries = min(count, 16u);
+    uint tries = min(count, most);
     float sum = 0.0;
     ivec3 chosen = ivec3(-1);
     for (uint i = 0u; i < tries; i++) {
-        uint k = count <= 16u ? i : min(uint(rand() * float(count)), count - 1u);
+        uint k = count <= most ? i : min(uint((float(i) + rand()) * float(count) / float(tries)), count - 1u);
         ivec3 cell;
         float w = lightWeight(grid[base + 1 + int(k)], p, n, cell);
         sum += w;
@@ -146,7 +152,7 @@ vec3 sampleLights(vec3 p, vec3 n) {
     vec3 d = vec3(chosen) + 0.5 + (vec3(rand(), rand(), rand()) - 0.5) * 0.5 - p;
     float len = length(d);
     if (trace(p, d / len, len, chosen, false).hit) return vec3(0.0);
-    return lampColor(texelFetch(voxelTex, chosen, 0).r) * sum * float(count) / float(tries);
+    return lampColor(texelFetch(voxelTex, chosen, 0).r) * sum * float(count) / float(tries) * float(grid[base] >> 8) / 256.0;
 }
 
 vec3 emittedLight(uint v) {

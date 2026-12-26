@@ -95,6 +95,9 @@ vec3 throughWater(ivec2 px, vec3 pos, vec3 n, vec4 material, float skyLight) {
 
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
+#ifdef VOXELRT_DLSS
+    if (px != rayPixel(px / RT_STRIDE)) discard; // DLSS only takes the traced pixels
+#endif
     vec3 color = texelFetch(colortex0, px, 0).rgb;
     float depth = texelFetch(depthtex0, px, 0).r;
     vec3 view = viewFromDepth(uv, depth);

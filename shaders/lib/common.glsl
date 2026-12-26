@@ -16,6 +16,7 @@
 const ivec3 VOL = ivec3(256, 128, 256);
 const ivec3 GRID = ivec3(16, 8, 16);
 const float LIGHT_RANGE = 24.0;
+const int GRID_STRIDE = 256; // one word for the count, the rest lights
 const uint MAX_LIGHTS = 4092u;
 const uint MAX_TRIS = 1000000u;
 const uint MAX_NODES = 2000000u;
@@ -182,6 +183,9 @@ vec3 skyFill(vec3 d) {
 vec3 applyFog(vec3 c, vec3 dir, float dist) {
     return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)) * (1.0 - 0.45 * rainStrength), smoothstep(0.65, 1.0, dist / far));
 }
+
+// Torches reach as far as LIGHT_RANGE, dim lights like glow lichen less
+float lightReach(uint l) { return LIGHT_RANGE * min(float(l >> 23) / 14.0, 1.0); }
 
 uint rngState;
 uint hash(uint v) { // PCG

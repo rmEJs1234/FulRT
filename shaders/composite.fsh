@@ -31,10 +31,11 @@ vec3 shadeHit(Hit h, float skyVis) {
     vec3 light = skyRadiance(h.normal) * 0.5 * skyVis + sampleSun(h.pos, h.normal) * skyVis + 0.02;
     int base = gridBase(h.pos);
     if (base >= 0) {
-        uint count = min(grid[base], 63u);
-        for (uint i = 0u; i < count; i++) {
+        uint count = grid[base] & 255u, tries = min(count, 48u);
+        float all = float(count) / float(max(tries, 1u)) * float(grid[base] >> 8) / 256.0;
+        for (uint i = 0u; i < tries; i++) {
             ivec3 cell;
-            float w = lightWeight(grid[base + 1 + int(i)], h.pos, h.normal, cell);
+            float w = all * lightWeight(grid[base + 1 + int((float(i) + (count > tries ? rand() : 0.0)) * float(count) / float(tries))], h.pos, h.normal, cell);
             if (w > 0.002) light += lampColor(texelFetch(voxelTex, cell, 0).r) * w;
         }
     }

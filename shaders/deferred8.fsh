@@ -10,6 +10,8 @@ uniform sampler2D colortex4;
 uniform sampler2D colortex5;
 uniform sampler2D colortex10;
 in vec2 uv;
+uniform int heldItemId, heldBlockLightValue, heldBlockLightValue2;
+uniform vec3 relativeEyePosition; // camera to player, not zero in third person
 #ifdef VOXELRT_DLSS
 // DLSS cleans up the raw rays itself: use them as they are and keep the albedo for it
 uniform sampler2D colortex6;
@@ -41,6 +43,9 @@ float sunVisibility(ivec2 px, vec3 n) {
 
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
+#ifdef VOXELRT_DLSS
+    if (px != rayPixel(px / RT_STRIDE)) discard; // DLSS only takes the traced pixels
+#endif
     float depth = texelFetch(depthtex0, px, 0).r;
     vec3 base = texelFetch(colortex0, px, 0).rgb;
     outAlbedo = vec4(base, 1.0);
@@ -74,6 +79,13 @@ void main() {
         if (ndl > 0.0) seen += 1.6 * against * against * against * edge * edge * edge * edge;
         if (leaf) seen += max(mix(vec3(1.0), base / max(lum(base), 0.01), 0.25), 0.0) * mix(vec3(2.2, 1.0, 0.45), vec3(1.15, 1.0, 0.75), smoothstep(0.05, 0.40, sunDir().y)) * (0.18 + 1.2 * pow(against, 4.0));
         light += lightRadiance() * seen * sunSeen * cloudShadow(pos);
+    }
+    int held = max(heldBlockLightValue, heldBlockLightValue2);
+    if (held > 0) { // a torch in the hand. So close to the eye that its shadows are out of sight
+        vec3 d = relativeEyePosition + vec3(0.0, -0.3, 0.0) - pos;
+        float d2 = dot(d, d), level = float(held) / 15.0, window = max(1.0 - d2 / (LIGHT_RANGE * LIGHT_RANGE), 0.0);
+        light += (heldItemId == 21 ? vec3(0.11, 0.55, 0.62) : heldItemId == 22 ? vec3(1.30, 0.03, 0.01) : heldItemId == 23 ? vec3(0.22, 1.0, 0.27) : vec3(1.30, 0.42, 0.12))
+            * (depth < 0.56 ? 0.05 : max(dot(n, d) / sqrt(d2 + 1e-4), 0.0) * 0.7 + 0.3 * step(0.0, dot(n, d))) * level * level * window * window * LIGHT_STRENGTH / (d2 + 1.5);
     }
     light += emission * emission * LIGHT_STRENGTH * smoothstep(0.05, 0.6, lum(base));
     float dist = length(pos);

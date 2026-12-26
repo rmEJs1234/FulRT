@@ -54,6 +54,24 @@ void main() {
     vec3 albedo = toLinear(c.rgb);
     vec3 n = length(normal) > 0.1 ? normalize(normal) : vec3(0.0, 1.0, 0.0);
 #endif
+#if defined HAS_GBUFFER || defined FORWARD
+    vec3 px = dFdx(playerPos), py = dFdy(playerPos);
+    vec2 ux = dFdx(uv), uy = dFdy(uv);
+#ifdef VOXELRT_DLSS
+    if (ivec2(gl_FragCoord.xy) != rayPixel(ivec2(gl_FragCoord.xy) / RT_STRIDE)) { // DLSS only takes the traced pixels, the others need nothing but their depth
+        outColor = vec4(0.0);
+#ifdef HAS_GBUFFER
+        outNormal = vec4(0.0);
+#ifdef ENTITY
+        outMaterial = vec4(1.0);
+#else
+        outMaterial = vec4(0.0);
+#endif
+#endif
+        return;
+    }
+#endif
+#endif
 
 #ifdef COLOR_ONLY
     outColor = c;
@@ -72,7 +90,7 @@ void main() {
     if (c.b > c.r * 1.3) discard; // final.fsh draws the rain, this is only for snow
 #endif
     vec3 so = toVoxel(playerPos) + n * 0.02;
-    float sunVis = hasSkylight && !trace(so, lightDir(), 1e9, ivec3(-1), false).hit ? 1.0 : 0.0;
+    float sunVis = hasSkylight && c.a > 0.05 && !trace(so, lightDir(), 1e9, ivec3(-1), false).hit ? 1.0 : 0.0;
     vec3 light = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y : 1.0)
         + lightRadiance() * max(dot(n, lightDir()), 0.0) * sunVis
         + vec3(1.0, 0.65, 0.35) * pow(lm.x, 4.0) * 1.5 + 0.02 + nightVision * 0.4;
@@ -95,6 +113,9 @@ void main() {
     // Raindrops hitting the ground come as saturated blue pixels, final.fsh draws its own
     if (rainStrength > 0.0 && c.b > 0.6 && c.b > c.g * 1.8 && c.b > c.r * 2.5) discard;
 #endif
+#ifdef TERRAIN
+    if (color.g > max(color.r, color.b) * 1.03) albedo = mix(vec3(lum(albedo)), albedo, 0.84) * vec3(1.09, 1.0, 0.95); // whatever the biome paints green: real leaves and grass are less of a pure green
+#endif
     outColor = vec4(albedo, c.a);
 #endif
 
@@ -108,21 +129,22 @@ void main() {
     f0 = 0.04;
 #else
 #if defined TERRAIN && !defined FORWARD
-    vec3 px = dFdx(playerPos), py = dFdy(playerPos);
-    vec2 ux = dFdx(uv), uy = dFdy(uv);
     if (puddle > 0.5) f0 = 0.04;
-    else if (blockId >= 30 && blockId <= 34) {
+    else if (blockId != 10 && (blockId < 40 || blockId > 44) && emission < 0.5) {
+        bool shiny = blockId >= 30;
+        if (shiny) {
         f0 = blockId < 33 ? 1.0 : blockId == 33 ? 0.04 : 0.06;
         // The texture stands in for the height of the surface: its bright parts are worn smooth, its dark lines are dents
         float mean = lum(toLinear(textureLod(gtexture, tileMid, 4.0).rgb * color.rgb));
         rough = float[5](0.26, 0.34, 0.50, 0.36, 0.16)[blockId - 30] * mix(1.45, 0.85, smoothstep(0.5, 1.2, lum(albedo) / max(mean, 0.01)));
+        }
         vec2 texel = 1.0 / vec2(textureSize(gtexture, 0)), lo = tileMid - tileHalf + texel * 0.5, hi = tileMid + tileHalf - texel * 0.5;
         vec2 slope = vec2(lum(textureLod(gtexture, clamp(uv + vec2(texel.x, 0.0), lo, hi), 0.0).rgb) - lum(textureLod(gtexture, clamp(uv - vec2(texel.x, 0.0), lo, hi), 0.0).rgb),
             lum(textureLod(gtexture, clamp(uv + vec2(0.0, texel.y), lo, hi), 0.0).rgb) - lum(textureLod(gtexture, clamp(uv - vec2(0.0, texel.y), lo, hi), 0.0).rgb));
         float turn = ux.x * uy.y - ux.y * uy.x;
         if (abs(turn) > 0.0) {
             vec3 t = normalize((px * uy.y - py * ux.y) * sign(turn)), b = normalize((py * ux.x - px * uy.x) * sign(turn));
-            n = normalize(n - (t * slope.x + b * slope.y) * 0.45 * smoothstep(32.0, 8.0, length(playerPos)));
+            n = normalize(n - (t * slope.x + b * slope.y) * (shiny ? 0.45 : 0.9) * smoothstep(32.0, 8.0, length(playerPos)));
         }
     }
 #endif

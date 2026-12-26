@@ -29,13 +29,14 @@ const vec4 colortex0ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 layout(location = 0) out vec4 outLight;    // rgb light, a = 0 for sky, else 1 + sun visibility
 
 vec3 tracePath(vec3 o, vec3 n, float skyVis, bool hand) {
-    vec3 total = sampleLights(o, n);
+    vec3 total = sampleLights(o, n, 32u);
     vec3 through = vec3(1.0);
     for (int b = 0; b < RT_BOUNCES; b++) {
         vec3 dir = cosineDir(n);
-        if (b > 0) { // every other later bounce is enough, counted double
-            if (rand() < 0.5) break;
-            through *= 2.0;
+        if (b > 0) { // the darker the light has become, the fewer rays follow it, and those count for more
+            float go = clamp(max(through.r, max(through.g, through.b)), 0.12, 0.6);
+            if (rand() > go) break;
+            through /= go;
         }
         Hit h = trace(o, dir, 64.0, ivec3(-1), hand && b == 0);
         if (!h.hit) {
@@ -51,8 +52,8 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, bool hand) {
         o = h.pos;
         n = h.normal;
         // Sunlit things light up what is next to them, stronger and more colourful than real
-        vec3 tint = max(mix(vec3(lum(albedo)), albedo, 1.8), 0.0) / max(albedo, vec3(0.004));
-        total += through * ((skyVis > 0.0 ? sampleSun(o, n) * skyVis * BOUNCE_LIGHT * min(tint, vec3(1.8)) : vec3(0.0)) + sampleLights(o, n));
+        vec3 tint = max(mix(vec3(lum(albedo)), albedo, 1.35), 0.0) / max(albedo, vec3(0.004));
+        total += through * ((skyVis > 0.0 ? sampleSun(o, n) * skyVis * BOUNCE_LIGHT * min(tint, vec3(1.8)) : vec3(0.0)) + sampleLights(o, n, 12u));
     }
     return min(total, vec3(12.0));
 }
@@ -80,7 +81,7 @@ void main() {
     vec3 o = toVoxel(pos) + n * (0.01 + dist * 0.0005);
     float sun = 0.0;
     bool leaf = isLeaf(texelFetch(colortex2, px, 0)), behind = dot(n, lightDir()) <= 0.0;
-    if (hasSkylight && (!behind || leaf)) {
+    if (hasSkylight && lm.y > 0.01 && (!behind || leaf)) { // deep in a cave there is no sun, a chunk that is not loaded yet must not let it in
         vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
         // Past the traced volume skylight is the only hint left
         sun = max(a.x, max(a.y, a.z)) > 0.97 ? smoothstep(0.85, 0.95, lm.y)
