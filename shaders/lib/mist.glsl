@@ -1,6 +1,6 @@
 // Fog that lies over low ground and water around sunrise and burns off in the morning. Needs common.glsl and sky.glsl.
 // shortcut: low means near sea level, valleys up in the mountains get none
-uniform int worldDay, worldTime;
+uniform int worldTime;
 uniform float moist; // little in dry biomes, see shaders.properties
 const float MIST_LOW = 63.0, MIST_HIGH = 8.0;
 // How much of it there is right now. Every morning has its own share

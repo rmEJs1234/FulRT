@@ -30,9 +30,11 @@ float dither(vec2 p) {
 // Henyey-Greenstein, scaled so that 1 means "the same in every direction"
 float phase(float c, float g) { return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5); }
 
+uniform float cold; // 1 in snowy biomes, where the air is clearer
+uniform float thunderStrength;
 float cloudCover(vec2 q) {
     float c = noise2(q * 0.0026) * 0.46 + noise2(q * 0.0070 + 17.0) * 0.34 + noise2(q * 0.0180 + 5.0) * 0.20;
-    return c - mix(0.51, 0.10, skyRain * skyRain * (3.0 - 2.0 * skyRain));
+    return c - 0.09 * cold - mix(0.51, 0.04 - 0.12 * thunderStrength, skyRain * skyRain * (3.0 - 2.0 * skyRain));
 }
 // p in world blocks
 float cloudDensity(vec3 p, bool fine) {

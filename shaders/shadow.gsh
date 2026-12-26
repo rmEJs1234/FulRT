@@ -66,7 +66,10 @@ void addTriangle(uint word) {
 // Air above this place is hot, see heatHaze in final.fsh
 void addHeat(vec3 v) {
     ivec3 c = (ivec3(floor(v)) - VOL / 2 + 32 + (ivec3(floor(cameraPosition)) & 1)) >> 1;
-    if (all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, ivec3(32)))) imageStore(heatImg, c, vec4(1.0));
+    if (all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, ivec3(32)))) {
+        imageStore(heatImg, c, vec4(1.0));
+        imageStore(brickImg, ivec3(1, 16, 0), uvec4(1u));
+    }
 }
 
 uint packWord(vec3 c) {
@@ -127,6 +130,7 @@ void main() {
     vec3 corner = min(abs(vMidBlock[0].xyz), min(abs(vMidBlock[1].xyz), abs(vMidBlock[2].xyz)));
     vec3 an = abs(n);
     bool full = min(corner.x, min(corner.y, corner.z)) > 0.49 && max(an.x, max(an.y, an.z)) > 0.99;
+    if (full && (gl_PrimitiveIDIn & 1) == 1) return; // the other half of the face says the same
 
     if (id == 3) { // stops no light, only dyes it: strong colours, and dark glass lets less through
         vec3 c = toLinear(textureLod(gtexture, vMidUv[0], 4.0).rgb);

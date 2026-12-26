@@ -87,14 +87,10 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
     ivec3 ahead = max(stepDir, ivec3(0));
     uint faces = texelFetch(faceTex, cell, 0).r;
     int top = d.y > 0.0 ? int(texelFetch(brickTex, ivec3(0, 16, 0), 0).r) : 99;
-    ivec3 brick = ivec3(-1);
-    bool air = false;
+    ivec3 brick = cell >> 3;
+    if (brick.y >= top) return h;
+    bool air = texelFetch(brickTex, brick, 0).r == 0u;
     for (int i = 0; i < 384; i++) {
-        if (brick != cell >> 3) {
-            brick = cell >> 3;
-            if (brick.y >= top) return h;
-            air = texelFetch(brickTex, brick, 0).r == 0u;
-        }
         vec3 side = (vec3(air ? (brick + ahead) * 8 : cell + ahead) - o) * inv;
         float t = min(side.x, min(side.y, side.z));
         if ((faces & HAS_TRIS) != 0u && hitTriangles(cell, o, d, min(t + 0.001, tMax), skipEntities, h)) return h;
@@ -108,6 +104,15 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
         }
         cell[axis] += stepDir[axis];
         if (cell == stopCell || cell[axis] < 0 || cell[axis] >= VOL[axis]) return h;
+        if (brick != cell >> 3) {
+            brick = cell >> 3;
+            if (brick.y >= top) return h;
+            air = texelFetch(brickTex, brick, 0).r == 0u;
+        }
+        if (air) { // nothing in there to look at
+            faces = glass = 0u;
+            continue;
+        }
         faces = texelFetch(faceTex, cell, 0).r;
         if ((faces & TINTED) != 0u) { // blocks of one colour in a row dye only once, like one thick piece
             uint word = texelFetch(voxelTex, cell, 0).r;

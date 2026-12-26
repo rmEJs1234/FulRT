@@ -3,6 +3,7 @@
 #include "/lib/common.glsl"
 #include "/lib/trace.glsl"
 #include "/lib/sky.glsl"
+#include "/lib/weather.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
@@ -69,7 +70,8 @@ void main() {
 #endif
     vec4 cloud = readLow(colortex10, depthtex0, px, depth, 1, false);
     if (depth >= 1.0) {
-        outColor = vec4((skyView(rayDir(uv), 40.0) + base) * cloud.a + cloud.rgb, 1.0);
+        vec3 dir = rayDir(uv);
+        outColor = vec4((skyView(dir, 40.0) + base) * cloud.a + cloud.rgb + flashInClouds(dir) * (1.0 - cloud.a), 1.0);
         return;
     }
     vec3 pos = (gbufferModelViewInverse * vec4(viewFromDepth(uv, depth), 1.0)).xyz;
@@ -116,6 +118,16 @@ void main() {
             }
         }
     }
+    float flash = flashNow(), open = texelFetch(colortex1, px, 0).w;
+    light += FLASH * sheetNow().w * 0.10 * open * open;
+    if (flash > 0.002) { // the bolt is the light, high up in the middle of it, and throws real shadows
+        vec3 d = bolt.xyz + vec3(0.0, 45.0, 0.0) - pos;
+        float len = length(d), facing = dot(n, d) / len, away = 1.0 / (1.0 + len * len / 14000.0);
+        vec3 strike = FLASH * flash * away;
+        light += strike * 0.45 * open * open * (0.7 + 0.3 * n.y);
+        if (open > 0.01 && facing > 0.0 && !trace(toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), d / len, len - 8.0, ivec3(-1), depth < 0.56).hit) light += dyed(strike) * 3.2 * facing;
+    }
+    light += vec3(0.010, 0.045, 0.024) * auroraNow() * open * open * (0.6 + 0.4 * n.y);
     light += emission * emission * LIGHT_STRENGTH * smoothstep(0.05, 0.6, lum(base));
     float dist = length(pos);
     vec3 color = base * light * (isMetal(material) ? 0.22 : 1.0); // metal has no colour of its own beside what it mirrors

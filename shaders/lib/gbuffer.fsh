@@ -3,6 +3,9 @@ uniform sampler2D gtexture;
 uniform float alphaTestRef;
 uniform vec4 entityColor;
 uniform int renderStage;
+#ifdef LIGHTNING
+uniform vec4 lightningBoltPosition;
+#endif
 #ifdef ENTITY
 uniform int entityId;
 #endif
@@ -23,6 +26,7 @@ flat in vec2 tileHalf;
 in vec2 leafSpeed;
 #include "/lib/sky.glsl"
 #include "/lib/water.glsl"
+uniform float damp; // see lib/weather.glsl
 #ifdef WATER
 #include "/lib/shore.glsl"
 #endif
@@ -40,6 +44,9 @@ layout(location = 2) out vec4 outMaterial;
 #endif
 
 void main() {
+#ifdef LIGHTNING
+    if (lightningBoltPosition.w > 0.5) discard; // lib/weather.glsl draws a better one
+#endif
     vec4 c = color;
 #ifndef UNTEXTURED
     c *= texture(gtexture, uv);
@@ -128,11 +135,11 @@ void main() {
 #elif !defined SKY && !defined COLOR_ONLY
 #ifdef TERRAIN
     float puddle = 0.0;
-    if (wetness > 0.0 && biome_precipitation == 1 && n.y > 0.9 && blockId != 10) {
+    if (damp > 0.02 && biome_precipitation == 1 && n.y > 0.9 && blockId != 10) {
         vec2 p = playerPos.xz + cameraPosition.xz;
-        float dist = length(playerPos), wet = wetness * smoothstep(0.88, 0.96, lm.y); // skylight stands in for "rained on"
-        puddle = wet * smoothstep(0.50, 0.60, noise2(p * 0.23) * 0.65 + noise2(p * 0.9) * 0.35);
-        albedo *= mix(1.0, 0.55, wet);
+        float dist = length(playerPos), wet = damp * smoothstep(0.88, 0.96, lm.y); // skylight stands in for "rained on"
+        puddle = smoothstep(-0.05, 0.05, noise2(p * 0.23) * 0.65 + noise2(p * 0.9) * 0.35 - mix(1.05, 0.55, smoothstep(0.0, 0.85, wet))); // they shrink from the edge
+        albedo *= mix(1.0, 0.55, max(smoothstep(0.0, 0.35, wet - 0.50 * noise2(p * 0.55 + 9.0)), puddle * 0.9)); // dries in patches
         if (puddle > 0.5) {
             vec2 s = rainRings(p, dist);
             n = normalize(vec3(-s.x, 1.0, -s.y));

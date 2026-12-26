@@ -5,6 +5,7 @@
 #include "/lib/water.glsl"
 #include "/lib/room.glsl"
 #include "/lib/mist.glsl"
+#include "/lib/weather.glsl"
 #define NO_TINT
 #include "/lib/trace.glsl"
 #include "/lib/shore.glsl"
@@ -173,12 +174,16 @@ void main() {
         vec3 left = exp(-waterAbsorb(WATER_TINT) * min(dist, 200.0));
         color = color * left + waterScatter(WATER_TINT, eyeSkyLight()) * mix(0.45, 1.5, pos.y / dist * 0.5 + 0.5) * (1.0 - left);
     }
-    else if (isEyeInWater == 0 && hasSkylight && depth >= 0.56 && depth < 1.0 && rainStrength > 0.0) { // rain hides the distance, and mist collects over low ground
+    else if (isEyeInWater == 0 && hasSkylight && depth >= 0.56 && rainStrength > 0.0) { // rain hides the distance, and mist collects over low ground
+        if (depth >= 1.0) { // the horizon drowns in it as well
+            pos *= 170.0 * exp(-max(pos.y / dist, 0.0) * 7.0) / dist;
+            dist = length(pos);
+        }
         const float LOW = 62.0, THICK = 6.0; // shortcut: low means near sea level, valleys up in the mountains get none
         float rise = pos.y / THICK, down = exp(-max(cameraPosition.y - LOW, 0.0) / THICK);
         float mist = down * (abs(rise) > 1e-3 ? (1.0 - exp(-clamp(rise, -12.0, 12.0))) / rise : 1.0) * 0.048 * (0.20 + 1.3 * noise2((pos.xz + cameraPosition.xz) * 0.03 + frameTimeCounter * 0.05));
-        float air = exp(-max(dist - 14.0, 0.0) * (0.0016 + mist) * rainStrength * smoothstep(0.1, 0.8, eyeSkyLight()));
-        color = mix(skyRadiance(vec3(pos.x, 0.0, pos.z) / max(length(pos.xz), 1e-3)) * 0.50, color, air);
+        float air = exp(-max(dist - 14.0, 0.0) * (0.0026 + 0.0022 * thunderStrength + mist) * (0.65 + 0.7 * rainGust(pos.xz * 0.5 + cameraPosition.xz)) * rainStrength * smoothstep(0.1, 0.8, eyeSkyLight()));
+        color = mix(skyRadiance(vec3(pos.x, 0.0, pos.z) / max(length(pos.xz), 1e-3)) * 0.50 + FLASH * flashNow() * 0.18, color, air);
     }
     if (isEyeInWater == 0 && depth >= 0.56) {
         float left = throughMist(pos / dist, depth >= 1.0 ? 1e9 : dist);

@@ -2,6 +2,7 @@
 // Clouds at the ray render scale, in a pass of their own because they slow the path tracer down when they share one
 #include "/lib/common.glsl"
 #include "/lib/sky.glsl"
+#include "/lib/weather.glsl"
 uniform sampler2D depthtex0;
 /* RENDERTARGETS: 10 */
 layout(location = 0) out vec4 outCloud;    // rgb, a = background left
@@ -10,5 +11,7 @@ void main() {
     ivec2 px = rayPixel(ivec2(gl_FragCoord.xy));
     float depth = texelFetch(depthtex0, px, 0).r;
     vec3 eye = viewFromDepth((vec2(px) + 0.5) / vec2(viewWidth, viewHeight), depth);
-    outCloud = marchClouds(mat3(gbufferModelViewInverse) * normalize(eye), depth >= 1.0 ? 1e9 : length(eye), dither(gl_FragCoord.xy), 28);
+    vec3 dir = mat3(gbufferModelViewInverse) * normalize(eye);
+    outCloud = marchClouds(dir, depth >= 1.0 ? 1e9 : length(eye), dither(gl_FragCoord.xy), 28);
+    if (depth >= 1.0) outCloud.rgb += aurora(dir, dither(gl_FragCoord.xy + 17.0), 14) * outCloud.a;
 }

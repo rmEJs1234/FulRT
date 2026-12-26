@@ -3,6 +3,7 @@
 #include "/lib/common.glsl"
 #include "/lib/trace.glsl"
 #include "/lib/sky.glsl"
+#include "/lib/weather.glsl"
 #include "/lib/water.glsl"
 #include "/lib/room.glsl"
 #include "/lib/mist.glsl"
@@ -68,7 +69,8 @@ vec3 waterShafts(vec3 dir, float dist) {
 vec4 airShafts(vec3 dir, float dist) {
     // Air in rooms and caves is dusty, so sun coming through a hole shows as a beam
     float dust = closedIn, c = dot(dir, lightDir());
-    int n = dust > 0.0 ? 8 : 1;
+    bool rest = dust <= 0.0 && ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + frameCounter) & 1) == 1; // in the open every other pixel takes turns
+    int n = dust > 0.0 ? 8 : rest ? 0 : 1;
     float reach = min(dist, dust > 0.0 ? 48.0 : 96.0);
     float open = (min(phase(c, 0.65), 4.0) + 0.15) * mix(0.0003, 0.0005, smoothstep(0.45, 0.05, abs(sunDir().y))) * (1.0 + 2.5 * morningMist() * mistAtEye()); // sunbeams between trees show best in fog
     float closed = (min(phase(c, 0.5), 3.0) * 0.5 + 0.5) * 0.120 * dust;
@@ -111,6 +113,7 @@ vec4 airShafts(vec3 dir, float dist) {
             if (old.a > 0.0 && abs(old.b - wall) < 0.4 + 0.2 * wall) gathered = min(old.a, 47.0 / (1.0 + 60.0 * length(moved))); // while walking, beams slide past each other and would smear
         }
     }
+    if (rest) return gathered > 0.0 ? vec4(old.rg, min(dist, 96.0), gathered) : vec4(0.0);
     return vec4(mix(old.rg, vec2(sum, far), 1.0 / (gathered + 1.0)), min(dist, 96.0), gathered + 1.0);
 }
 
@@ -158,6 +161,7 @@ void main() {
     else {
         r = normalize(vec3(r.x, abs(r.y) + 0.001, r.z));
         vec4 cloud = marchClouds(r, 1e9, rand(), 9);
+        cloud.rgb += flashInClouds(r) * (1.0 - cloud.a) + aurora(r, rand(), 6) * cloud.a + (a > 0.0025 ? vec3(0.0) : boltView(pos, r, 1e9));
         outRefl = vec4((skyView(r, a > 0.0025 ? 0.0 : 12.0) * cloud.a + cloud.rgb) * skyVis, 500.0);
     }
     outRefl.rgb *= glass;

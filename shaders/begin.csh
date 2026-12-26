@@ -2,14 +2,26 @@
 layout(local_size_x = 1) in;
 const ivec3 workGroups = ivec3(1, 1, 1);
 layout(std430, binding = 0) buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
-layout(std430, binding = 4) buffer Eyes { vec4 eyes, eyesNext; float inWater, splash; }; // eyesNext is written by final.fsh, taken over between two frames
+layout(std430, binding = 4) buffer Eyes { vec4 eyes, eyesNext; float inWater, splash, boltHere, boltAge; vec4 bolt; }; // eyesNext is written by final.fsh, taken over between two frames
 uniform int isEyeInWater;
 uniform float frameTime;
+uniform vec4 lightningBoltPosition; // from the camera, w = 0 without a bolt
+uniform int frameCounter;
+uniform vec3 cameraPosition, previousCameraPosition;
 void main() {
     eyes = eyesNext;
     float now = isEyeInWater == 1 ? 1.0 : 0.0; // splash: 1 the moment the camera goes into water or comes out, then fades
     splash = now != inWater ? 1.0 : splash * exp(-frameTime * 2.2);
     inWater = now;
+    bolt.xyz += previousCameraPosition - cameraPosition;
+    boltAge = boltAge > 0.0 && boltAge < 2.0 ? boltAge + frameTime : 0.0;
+    bool here = lightningBoltPosition.w > 0.5;
+    if (here && (boltHere < 0.5 || distance(bolt.xyz, lightningBoltPosition.xyz) > 8.0)) {
+        boltAge = max(frameTime, 0.001);
+        bolt.w = float(frameCounter % 4096); // its shape
+    }
+    if (here) bolt.xyz = lightningBoltPosition.xyz;
+    boltHere = here ? 1.0 : 0.0;
     lightCount = 0u;
     triCount = 0u;
     nodeCount = 0u;

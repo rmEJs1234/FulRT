@@ -45,7 +45,6 @@ uniform vec3 shadowLightPosition;
 uniform vec3 fogColor;
 uniform float rainStrength;
 uniform float skyRain; // follows rainStrength slowly, see shaders.properties: the game changes the weather within 5 seconds
-uniform float wetness;
 uniform int biome_precipitation; // where the camera is: 0 dry, 1 rain, 2 snow
 uniform float viewWidth;
 uniform float viewHeight;
@@ -59,6 +58,7 @@ uniform int frameCounter;
 uniform int isEyeInWater;
 uniform ivec2 eyeBrightnessSmooth;
 uniform bool hasSkylight;
+uniform int worldDay;
 uniform int moonPhase; // 0 full, 4 new, 6 half and growing
 
 // Leaves and plants, which light shines through. Entities have 1.0 there and water its tint, but water has a g as well
