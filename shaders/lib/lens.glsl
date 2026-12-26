@@ -41,19 +41,21 @@ vec3 depthOfField(vec3 sharp) {
     return mix(sharp, sum.rgb / sum.a, smoothstep(0.8, 2.0, wide));
 }
 
-// Glare: short rays around the sun and faint reflections between the glasses of the lens, on the line through the middle
+// Glare of the sun. Light scattered in a lens falls off with the square of the distance, so there is no edge anywhere, and scratches
+// and dust make it a little uneven all around. Two or three weak, blurred ghosts, the sun mirrored between the glasses
 vec3 lensFlare(vec2 p) {
     if (sunSeen < 0.01) return vec3(0.0);
     vec4 at = gbufferProjection * vec4(normalize(sunPosition), 1.0);
     if (at.w <= 0.0) return vec3(0.0);
-    vec2 wide = vec2(viewWidth / viewHeight, 1.0), sun = at.xy / at.w * 0.5 * wide, q = (p - 0.5) * wide, d = q - sun;
-    float r = length(d), a = atan(d.y, d.x);
-    float rays = pow(abs(cos(a * 4.0 + 0.4)), 40.0) + 0.5 * pow(abs(cos(a * 4.0 + 1.1)), 90.0);
-    vec3 sum = vec3(1.0, 0.82, 0.58) * (rays * exp(-r * 11.0) * 0.35 + exp(-r * 4.5) * 0.12);
-    for (int i = 0; i < 5; i++) {
-        float size = float[5](0.050, 0.022, 0.085, 0.034, 0.140)[i], g = length(q + sun * float[5](0.35, 0.55, 0.80, 1.15, 1.45)[i]);
-        float disc = smoothstep(size, size * 0.86, g) * (0.35 + 0.65 * smoothstep(size * 0.5, size, g));
-        sum += vec3[5](vec3(1.0, 0.55, 0.25), vec3(0.4, 0.9, 0.7), vec3(0.45, 0.55, 1.0), vec3(1.0, 0.75, 0.4), vec3(0.55, 0.4, 0.9))[i] * disc * 0.022;
+    vec2 wide = vec2(viewWidth / viewHeight, 1.0), sun = at.xy / at.w * 0.5 * wide, q = (p - 0.5) * wide, d = q - sun, way = d / max(length(d), 1e-4);
+    float r2 = dot(d, d);
+    float uneven = noise2(way * 2.6 + 40.0) * 0.5 + noise2(way * 7.0 + 11.0) * 0.3 + noise2(way * 19.0 + 73.0) * 0.2; // around the circle, so without a seam
+    float glare = 0.0045 / (r2 + 0.0009) * mix(1.0, 0.45 + 1.1 * uneven, smoothstep(0.0004, 0.012, r2));
+    vec3 sum = glare * mix(vec3(1.0, 0.97, 0.92), vec3(1.0, 0.84, 0.64), smoothstep(0.0, 0.06, r2)); // white where it blinds, warm further out
+    for (int i = 0; i < 3; i++) {
+        float size = float[3](0.045, 0.030, 0.150)[i];
+        vec2 g = (q + sun * float[3](0.45, 0.85, 1.30)[i]) / size;
+        sum += exp(-dot(g, g) * 1.6) * vec3[3](vec3(0.55, 0.85, 0.75), vec3(1.0, 0.70, 0.45), vec3(0.65, 0.60, 0.95))[i] * float[3](0.020, 0.028, 0.012)[i];
     }
     return sum * sunSeen * CAMERA * 2.0 * mix(vec3(1.0, 0.72, 0.42), vec3(1.0), smoothstep(0.0, 0.4, sunDir().y));
 }

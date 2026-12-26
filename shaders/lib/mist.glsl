@@ -28,5 +28,5 @@ float throughMist(vec3 dir, float dist) {
 vec3 mistColor(vec3 dir) {
     vec3 around = mix(skyRadiance(normalize(vec3(dir.x, 0.02, dir.z))), skyRadiance(vec3(0.0, 1.0, 0.0)), 0.35);
     around = mix(vec3(lum(around)), around, 0.65); // droplets are white
-    return around * 0.85 + lightRadiance() * (min(phase(dot(dir, lightDir()), 0.65), 5.0) * 0.07 + 0.03);
+    return around * 0.85 + lightRadiance() * ((5.0 - 5.0 * exp(-phase(dot(dir, lightDir()), 0.65) * 0.2)) * 0.07 + 0.03);
 }
