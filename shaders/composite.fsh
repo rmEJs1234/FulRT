@@ -19,9 +19,13 @@ layout(location = 0) out vec4 outRefl;    // rgb, a = distance to what is mirror
 layout(location = 1) out vec4 outShafts;  // in water: rgb. In air: strength, distance to the beam, distance to the surface, frames gathered
 layout(location = 2) out vec4 outBeam;    // in air: the light of the beam, coloured by glass it came through
 
-vec3 shadeHit(Hit h, float skyVis) {
+#include "/lib/mirror.glsl"
+#ifdef VOXELRT_RT
+#include "/lib/mirrored.glsl"
+#endif
+
+bool onScreen(vec3 p, out vec3 shown) {
     // Use the rendered pixel when the hit point is on screen: full texture detail for free
-    vec3 p = fromVoxel(h.pos);
     vec4 view = gbufferModelView * vec4(p, 1.0);
     vec4 clip = gbufferProjection * view;
     vec2 hitUv = (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
@@ -30,8 +34,17 @@ vec3 shadeHit(Hit h, float skyVis) {
         hitUv = (vec2(rayPixel(ivec2(hitUv * vec2(viewWidth, viewHeight)) / RT_STRIDE)) + 0.5) / vec2(viewWidth, viewHeight);
 #endif
         float seen = length(viewFromDepth(hitUv, texture(depthtex1, hitUv).r));
-        if (abs(seen - length(view.xyz)) < 0.1 + 0.02 * seen) return texture(colortex0, hitUv).rgb;
+        if (abs(seen - length(view.xyz)) < 0.1 + 0.02 * seen) {
+            shown = texture(colortex0, hitUv).rgb;
+            return true;
+        }
     }
+    return false;
+}
+
+vec3 shadeHit(Hit h, float skyVis) {
+    vec3 shown;
+    if (onScreen(fromVoxel(h.pos), shown)) return shown;
     vec3 light = skyRadiance(h.normal) * 0.5 * skyVis + sampleSun(h.pos, h.normal) * skyVis + 0.02;
     int base = gridBase(h.pos);
     if (base >= 0) {
@@ -45,6 +58,18 @@ vec3 shadeHit(Hit h, float skyVis) {
     }
     vec3 albedo = hitAlbedo(h);
     return albedo * (light + (((h.data >> 24) & 15u) != 0u ? emittedLight(h.data) : vec3(0.0)));
+}
+
+// What a mirror shows where nothing is in the way, and how far that is
+vec4 beyond(vec3 r, vec3 pos, float skyVis, float a, bool fromBelow) {
+    if (fromBelow) return vec4(vec3(0.0), 60.0);
+    else if (r.y < 0.0 && a > 0.0025) return vec4(skyRadiance(vec3(r.x, 0.0, r.z)) * 0.3 * skyVis, 500.0);
+    else {
+        r = normalize(vec3(r.x, abs(r.y) + 0.001, r.z));
+        vec4 cloud = marchClouds(r, 1e9, rand(), 9);
+        cloud.rgb += flashInClouds(r) * (1.0 - cloud.a) + aurora(r, rand(), 6) * cloud.a + (a > 0.0025 ? vec3(0.0) : boltView(pos, r, 1e9));
+        return vec4((skyView(r, a > 0.0025 ? 0.0 : 12.0) * cloud.a + cloud.rgb) * skyVis, 500.0);
+    }
 }
 
 // Sunlight scattered by water on the way to the camera: broad curtains of light that fill the whole sea.
@@ -161,27 +186,32 @@ void main() {
     if (dot(n, v) > 0.0) n = -n;
     if (fromBelow && waterFresnel(abs(dot(n, v)), true) < 0.02 + 1e-3) return; // looking straight out, nothing worth a ray
     float a = isWater(material) ? 0.0 : (1.0 - material.a) * (1.0 - material.a);
-    vec3 r = reflect(v, n);
-    if (a > 0.0025) { // rough: mirror off one of its many tiny facets (GGX), the average over time is a blurred mirror
-        float u = rand(), cosT = sqrt((1.0 - u) / (1.0 + (a * a - 1.0) * u)), sinT = sqrt(max(1.0 - cosT * cosT, 0.0)), phi = rand() * 6.2831853;
-        vec3 t = normalize(cross(abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), n));
-        r = reflect(v, t * cos(phi) * sinT + cross(n, t) * sin(phi) * sinT + n * cosT);
-        r -= 2.0 * min(dot(r, n), 0.0) * n;
-    }
     float skyVis = hasSkylight ? smoothstep(0.0, 0.2, g.w) : 1.0;
     vec3 o = toVoxel(pos) + n * 0.01;
-    Hit h = trace(o, r, 1e9, ivec3(-1), depth < 0.56);
-    vec3 glass = tint; // the rays for its light set it again
-    if (h.hit) outRefl = vec4(shadeHit(h, skyVis), length(h.pos - o) + 0.01);
-    else if (fromBelow) outRefl = vec4(vec3(0.0), 60.0);
-    else if (r.y < 0.0 && a > 0.0025) outRefl = vec4(skyRadiance(vec3(r.x, 0.0, r.z)) * 0.3 * skyVis, 500.0);
-    else {
-        r = normalize(vec3(r.x, abs(r.y) + 0.001, r.z));
-        vec4 cloud = marchClouds(r, 1e9, rand(), 9);
-        cloud.rgb += flashInClouds(r) * (1.0 - cloud.a) + aurora(r, rand(), 6) * cloud.a + (a > 0.0025 ? vec3(0.0) : boltView(pos, r, 1e9));
-        outRefl = vec4((skyView(r, a > 0.0025 ? 0.0 : 12.0) * cloud.a + cloud.rgb) * skyVis, 500.0);
+    bool traced = false;
+#ifdef VOXELRT_RT
+    if (coresReady != 0u) {
+        ivec2 low = ivec2(gl_FragCoord.xy);
+        uvec4 b = mirrorWord(low, 1);
+        if (b.w == 0u) return;
+        outRefl = uintBitsToFloat(mirrorWord(low, 0));
+        vec2 last = unpackHalf2x16(b.y);
+        vec3 through = vec3(unpackHalf2x16(b.x), last.x), way = decodeNormal(unpackUnorm2x16(b.z)), shown;
+        if (b.w == 1u && onScreen(fromVoxel(o + way * outRefl.a), shown)) outRefl.rgb = shown * through;
+        if (b.w == 2u) {
+            vec4 sky = beyond(way, pos, skyVis, last.y > 0.5 ? 1.0 : 0.0, fromBelow);
+            outRefl = vec4(outRefl.rgb + sky.rgb * through, outRefl.a > 0.0 ? outRefl.a : sky.a);
+        }
+        traced = true;
     }
-    outRefl.rgb *= glass;
+#endif
+    if (!traced) {
+        vec3 r = mirrorDir(v, n, a);
+        Hit h = trace(o, r, 1e9, ivec3(-1), depth < 0.56);
+        vec3 glass = tint; // the rays for its light set it again
+        outRefl = h.hit ? vec4(shadeHit(h, skyVis), length(h.pos - o) + 0.01) : beyond(r, pos, skyVis, a, fromBelow);
+        outRefl.rgb *= glass;
+    }
     if (a > 0.0025) outRefl.rgb = min(outRefl.rgb, vec3(5.0)); // one lucky ray must not make a spark
     if (fromBelow) {
         vec3 left = exp(-waterAbsorb(WATER_TINT) * outRefl.a);

@@ -27,6 +27,8 @@ const uint MAX_NODES = 2000000u;
 const uint HAS_TRIS = 1u << 16; // faceTex: bits 0-5 opaque faces, 8-13 cutout faces
 const uint TINTED = 1u << 17; // a full block of coloured glass, its voxel holds the colour
 const uint WATER_TOP = 1u << 18; // the surface of water is in here. Rays do not see it, only waterGlitter in deferred8.fsh looks for it
+const uint SHINY = 7u << 19;     // blocks that mirror, block.properties number - 29. Only the RT cores look at it
+const uint WATER_WORD = 7u << 29;     // surface word of water, only the RT cores know it
 const uint GLASS = 3u << 29;  // surface word of coloured glass: both the lit and the lava bit
 
 const float shadowDistance = 128.0;
@@ -88,7 +90,9 @@ vec3 glassDye(vec3 c) {
     return c / most * pow(most, 0.35);
 }
 vec2 packDye(vec3 c) { vec3 q = floor(sqrt(clamp(c, 0.0, 1.0)) * 15.0 + 0.5); return vec2(q.r * 16.0 + q.g, q.b) / 255.0; }
-vec3 dyeOf(vec4 material) { uvec2 q = uvec2(material.rb * 255.0 + 0.5); vec3 c = vec3(q.x >> 4, q.x & 15u, q.y) / 15.0; return c * c; }
+vec3 dyeOf(vec4 material) { uvec2 q = uvec2(material.rb * 255.0 + 0.5); vec3 c = vec3(q.x >> 4, q.x & 15u, q.y & 15u) / 15.0; return c * c; }
+// The white streaks and the frame of plain glass, not something behind it
+bool isPaint(vec4 material) { return uint(material.b * 255.0 + 0.5) > 15u; }
 // Share of the light a solid surface mirrors
 vec3 specularOf(vec4 material, vec3 albedo, float facing) {
     vec3 f0 = isMetal(material) ? albedo : vec3(isGlass(material) ? 0.09 : material.g); // glass mirrors with its front and its back

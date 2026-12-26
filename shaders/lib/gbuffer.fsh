@@ -55,6 +55,7 @@ void main() {
     c.rgb = mix(c.rgb, entityColor.rgb, entityColor.a);
 #endif
 #ifdef WATER
+    bool paint = blockId == 2 && c.a > 0.5;
     if (blockId == 2 && c.a < 0.12) c = vec4(0.62, 0.76, 0.74, 0.12); // the holes in plain glass
 #endif
 #ifdef SKY
@@ -237,7 +238,7 @@ void main() {
     }
 #endif
 #ifdef WATER
-    if (blockId == 2 || blockId == 3) outMaterial.rb = packDye(blockId == 3 ? glassDye(albedo) : vec3(1.0));
+    if (blockId == 2 || blockId == 3) outMaterial.rb = packDye(blockId == 3 ? glassDye(albedo) : vec3(1.0)) + vec2(0.0, paint ? 16.0 / 255.0 : 0.0); // see isPaint
     if (blockId == 1) outMaterial = vec4(color.r, WATER_F0, color.b, color.g); // rest of the material is the biome tint
 #endif
 #endif

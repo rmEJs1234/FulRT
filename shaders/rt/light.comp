@@ -1,0 +1,18 @@
+// Vulkan, for the RT cores: the same light as deferred.fsh. dlss-bridge/rtcore/build.py makes rt/light.glsl of it, the mod compiles that
+#include "/lib/common.glsl"
+#include "/lib/trace.glsl"
+#include "/lib/sky.glsl"
+#include "/lib/memory.glsl"
+#include "/lib/room.glsl"
+#include "/lib/light.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = 10) writeonly buffer CoreLight { vec4 coreLight[]; };
+layout(push_constant) uniform Push { uint width, height, room, pad; };
+
+void main() {
+    uvec2 low = gl_GlobalInvocationID.xy;
+    if (low.x >= width || low.y >= height) return;
+    uint i = low.y * width + low.x;
+    uvec4 g = gathered[i];
+    coreLight[i] = lightAt(rayPixel(ivec2(low)), uintBitsToFloat(g.x), vec4(unpackUnorm2x16(g.y), unpackUnorm2x16(g.z)), unpackUnorm4x8(g.w));
+}

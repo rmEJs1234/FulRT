@@ -104,3 +104,22 @@ float waterFresnel(float c, bool fromBelow) {
     return sum / 5.0;
 }
 float eyeSkyLight() { return clamp(float(eyeBrightnessSmooth.y) / 240.0, 0.0, 1.0); }
+// The way a look goes on below the surface. The waves count half, or every line on the ground would tremble
+vec3 intoWater(vec3 v, vec3 n) { return refract(v, normalize(vec3(n.x, n.y * 2.0, n.z)), 1.0 / 1.33); }
+// A look through glass: bent where it goes in at pos and again where it comes out at the flat back, len = the way in between. A face
+// between two blocks belongs to a whole block of glass, one inside of a block to a pane
+// shortcut: as if the glass went on to all sides and was one block thick, a single block seen across its edge would bend more
+struct Glass { vec3 side, into, back, way; float len; bool whole; };
+Glass lookInto(vec3 pos, vec3 v, vec3 n) {
+    Glass g;
+    vec3 a = abs(n);
+    g.side = a.x > max(a.y, a.z) ? vec3(sign(n.x), 0.0, 0.0) : a.y > a.z ? vec3(0.0, sign(n.y), 0.0) : vec3(0.0, 0.0, sign(n.z));
+    float at = dot(toVoxel(pos), abs(g.side));
+    g.whole = abs(at - round(at)) < 0.03;
+    g.into = refract(v, n, 1.0 / 1.5);
+    g.len = (g.whole ? 1.0 : 0.125) / max(-dot(g.into, g.side), 0.2);
+    g.back = pos + g.into * g.len;
+    g.way = refract(g.into, g.side, 1.5);
+    if (dot(g.way, g.way) < 0.5) g.way = v; // no way out there
+    return g;
+}

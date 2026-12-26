@@ -27,6 +27,9 @@ layout(rgba16f) uniform writeonly image2D dlssNormalImg;   // a = roughness
 layout(rg16f) uniform writeonly image2D dlssMotionImg;     // input pixels towards the previous frame
 layout(r32f) uniform writeonly image2D dlssDepthImg;       // view distance along the camera axis
 layout(r32f) uniform writeonly image2D dlssHitImg;         // how far away the mirrored thing is
+#ifdef VOXELRT_RT
+#include "/lib/mirrored.glsl"
+#endif
 // Filled by the mod: box (relative to the camera) and movement since the last frame of every entity that moves
 struct Mover { vec4 low, high, moved; };
 layout(std430, binding = 7) readonly buffer Movers { int moverCount; int moverPad[3]; Mover movers[]; };
@@ -79,6 +82,15 @@ void main() {
         depth = texelFetch(depthtex1, px, 0).r;
         view = viewFromDepth(uv, depth);
         pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz;
+#ifdef VOXELRT_RT
+        float way = coresReady != 0u ? abs(uintBitsToFloat(mirrorWord(low, 2).w)) : 0.0;
+        if (way > 0.0) { // the ground below water seems to be higher than it is
+            vec3 top = (gbufferModelViewInverse * vec4(viewFromDepth(uv, texelFetch(depthtex0, px, 0).r), 1.0)).xyz;
+            pos = top + normalize(top) * way / (water ? 1.33 : 1.0);
+            view = (gbufferModelView * vec4(pos, 1.0)).xyz;
+            depth = 0.9;
+        }
+#endif
         z = depth < 1.0 ? -view.z : far * 4.0;
     }
 

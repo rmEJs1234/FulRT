@@ -257,7 +257,7 @@ void main() {
         int axis = an.x > 0.99 ? 0 : an.y > 0.99 ? 1 : 2;
         int face = axis * 2 + (n[axis] > 0.0 ? 1 : 0);
         bool opaque = tex.a > 2.92;
-        if ((imageAtomicOr(faceImg, cell, 1u << (opaque ? face : face + 8)) & ~WATER_TOP) == 0u) mark(cell);
+        if ((imageAtomicOr(faceImg, cell, 1u << (opaque ? face : face + 8) | (id >= 30 && id <= 35 ? uint(id - 29) << 19 : 0u)) & ~WATER_TOP) == 0u) mark(cell);
         vec2 size = vec2(textureSize(gtexture, 0));
         vec2 ext = max(abs(vUv[0] - vMidUv[0]), max(abs(vUv[1] - vMidUv[0]), abs(vUv[2] - vMidUv[0]))) * size * 2.0;
         uvec2 m = uvec2(vMidUv[0] * size * 0.5 + 0.5);

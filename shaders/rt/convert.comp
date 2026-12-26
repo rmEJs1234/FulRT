@@ -1,0 +1,28 @@
+#version 460
+// Vulkan: the loose triangles of this frame as corners, plants and fences in the first half, mobs in the second
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer LightList { uint lightCount; uint triCount; };
+layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
+layout(std430, binding = 21) writeonly buffer Loose { uint corners[]; };
+layout(push_constant) uniform Push { uint width, height, room, pad; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= room) return;
+    bool there = i < triCount, mob = there && (tris[i * 10u + 9u] >> 31) != 0u;
+    vec3 a = vec3(0.0), e[3] = vec3[3](vec3(0.0), vec3(0.0), vec3(0.0));
+    if (there) {
+        uint t = i * 10u;
+        a = uintBitsToFloat(uvec3(tris[t], tris[t + 1u], tris[t + 2u]));
+        vec2 h0 = unpackHalf2x16(tris[t + 3u]), h1 = unpackHalf2x16(tris[t + 4u]), h2 = unpackHalf2x16(tris[t + 5u]);
+        e[1] = vec3(h0, h1.x);
+        e[2] = vec3(h1.y, h2);
+    }
+    for (uint k = 0u; k < 3u; k++) {
+        uvec3 p = floatBitsToUint(a + e[k]), none = uvec3(0x7fc00000u); // not a number: no triangle
+        uvec3 plant = there && !mob ? p : none, body = mob ? p : none;
+        uint at = (i * 3u + k) * 3u, far_ = (room * 3u + i * 3u + k) * 3u;
+        corners[at] = plant.x; corners[at + 1u] = plant.y; corners[at + 2u] = plant.z;
+        corners[far_] = body.x; corners[far_ + 1u] = body.y; corners[far_ + 2u] = body.z;
+    }
+}

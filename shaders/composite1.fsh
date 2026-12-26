@@ -22,6 +22,9 @@ uniform sampler2D colortex11;
 uniform sampler2D colortex12;
 #ifdef VOXELRT_DLSS
 uniform sampler2D colortex3;
+#ifdef VOXELRT_RT
+#include "/lib/mirrored.glsl"
+#endif
 #define ALBEDO colortex3
 #else
 uniform sampler2D colortex5;
@@ -107,7 +110,28 @@ vec3 throughWater(ivec2 px, vec3 pos, vec3 n, vec4 material, float skyLight) {
     if (below) return color;
     vec3 ground = playerPos(q, bent), tint = material.rab, absorb = waterAbsorb(tint);
     thick = waterDepth(pos, n, ground, bent >= 1.0);
-    if (bent < 1.0) color = mix(color, withCaustics(color, ground, q), smoothstep(0.0, 2.5, thick) * 0.8) * exp(-absorb * min(max(pos.y - ground.y, 0.0), thick));
+    bool lit = false;
+#if defined VOXELRT_DLSS && defined VOXELRT_RT
+    vec4 found = coresReady != 0u && n.y > 0.5 ? uintBitsToFloat(mirrorWord(px / RT_STRIDE, 2)) : vec4(0.0);
+    if (found.a != 0.0) { // a real ray went down there
+        thick = abs(found.a);
+        ground = pos + intoWater(normalize(pos), n) * thick;
+        bent = depth = 0.9;
+        color = found.rgb;
+        lit = true;
+        vec4 view = gbufferModelView * vec4(ground, 1.0), clip = gbufferProjection * view;
+        vec2 at = (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
+        if (found.a < 0.0 && clip.w > 0.0 && all(greaterThan(at, vec2(0.0))) && all(lessThan(at, vec2(1.0)))) { // the screen may know it. Not for blocks: enlarged, the noise there turns into stripes
+            q = rayPixel(ivec2(at * size) / RT_STRIDE);
+            float there = length(viewFromDepth((vec2(q) + 0.5) / size, texelFetch(depthtex1, q, 0).r));
+            if (abs(there - length(view.xyz)) < 0.1 + 0.02 * there) {
+                color = min(texelFetch(colortex0, q, 0).rgb, found.rgb * 3.0 + 0.1); // only one ray lit that pixel, a lucky one would flash
+                lit = false;
+            }
+        }
+    }
+#endif
+    if (bent < 1.0) color = (lit ? color : mix(color, withCaustics(color, ground, q), smoothstep(0.0, 2.5, thick) * 0.8)) * exp(-absorb * min(max(pos.y - ground.y, 0.0), thick));
     return color * exp(-absorb * thick) + 0.7 * waterScatter(tint, skyLight * skyLight * mix(0.4, 1.0, cloudShadow(pos))) * (1.0 - exp(-absorb * thick * 1.5));
 }
 
@@ -119,16 +143,51 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
     float behind = texelFetch(depthtex1, px, 0).r, thick = behind >= 1.0 ? 40.0 : length(playerPos(px, behind) - pos);
     bend *= thick / (thick + 0.7); // what touches the glass is not moved
     float blur = viewHeight * 0.011 * thick / (thick + 3.0) / (1.0 + dist * 0.06), turn = dither(gl_FragCoord.xy) * 6.2831853;
-    vec4 sum = vec4(0.0);
-    for (int i = 0; i < 12; i++) {
+    vec4 sum = vec4(0.0), found = vec4(0.0);
+    vec3 most = vec3(0.0), second = vec3(0.0);
+    bool rays = false;
+#if defined VOXELRT_DLSS && defined VOXELRT_RT
+    if (coresReady != 0u && isEyeInWater == 0) {
+        rays = true;
+        Glass look = lookInto(pos, pos / dist, n);
+        found = uintBitsToFloat(mirrorWord(px / RT_STRIDE, 2));
+        vec3 end = found.a > look.len + 0.01 ? look.back + look.way * (found.a - look.len) : pos + look.into * found.a;
+        vec4 seen = gbufferModelView * (found.a > 0.0 ? vec4(end, 1.0) : vec4(look.way, 0.0)), clip = gbufferProjection * seen;
+        vec2 size = vec2(viewWidth, viewHeight), at = (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
+        bool shown = clip.w > 0.0 && all(greaterThan(at, vec2(0.0))) && all(lessThan(at, vec2(1.0)));
+        if (shown) bend = at * size - gl_FragCoord.xy;
+        if (found.a > 0.0) {
+            thick = found.a;
+            if (shown) {
+                ivec2 q = rayPixel(ivec2(at * size) / RT_STRIDE);
+                float there = length(viewFromDepth((vec2(q) + 0.5) / size, texelFetch(depthtex1, q, 0).r));
+                shown = isGlass(texelFetch(colortex2, q, 0)) && abs(there - length(seen.xyz)) < 0.4 + 0.04 * there; // ground seen at a low angle is much further away one pixel up
+            }
+            if (!shown) sum = vec4(found.rgb * 12.0, 12.0); // hidden from the camera, only the ray knows it
+        }
+    }
+#endif
+    for (int i = 0; i < 12 && sum.a < 12.0; i++) {
         float at = turn + float(i) * 2.3999632;
         ivec2 q = clamp(px + ivec2(bend + vec2(cos(at), sin(at)) * sqrt((float(i) + 0.5) / 12.0) * blur), ivec2(0), ivec2(viewWidth, viewHeight) - 1);
 #ifdef VOXELRT_DLSS // only the traced pixels hold finished light
         q = rayPixel(q / RT_STRIDE);
 #endif
-        if (isGlass(texelFetch(colortex2, q, 0))) sum += vec4(min(texelFetch(colortex0, q, 0).rgb, vec3(20.0)), 1.0);
+        vec4 there = texelFetch(colortex2, q, 0);
+        if (isGlass(there) && !(rays && isPaint(there))) {
+            vec3 c = min(texelFetch(colortex0, q, 0).rgb, vec3(20.0));
+            sum += vec4(c, 1.0);
+            if (lum(c) > lum(most)) {
+                second = most;
+                most = c;
+            } else if (lum(c) > lum(second)) second = c;
+        }
+        else if (found.a > 0.0) sum += vec4(found.rgb, 1.0);
     }
-    return (sum.a > 0.0 ? sum.rgb / sum.a : texelFetch(colortex0, px, 0).rgb) * mix(vec3(1.0), dye, 0.9) * exp(-0.46 / max(abs(dot(side, pos)) / dist, 0.35)); // more glass to pass at an angle
+    if (rays) sum.rgb += second - most; // one spark in the raw light would be smeared into a flickering blob
+    vec3 seen = sum.a > 0.0 ? sum.rgb / sum.a : texelFetch(colortex0, px, 0).rgb;
+    if (rays && isPaint(texelFetch(colortex2, px, 0))) seen = mix(seen, texelFetch(colortex0, px, 0).rgb, 0.3); // the frame and the streaks stay where they are, but faint
+    return seen * mix(vec3(1.0), dye, 0.9) * exp(-0.46 / max(abs(dot(side, pos)) / dist, 0.35)); // more glass to pass at an angle
 }
 
 void main() {

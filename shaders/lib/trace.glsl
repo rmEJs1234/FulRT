@@ -1,3 +1,4 @@
+#ifndef RT_CORES
 uniform usampler3D voxelTex;
 uniform usampler3D faceTex;
 uniform usampler3D headTex;
@@ -9,6 +10,7 @@ uniform sampler2D atlasTex;
 layout(std430, binding = 1) readonly buffer LightGrid { uint grid[]; };
 layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
 layout(std430, binding = 3) readonly buffer Nodes { uint nodes[]; };
+#endif
 
 #ifdef NO_TINT // where only hit or miss counts. In final.fsh the unused colour even crashes NVIDIA's shader compiler (621.24)
 #define DYE(c)
@@ -24,6 +26,9 @@ vec3 dyed(vec3 light) {
 
 struct Hit { bool hit; vec3 pos; vec3 normal; uint data; ivec2 texel; };
 
+#ifdef RT_CORES
+#include "/lib/cores.glsl"
+#else
 // Atlas texel under a point on a full block face
 ivec2 cubeTexel(ivec3 cell, vec3 p, int axis) {
     vec3 l = clamp(p - vec3(cell), 0.0, 0.9999);
@@ -144,11 +149,16 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
     }
     return h;
 }
+bool obstructed(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) { return trace(o, d, tMax, stopCell, skipEntities).hit; }
+vec3 atlasColor(ivec2 texel) { return texelFetch(atlasTex, texel, 0).rgb; }
+uint lampWord(ivec3 cell) { return texelFetch(voxelTex, cell, 0).r; }
+uint lampAim(ivec3 cell) { return texelFetch(uvSideTex, cell, 0).r; }
+#endif
 
 bool isLeafBlock(Hit h) { return h.texel.x >= 0 && (h.data >> 31) != 0u; }
 vec3 hitAlbedo(Hit h) {
     if (h.texel.x < 0) return voxelColor(h.data);
-    vec3 c = toLinear(texelFetch(atlasTex, h.texel, 0).rgb);
+    vec3 c = toLinear(atlasColor(h.texel));
     return ((h.data >> 24) & 15u) != 0u ? c : c * voxelColor(h.data);
 }
 vec3 randomSphere() {
@@ -163,10 +173,10 @@ bool blockedToBody(vec3 o, vec3 d, float len) {
     float far = max(len - 1.0, 0.0);
     vec3 dye = vec3(1.0);
     if (far > 0.0) {
-        if (trace(o, d, far, ivec3(-1), false).hit) return true;
+        if (obstructed(o, d, far, ivec3(-1), false)) return true;
         dye = tint;
     }
-    bool hit = trace(o + d * far, d, len - far, ivec3(-1), true).hit;
+    bool hit = obstructed(o + d * far, d, len - far, ivec3(-1), true);
     tint *= dye;
     return hit;
 }
@@ -179,11 +189,11 @@ float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     cell = ivec3(l & 255u, (l >> 8) & 127u, (l >> 15) & 255u);
     bool moves = (l & MOVES) != 0u;
     float level = lightLevel(l) / 15.0;
-    uint word = moves ? texelFetch(voxelTex, cell, 0).r : 0u;
+    uint word = moves ? lampWord(cell) : 0u;
     vec3 d = lightPlace(cell, word) - p;
     float d2 = dot(d, d);
     float reach = lightReach(l), window = max(1.0 - d2 / (reach * reach), 0.0);
-    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.04, 0.6, smoothstep(0.72, 0.98, -dot(d, unpackAim(texelFetch(uvSideTex, cell, 0).r)) / sqrt(d2 + 1e-4))); // eyes: a beam, and a little light beside it
+    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.04, 0.6, smoothstep(0.72, 0.98, -dot(d, unpackAim(lampAim(cell))) / sqrt(d2 + 1e-4))); // eyes: a beam, and a little light beside it
     return max(dot(n, d) / sqrt(d2 + 1e-4), moves && d2 < 1.2 ? 0.25 : 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6) * flicker(l);
 }
 
@@ -215,12 +225,12 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
         }
     }
     if (chosen.x < 0) return vec3(0.0);
-    uint word = texelFetch(voxelTex, chosen, 0).r;
+    uint word = lampWord(chosen);
     bool burning = word >= BURNING;
     vec3 d = lightPlace(chosen, word) + (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2) - p; // the size of a flame: a bigger light has softer shadows
     if (flame && !burning) d += flameSway(flamePhase(chosen + ivec3(floor(cameraPosition)))); // and the shadows move with it
     float len = length(d);
-    if (burning ? blockedToBody(p, d / len, len) : trace(p, d / len, len, chosen, false).hit) return vec3(0.0);
+    if (burning ? blockedToBody(p, d / len, len) : obstructed(p, d / len, len, chosen, false)) return vec3(0.0);
     return dyed(lampColor(word)) * sum * float(count) / float(tries) * float(grid[base] >> 8) / 256.0;
 }
 
@@ -235,5 +245,5 @@ vec3 sampleSun(vec3 p, vec3 n) {
     vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
     float ndl = dot(n, l);
     if (ndl <= 0.0 || radiance.x <= 0.0) return vec3(0.0);
-    return trace(p, l, 1e9, ivec3(-1), false).hit ? vec3(0.0) : dyed(radiance) * ndl;
+    return obstructed(p, l, 1e9, ivec3(-1), false) ? vec3(0.0) : dyed(radiance) * ndl;
 }

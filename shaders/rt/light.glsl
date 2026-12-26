@@ -1,0 +1,1087 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#define RT_CORES
+#define VOXELRT_RT
+#define VOXELRT_DLSS
+#define MC_HAND_DEPTH 0.125
+// Written by dlss-bridge/rtcore/build.py: the uniforms that rt/light.comp and rt/mirror.comp need, for their trip to Vulkan
+struct Frame {
+    mat4 gbufferModelViewInverse_;
+    mat4 gbufferProjection_;
+    mat4 gbufferProjectionInverse_;
+    vec4 cameraPosition_;
+    vec4 fogColor_;
+    vec4 previousCameraPosition_;
+    vec4 relativeEyePosition_;
+    vec4 shadowLightPosition_;
+    vec4 sunPosition_;
+    ivec2 eyeBrightnessSmooth_;
+    int biome_precipitation_;
+    float cold_;
+    float far_;
+    int frameCounter_;
+    float frameTime_;
+    float frameTimeCounter_;
+    int hasSkylight_;
+    int isEyeInWater_;
+    int moonPhase_;
+    float nightVision_;
+    float rainStrength_;
+    float skyRain_;
+    float thunderStrength_;
+    float viewHeight_;
+    float viewWidth_;
+    ivec2 atlasSize;
+};
+
+layout(std430, binding = 8) readonly buffer Frames { Frame frame; uvec4 gathered[]; };
+mat4 gbufferModelViewInverse = frame.gbufferModelViewInverse_;
+mat4 gbufferProjection = frame.gbufferProjection_;
+mat4 gbufferProjectionInverse = frame.gbufferProjectionInverse_;
+vec3 cameraPosition = frame.cameraPosition_.xyz;
+vec3 previousCameraPosition = frame.previousCameraPosition_.xyz;
+vec3 sunPosition = frame.sunPosition_.xyz;
+vec3 shadowLightPosition = frame.shadowLightPosition_.xyz;
+vec3 fogColor = frame.fogColor_.xyz;
+float skyRain = frame.skyRain_;
+float viewWidth = frame.viewWidth_;
+float viewHeight = frame.viewHeight_;
+float far = frame.far_;
+float frameTimeCounter = frame.frameTimeCounter_;
+float frameTime = frame.frameTime_;
+int frameCounter = frame.frameCounter_;
+int isEyeInWater = frame.isEyeInWater_;
+ivec2 eyeBrightnessSmooth = frame.eyeBrightnessSmooth_;
+bool hasSkylight = (frame.hasSkylight_ != 0);
+int moonPhase = frame.moonPhase_;
+float cold = frame.cold_;
+float thunderStrength = frame.thunderStrength_;
+vec3 relativeEyePosition = frame.relativeEyePosition_.xyz;
+// Vulkan, for the RT cores: the same light as deferred.fsh. dlss-bridge/rtcore/build.py makes rt/light.glsl of it, the mod compiles that
+#define RT_RENDER_SCALE 33 // [25 33 50 100]
+#define TAA
+#define RT_SPP 1 // [1 2 4 8]
+#define RT_BOUNCES 2 // [1 2 3 4]
+#define LIGHT_STRENGTH 10.0 // [2.0 3.5 5.0 7.0 10.0]
+#define BOUNCE_LIGHT 3.0 // [1.0 1.6 2.2 3.0 4.0]
+#define SUN_SOFTNESS 0.005 // [0.002 0.005 0.010 0.020 0.040]
+#define EXPOSURE 1.0 // [0.5 0.7 0.85 1.0 1.2 1.5 2.0]
+#define REFLECTIONS
+#define CLOUDS
+#define LIGHT_SHAFTS
+#define MORNING_FOG 1.0 // [0.0 0.5 1.0 1.5 2.0]
+#define WIND 1.0 // [0.0 0.5 1.0 1.5 2.0]
+#define MOTION_BLUR 0.5 // [0.0 0.25 0.5 0.75 1.0]
+#define COLOR_GRADE 1.0 // [0.0 0.25 0.5 0.75 1.0]
+#define CAMERA 0.5 // [0.0 0.25 0.5 0.75 1.0]
+#define SHARPNESS 0.5 // [0.0 0.25 0.5 0.75 1.0]
+#define BLOOM 0.18 // [0.0 0.04 0.08 0.12 0.18 0.26]
+
+const ivec3 VOL = ivec3(256, 128, 256);
+const ivec3 GRID = ivec3(16, 8, 16);
+const float LIGHT_RANGE = 24.0;
+const int GRID_STRIDE = 256; // one word for the count, the rest lights
+const uint MAX_LIGHTS = 4092u;
+const uint MAX_TRIS = 1000000u;
+const uint MAX_NODES = 2000000u;
+const uint HAS_TRIS = 1u << 16; // faceTex: bits 0-5 opaque faces, 8-13 cutout faces
+const uint TINTED = 1u << 17; // a full block of coloured glass, its voxel holds the colour
+const uint WATER_TOP = 1u << 18; // the surface of water is in here. Rays do not see it, only waterGlitter in deferred8.fsh looks for it
+const uint SHINY = 7u << 19;     // blocks that mirror, block.properties number - 29. Only the RT cores look at it
+const uint WATER_WORD = 7u << 29;     // surface word of water, only the RT cores know it
+const uint GLASS = 3u << 29;  // surface word of coloured glass: both the lit and the lava bit
+
+const float shadowDistance = 128.0;
+const float shadowDistanceRenderMul = 1.0;
+const int shadowMapResolution = 128; // the shadow pass only collects geometry, nothing is rasterised
+const float sunPathRotation = -30.0;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// block.properties number of a face. The water in a cauldron belongs to the block of metal, only the tint of the biome gives it away
+int faceId(float entity, vec3 tint) {
+    int id = int(entity + 0.5);
+    return id == 32 && max(tint.r, max(tint.g, tint.b)) - min(tint.r, min(tint.g, tint.b)) > 0.05 ? 1 : id;
+}
+// Leaves and plants, which light shines through. Entities have 1.0 there and water its tint, but water has a g as well
+bool isLeaf(vec4 material) { return material.g == 0.0 && material.b > 0.1 && material.b < 0.5; }
+
+// How far the wind moved a leaf since the last frame, its r and a hold it (128 = still)
+const float LEAF_SPEED = 0.04;
+vec3 leafMovement(vec4 material) {
+    return isLeaf(material) ? vec3(floor(material.r * 255.0 + 0.5) - 128.0, 0.0, floor(material.a * 255.0 + 0.5) - 128.0) / 127.0 * LEAF_SPEED : vec3(0.0);
+}
+// Eyes that shine and other glowing layers on mobs
+bool isEyes(vec4 material) { return material.g == 0.0 && material.b > 0.9 && abs(material.a - 0.5) < 0.01; }
+bool isMetal(vec4 material) { return material.g > 0.5; }
+const float GLASS_F0 = 0.05; // only marks glass, see specularOf
+bool isGlass(vec4 material) { return abs(material.g - GLASS_F0) < 0.003; }
+// What coloured glass lets through: strong colours, and dark glass less of it. Kept in the free channels of the material, 4 bits each
+vec3 glassDye(vec3 c) {
+    float most = max(max(c.r, c.g), max(c.b, 0.002));
+    return c / most * pow(most, 0.35);
+}
+vec2 packDye(vec3 c) { vec3 q = floor(sqrt(clamp(c, 0.0, 1.0)) * 15.0 + 0.5); return vec2(q.r * 16.0 + q.g, q.b) / 255.0; }
+vec3 dyeOf(vec4 material) { uvec2 q = uvec2(material.rb * 255.0 + 0.5); vec3 c = vec3(q.x >> 4, q.x & 15u, q.y & 15u) / 15.0; return c * c; }
+// The white streaks and the frame of plain glass, not something behind it
+bool isPaint(vec4 material) { return uint(material.b * 255.0 + 0.5) > 15u; }
+// Share of the light a solid surface mirrors
+vec3 specularOf(vec4 material, vec3 albedo, float facing) {
+    vec3 f0 = isMetal(material) ? albedo : vec3(isGlass(material) ? 0.09 : material.g); // glass mirrors with its front and its back
+    return f0 + (max(vec3(material.a), f0) - f0) * pow(1.0 - facing, 5.0);
+}
+
+float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
+
+const float ORE_LEVEL = 3.0; // block light an ore gives off
+// The mineral in an ore texture: coloured in grey stone, bright in netherrack
+float oreSpeck(int id, vec3 albedo) {
+    float most = max(albedo.r, max(albedo.g, albedo.b)), least = min(albedo.r, min(albedo.g, albedo.b));
+    return id == 24 ? smoothstep(0.25, 0.50, (most - least) / max(most, 1e-3)) * smoothstep(0.06, 0.14, most) : smoothstep(0.08, 0.16, lum(albedo));
+}
+
+// Player space (camera-relative, world axes) <-> voxel volume space
+vec3 toVoxel(vec3 p) { return p + fract(cameraPosition) + vec3(VOL) * 0.5; }
+vec3 fromVoxel(vec3 v) { return v - fract(cameraPosition) - vec3(VOL) * 0.5; }
+
+// Surface word: entity(1) lit(1) lava(1) topFace(1) level(4) rgb8 (tint, or light colour when level > 0)
+vec3 voxelColor(uint v) {
+    return toLinear(vec3((v >> 16) & 255u, (v >> 8) & 255u, v & 255u) / 255.0);
+}
+
+const uint AFLAME = 1u << 28; // in the voxel word of a light that a body carries: fire, its place in 24 bits. Without: eyes, their place in 15 bits and colour in 9
+// Colour of the light a lamp gives off. Yellow lamps shine orange, their textures are paler than fire
+vec3 lampColor(uint v) {
+    if (v >= 3u << 30) return (v & AFLAME) != 0u ? vec3(1.30, 0.42, 0.12) : toLinear(vec3((v >> 6) & 7u, (v >> 3) & 7u, v & 7u) / 7.0); // someone on fire, or eyes
+    vec3 c = voxelColor(v);
+    return c * mix(vec3(1.0), vec3(1.30, 0.82, 0.62), clamp((c.r - c.b) / max(c.r, 0.01), 0.0, 1.0));
+}
+
+vec2 rtSignNotZero(vec2 v) { return vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0); }
+vec2 encodeNormal(vec3 n) {
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    vec2 e = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * rtSignNotZero(n.xy);
+    return e * 0.5 + 0.5;
+}
+vec3 decodeNormal(vec2 e) {
+    e = e * 2.0 - 1.0;
+    vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * rtSignNotZero(n.xy);
+    return normalize(n);
+}
+
+// VOXELRT_DLSS is defined by the FulRT DLSS mod; DLSS goes down to a third of the resolution at most
+#if RT_RENDER_SCALE == 25 && !defined VOXELRT_DLSS
+#define RT_STRIDE 4
+#elif RT_RENDER_SCALE <= 33
+#define RT_STRIDE 3
+#elif RT_RENDER_SCALE == 50
+#define RT_STRIDE 2
+#else
+#define RT_STRIDE 1
+#endif
+// Full-resolution pixel that a low-resolution ray pixel stands for this frame; cycles through all of them
+ivec2 rayPixel(ivec2 low) {
+    int i = (frameCounter * (RT_STRIDE == 4 ? 7 : RT_STRIDE == 3 ? 5 : 3)) % (RT_STRIDE * RT_STRIDE);
+    return min(low * RT_STRIDE + ivec2(i % RT_STRIDE, i / RT_STRIDE), ivec2(viewWidth, viewHeight) - 1);
+}
+
+ivec2 centerPixel(ivec2 low) { return min(low * RT_STRIDE + RT_STRIDE / 2, ivec2(viewWidth, viewHeight) - 1); }
+
+// Sub-pixel camera offset in NDC (R2 sequence, 16 frames)
+vec2 taaJitter(int frame) {
+#if defined TAA || defined VOXELRT_DLSS
+    float i = float((frame + 16) % 16) + 1.0;
+    return (fract(vec2(0.7548777, 0.5698403) * i) - 0.5) * 2.0 / vec2(viewWidth, viewHeight);
+#else
+    return vec2(0.0);
+#endif
+}
+
+vec3 viewFromDepth(vec2 uv, float depth) {
+    uv -= taaJitter(frameCounter) * 0.5;
+    if (depth < 0.56) depth = (depth - 0.5) / MC_HAND_DEPTH + 0.5;
+    vec4 p = gbufferProjectionInverse * vec4(vec3(uv, depth) * 2.0 - 1.0, 1.0);
+    return p.xyz / p.w;
+}
+vec3 rayDir(vec2 uv) {
+    uv -= taaJitter(frameCounter) * 0.5;
+    vec4 p = gbufferProjectionInverse * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    return mat3(gbufferModelViewInverse) * normalize(p.xyz / p.w);
+}
+
+vec3 sunDir() { return normalize(mat3(gbufferModelViewInverse) * sunPosition); }
+float moonFull() { return 0.5 + 0.5 * cos(float(moonPhase) * 0.7853982); }
+vec3 lightDir() { return normalize(mat3(gbufferModelViewInverse) * shadowLightPosition); }
+
+vec3 lightRadiance() {
+    if (!hasSkylight) return vec3(0.0);
+    float s = sunDir().y;
+    vec3 day = mix(vec3(2.5, 1.05, 0.32), vec3(2.9, 2.38, 1.80), smoothstep(0.0, 0.42, s));
+    vec3 c = s > 0.0 ? day : vec3(0.085, 0.115, 0.22) * mix(0.55, 1.0, moonFull());
+    c = mix(c, vec3(0.88, 1.00, 1.20) * lum(c), skyRain * 0.9);
+    return c * smoothstep(0.0, 0.1, abs(s)) * (1.0 - 0.9 * skyRain);
+}
+
+vec3 skyRadiance(vec3 d) {
+    if (!hasSkylight) return toLinear(fogColor) * 0.6 + 0.03;
+    vec3 sun = sunDir();
+    float day = smoothstep(-0.12, 0.25, sun.y);
+    vec3 zenith = mix(vec3(0.002, 0.006, 0.028), vec3(0.070, 0.19, 0.66), day);
+    vec3 horizon = mix(vec3(0.009, 0.015, 0.046), vec3(0.34, 0.58, 1.15), day);
+    vec3 c = mix(horizon, zenith, 1.0 - exp(-5.5 * max(d.y, 0.0)));
+    // Sunset: violet blue overhead, pink below it, orange along the horizon and gold around the sun
+    float dusk = smoothstep(0.40, 0.20, sun.y) * smoothstep(-0.26, -0.06, sun.y);
+    if (dusk > 0.0) {
+        float up = max(d.y, 0.0), side = dot(d, sun) * 0.5 + 0.5, near = pow(side, 9.0), late = smoothstep(0.12, -0.10, sun.y);
+        vec3 high = mix(mix(vec3(0.070, 0.090, 0.260), vec3(0.120, 0.080, 0.190), near), vec3(0.045, 0.055, 0.150), late);
+        vec3 mid = mix(mix(vec3(0.210, 0.130, 0.240), vec3(0.560, 0.180, 0.130), near), mix(vec3(0.110, 0.090, 0.180), vec3(0.400, 0.120, 0.110), near), late);
+        vec3 low = mix(mix(vec3(0.700, 0.240, 0.190), vec3(3.200, 0.600, 0.120), near), mix(vec3(0.300, 0.130, 0.170), vec3(2.200, 0.380, 0.070), near), late);
+        c = mix(c, mix(mix(high, mid, exp(-3.0 * up)), low, exp(-7.0 * up)), dusk);
+    }
+    return mix(c, vec3(0.81, 1.00, 1.38) * lum(c) * 0.80, skyRain * 0.9);
+}
+
+// Light from the sky on the ground: less blue than the sky looks, and more of it when the sun is low or it rains
+vec3 skyFill(vec3 d) {
+    vec3 c = skyRadiance(d);
+    float s = sunDir().y;
+    float low = smoothstep(0.40, 0.15, s) * smoothstep(-0.26, -0.06, s) * (1.0 - skyRain);
+    return mix(vec3(lum(c)), c, 0.66 + 0.34 * skyRain) * (1.1 + 0.35 * skyRain) * mix(vec3(1.0), vec3(2.9, 2.3, 1.7), low);
+}
+
+// The air itself turns distant things pale and blue, and hides where the world ends. Not from inside a cave, there it would glow
+float fogAmount(float dist) {
+    float x = dist / far, air = isEyeInWater == 0 ? 0.25 * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0) : 0.0;
+    return 1.0 - exp(-air * x * x) * (1.0 - smoothstep(0.65, 1.0, x));
+}
+vec3 applyFog(vec3 c, vec3 dir, float dist) {
+    return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)) * (1.0 - 0.45 * skyRain), fogAmount(dist));
+}
+
+// Torches reach as far as LIGHT_RANGE, dim lights like glow lichen less
+// Listed light: cell x8 y7 z8, level(4), moves(1). One that moves keeps its place inside the cell in the voxel's colour bits
+// The top four bits say how far a flame has died down at the moment, 0 for lights that burn evenly
+const uint MOVES = 1u << 27;
+const uint BURNING = 3u << 30; // its voxel word, no block has both bits and a level
+float lightLevel(uint l) { return float((l >> 23) & 15u); }
+float lightReach(uint l) { return LIGHT_RANGE * min(lightLevel(l) / 14.0, 1.0); }
+
+// Eyes shine in one direction, kept where a full block has the texture of its sides. No texture has this bit
+const uint AIMED = 1u << 30;
+uint packAim(vec3 d) { uvec2 q = uvec2(encodeNormal(d) * 32767.0 + 0.5); return (q.x << 15) | q.y; }
+vec3 unpackAim(uint v) { return decodeNormal(vec2((v >> 15) & 32767u, v & 32767u) / 32767.0); }
+
+float flicker(uint l) { return 1.0 - 0.14 * float(l >> 28) / 15.0; }
+
+uint rngState;
+uint hash(uint v) { // PCG
+    v = v * 747796405u + 2891336453u;
+    v = ((v >> ((v >> 28) + 4u)) ^ v) * 277803737u;
+    return (v >> 22) ^ v;
+}
+void initRng(ivec2 p) { rngState = hash(uint(p.x) + hash(uint(p.y) + hash(uint(frameCounter)))); }
+// Flames breathe slowly, each in its own rhythm
+float flamePhase(ivec3 world) { return float(hash(uint(world.x) + hash(uint(world.y) + hash(uint(world.z)))) >> 20) * 0.0015339808; }
+uint flameNow(float p) {
+    float t = frameTimeCounter;
+    return uint(clamp((0.5 + 0.24 * sin(t * 2.3 + p) + 0.16 * sin(t * 5.1 + p * 3.0) + 0.10 * sin(t * 8.7 + p * 5.0)) * 15.0 + 0.5, 1.0, 15.0));
+}
+vec3 flameSway(float p) {
+    float t = frameTimeCounter;
+    return vec3(sin(t * 2.1 + p) + 0.5 * sin(t * 4.7 + p * 3.0), 0.6 * sin(t * 3.3 + p * 2.0), sin(t * 2.6 + p * 4.0) + 0.5 * sin(t * 5.3 + p)) * 0.035;
+}
+float rand() {
+    rngState = rngState * 747796405u + 2891336453u;
+    uint w = ((rngState >> ((rngState >> 28) + 4u)) ^ rngState) * 277803737u;
+    return float((w >> 22) ^ w) * (1.0 / 4294967296.0);
+}
+
+#ifndef RT_CORES
+
+
+
+
+
+
+
+
+layout(std430, binding = 1) readonly buffer LightGrid { uint grid[]; };
+layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
+layout(std430, binding = 3) readonly buffer Nodes { uint nodes[]; };
+#endif
+
+#ifdef NO_TINT // where only hit or miss counts. In final.fsh the unused colour even crashes NVIDIA's shader compiler (621.24)
+#define DYE(c)
+#else
+#define DYE(c) tint *= c
+#endif
+vec3 tint = vec3(1.0); // what coloured glass left of the light, set by every trace()
+// Light behind that glass. A lamp has little blue to let through, so part of its other light counts too: blue glass has to shine blue
+vec3 dyed(vec3 light) {
+    float most = max(tint.r, max(tint.g, tint.b)), least = min(tint.r, min(tint.g, tint.b));
+    return mix(light, vec3(lum(light) + max(light.r, max(light.g, light.b))) * 0.5, 0.75 * (1.0 - least / max(most, 1e-4))) * tint;
+}
+
+struct Hit { bool hit; vec3 pos; vec3 normal; uint data; ivec2 texel; };
+
+#ifdef RT_CORES
+// trace() answered by the RT cores (Vulkan only), the same as the walk through the volume in trace.glsl
+layout(binding = 20) uniform accelerationStructureEXT world;
+layout(std430, binding = 1) readonly buffer LightGrid { uint grid[]; };
+layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
+layout(std430, binding = 9) readonly buffer Sides { uint lamps[65536]; uint sides[]; };
+layout(std430, binding = 14) readonly buffer Atlas { uint atlas[]; };
+
+uint texelAt(ivec2 t) { t = clamp(t, ivec2(0), frame.atlasSize - 1); return atlas[t.y * frame.atlasSize.x + t.x]; }
+vec3 atlasColor(ivec2 t) { return unpackUnorm4x8(texelAt(t)).rgb; }
+int lamp(ivec3 cell) {
+    uint key = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | (1u << 31), at = hash(key);
+    for (uint k = 0u; k < 64u; k++) {
+        int slot = int((at + k) & 16383u) * 4;
+        if (lamps[slot] == key) return slot;
+        if (lamps[slot] == 0u) break;
+    }
+    return -1;
+}
+uint lampWord(ivec3 cell) { int l = lamp(cell); return l < 0 ? 0u : lamps[l + 1]; }
+uint lampAim(ivec3 cell) { int l = lamp(cell); return l < 0 ? 0u : lamps[l + 2]; }
+
+const uint LOOSE = 0x800000u; // instances of plants, fences and mobs, the others are sections of blocks
+ivec2 looseTexel(int t, vec2 b) {
+    vec2 uv = unpackUnorm2x16(tris[t + 6]) * (1.0 - b.x - b.y) + unpackUnorm2x16(tris[t + 7]) * b.x + unpackUnorm2x16(tris[t + 8]) * b.y;
+    return ivec2(uv * vec2(frame.atlasSize));
+}
+ivec2 sideTexel(int s, vec3 p) {
+    uint tile = sides[s + 1], dir = sides[s + 2] & 7u;
+    int axis = int(dir >> 1);
+    vec3 l = clamp(p - floor(p - mix(vec3(0.0), vec3(float(dir & 1u) - 0.5), equal(ivec3(axis), ivec3(0, 1, 2)))), 0.0, 0.9999);
+    vec2 st = axis == 0 ? vec2(l.z, 0.9999 - l.y) : axis == 1 ? l.xz : vec2(l.x, 0.9999 - l.y);
+    int px = 1 << int((tile >> 26) & 15u);
+    return ivec2(tile & 8191u, (tile >> 13) & 8191u) * 2 - px / 2 + ivec2(st * float(px));
+}
+
+rayQueryEXT q;
+bool seeWater = false; // only mirrors do
+uint shine = 0u;       // of the block that was hit: its block.properties number - 29, 0 = dull
+Hit ask(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities, uint flags) {
+    Hit h = Hit(false, o, vec3(0.0), 0u, ivec2(-1));
+    tint = vec3(1.0);
+    shine = 0u;
+    if (any(lessThan(o, vec3(0.0))) || any(greaterThanEqual(o, vec3(VOL)))) return h;
+    if (stopCell.x >= 0) { // up to where it enters the block of the lamp
+        if (ivec3(floor(o)) == stopCell) return h;
+        vec3 inv = 1.0 / mix(d, vec3(1e-9), equal(d, vec3(0.0))), a = (vec3(stopCell) - o) * inv, b = (vec3(stopCell) + 1.0 - o) * inv, near = min(a, b);
+        float enter = max(near.x, max(near.y, near.z));
+        tMax = min(tMax, enter - 0.0005);
+        if (tMax <= 1e-4) return h;
+    }
+    int panes = 0;
+    float paneAt[6];
+    vec3 paneColor[6];
+    rayQueryInitializeEXT(q, world, gl_RayFlagsCullBackFacingTrianglesEXT | flags, skipEntities ? 1u : 3u, o, 1e-4, d, tMax);
+    while (rayQueryProceedEXT(q)) { // only what has holes or is glass comes by here
+        uint index = rayQueryGetIntersectionInstanceCustomIndexEXT(q, false);
+        int k = rayQueryGetIntersectionPrimitiveIndexEXT(q, false);
+        float t = rayQueryGetIntersectionTEXT(q, false);
+        uint word;
+        ivec2 texel;
+        if (index == LOOSE) {
+            word = tris[k * 10 + 9];
+            texel = looseTexel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, false));
+        } else {
+            int s = (int(index + rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(q, false)) + (k >> 1)) * 3;
+            word = sides[s];
+            if (word == WATER_WORD) {
+                if (seeWater) rayQueryConfirmIntersectionEXT(q);
+                continue;
+            }
+            texel = (word & GLASS) == GLASS ? ivec2(0) : sideTexel(s, o + d * t);
+        }
+        if ((word & GLASS) == GLASS) {
+            if (panes < 6) { // a pane has two sides that a ray meets, of a whole block it only meets the one it comes in through
+                paneAt[panes] = t;
+                paneColor[panes++] = index == LOOSE ? sqrt(voxelColor(word)) : voxelColor(word);
+            }
+        } else if ((texelAt(texel) >> 24) >= 26u) rayQueryConfirmIntersectionEXT(q);
+    }
+    float t = 1e30;
+    if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+        t = rayQueryGetIntersectionTEXT(q, true);
+        uint index = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true);
+        int k = rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
+        h.hit = true;
+        if (index == LOOSE) {
+            h.data = tris[k * 10 + 9];
+            if ((h.data >> 31) == 0u) h.texel = looseTexel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, true));
+            vec2 h0 = unpackHalf2x16(tris[k * 10 + 3]), h1 = unpackHalf2x16(tris[k * 10 + 4]), h2 = unpackHalf2x16(tris[k * 10 + 5]);
+            h.normal = normalize(cross(vec3(h0, h1.x), vec3(h1.y, h2)));
+            if (dot(h.normal, d) > 0.0) h.normal = -h.normal;
+        } else {
+            uint holey = uint(rayQueryGetIntersectionGeometryIndexEXT(q, true));
+            int s = (int(index + holey * rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(q, true)) + (k >> 1)) * 3;
+            h.data = sides[s];
+            h.texel = sideTexel(s, o + d * t);
+            h.normal[(sides[s + 2] & 7u) >> 1] = (sides[s + 2] & 1u) != 0u ? 1.0 : -1.0;
+            shine = sides[s + 2] >> 3;
+        }
+        h.pos = o + d * t + h.normal * 0.002;
+    }
+    for (int i = 0; i < panes; i++) if (paneAt[i] < t) tint *= paneColor[i];
+    return h;
+}
+Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) { return ask(o, d, tMax, stopCell, skipEntities, 0u); }
+bool obstructed(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) { return ask(o, d, tMax, stopCell, skipEntities, gl_RayFlagsTerminateOnFirstHitEXT).hit; }
+
+#else
+// Atlas texel under a point on a full block face
+ivec2 cubeTexel(ivec3 cell, vec3 p, int axis) {
+    vec3 l = clamp(p - vec3(cell), 0.0, 0.9999);
+    uint tile = axis == 1 ? texelFetch(uvTopTex, cell, 0).r : texelFetch(uvSideTex, cell, 0).r;
+    vec2 st = axis == 0 ? vec2(l.z, 0.9999 - l.y) : axis == 1 ? l.xz : vec2(l.x, 0.9999 - l.y);
+    int px = 1 << int((tile >> 26) & 15u);
+    return ivec2(tile & 8191u, (tile >> 13) & 8191u) * 2 - px / 2 + ivec2(st * float(px));
+}
+
+// Closest triangle of one voxel's list
+bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, inout Hit h) {
+    bool found = false;
+    uint node = texelFetch(headTex, cell, 0).r;
+    for (int i = 0; i < 1024 && node != 0u; i++) {
+        int t = int(nodes[(node - 1u) * 2u]) * 10;
+        node = nodes[(node - 1u) * 2u + 1u];
+        uint word = tris[t + 9];
+        bool entity = (word >> 31) != 0u;
+        if (entity && skipEntities) continue;
+        vec2 h0 = unpackHalf2x16(tris[t + 3]), h1 = unpackHalf2x16(tris[t + 4]), h2 = unpackHalf2x16(tris[t + 5]);
+        vec3 e1 = vec3(h0, h1.x), e2 = vec3(h1.y, h2);
+        vec3 pv = cross(d, e2);
+        float det = dot(e1, pv);
+        if (abs(det) < 1e-9) continue;
+        vec3 tv = o - vec3(uintBitsToFloat(tris[t]), uintBitsToFloat(tris[t + 1]), uintBitsToFloat(tris[t + 2]));
+        float b1 = dot(tv, pv) / det;
+        if (b1 < -1e-4 || b1 > 1.0001) continue;
+        vec3 qv = cross(tv, e1);
+        float b2 = dot(d, qv) / det;
+        if (b2 < -1e-4 || b1 + b2 > 1.0001) continue;
+        float dist = dot(e2, qv) / det;
+        if (dist < 1e-4 || dist > tMax) continue;
+        if (!entity && (word & GLASS) == GLASS) { // a pane: in through one side, out through the other
+            DYE(sqrt(voxelColor(word)));
+            continue;
+        }
+        ivec2 texel = ivec2(-1);
+        if (!entity) {
+            vec2 uv = unpackUnorm2x16(tris[t + 6]) * (1.0 - b1 - b2) + unpackUnorm2x16(tris[t + 7]) * b1 + unpackUnorm2x16(tris[t + 8]) * b2;
+            texel = ivec2(uv * vec2(textureSize(atlasTex, 0)));
+            if (texelFetch(atlasTex, texel, 0).a < 0.1) continue;
+        }
+        tMax = dist;
+        found = true;
+        vec3 n = normalize(cross(e1, e2));
+        if (dot(n, d) > 0.0) n = -n;
+        h = Hit(true, o + d * dist + n * 0.002, n, word, texel);
+    }
+    return found;
+}
+
+// Voxel DDA: full faces are tested on entry, triangle lists inside each voxel.
+// `stopCell` ends the ray early without a hit (used for shadow rays towards a light).
+Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
+    Hit h = Hit(false, o, vec3(0.0), 0u, ivec2(-1));
+    tint = vec3(1.0);
+    uint glass = 0u;
+    ivec3 cell = ivec3(floor(o));
+    if (cell == stopCell || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VOL))) return h;
+    ivec3 stepDir = ivec3(d.x < 0.0 ? -1 : 1, d.y < 0.0 ? -1 : 1, d.z < 0.0 ? -1 : 1);
+    vec3 inv = vec3(stepDir) / max(abs(d), vec3(1e-6));
+    ivec3 ahead = max(stepDir, ivec3(0));
+    uint faces = texelFetch(faceTex, cell, 0).r;
+    int top = d.y > 0.0 ? int(texelFetch(brickTex, ivec3(0, 16, 0), 0).r) : 99;
+    ivec3 brick = cell >> 3;
+    if (brick.y >= top) return h;
+    ivec3 small = cell >> ivec3(2, 1, 2), room = ivec3(3); // room = size of the empty box around the ray, as powers of two
+    uint mask = 0u;
+    if (texelFetch(brickTex, brick, 0).r != 0u) {
+        mask = texelFetch(maskTex, small, 0).r;
+        room = mask == 0u ? ivec3(2, 1, 2) : ivec3(0);
+    }
+    for (int i = 0; i < 384; i++) {
+        vec3 side = (vec3(((cell >> room) + ahead) << room) - o) * inv;
+        float t = min(side.x, min(side.y, side.z));
+        if ((faces & HAS_TRIS) != 0u && hitTriangles(cell, o, d, min(t + 0.001, tMax), skipEntities, h)) return h;
+        if (t > tMax) return h;
+        int axis = side.x < side.y && side.x < side.z ? 0 : side.y < side.z ? 1 : 2;
+        if (room.x != 0) {
+            ivec3 low = (cell >> room) << room, high = low + (ivec3(1) << room) - 1, next = clamp(ivec3(floor(o + d * t)), low, high);
+            next[axis] = stepDir[axis] > 0 ? high[axis] : low[axis];
+            // The light's own voxel is never in an empty box, so the jump cannot miss stopCell
+            cell = next;
+        }
+        cell[axis] += stepDir[axis];
+        if (cell == stopCell || cell[axis] < 0 || cell[axis] >= VOL[axis]) return h;
+        if (small != cell >> ivec3(2, 1, 2)) {
+            small = cell >> ivec3(2, 1, 2);
+            if (brick != cell >> 3) {
+                brick = cell >> 3;
+                if (brick.y >= top) return h;
+                room = texelFetch(brickTex, brick, 0).r == 0u ? ivec3(3) : ivec3(0);
+            }
+            if (room.x != 3) {
+                mask = texelFetch(maskTex, small, 0).r;
+                room = mask == 0u ? ivec3(2, 1, 2) : ivec3(0);
+            }
+        }
+        if (room.x != 0 || (mask >> ((cell.x & 3) | ((cell.z & 3) << 2) | ((cell.y & 1) << 4)) & 1u) == 0u) { // nothing in there to look at
+            faces = glass = 0u;
+            continue;
+        }
+        faces = texelFetch(faceTex, cell, 0).r;
+        if ((faces & TINTED) != 0u) { // blocks of one colour in a row dye only once, like one thick piece
+            uint word = texelFetch(voxelTex, cell, 0).r;
+            if (word != glass) { DYE(voxelColor(word)); }
+            glass = word;
+        } else glass = 0u;
+        int face = axis * 2 + (stepDir[axis] < 0 ? 1 : 0);
+        if ((faces & (257u << face)) != 0u) {
+            ivec2 texel = cubeTexel(cell, o + d * t, axis);
+            if ((faces & (1u << face)) != 0u || texelFetch(atlasTex, texel, 0).a >= 0.1) {
+                vec3 n = vec3(0.0);
+                n[axis] = -float(stepDir[axis]);
+                return Hit(true, o + d * t + n * 0.002, n, texelFetch(voxelTex, cell, 0).r, texel);
+            }
+        }
+    }
+    return h;
+}
+bool obstructed(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) { return trace(o, d, tMax, stopCell, skipEntities).hit; }
+vec3 atlasColor(ivec2 texel) { return texelFetch(atlasTex, texel, 0).rgb; }
+uint lampWord(ivec3 cell) { return texelFetch(voxelTex, cell, 0).r; }
+uint lampAim(ivec3 cell) { return texelFetch(uvSideTex, cell, 0).r; }
+#endif
+
+bool isLeafBlock(Hit h) { return h.texel.x >= 0 && (h.data >> 31) != 0u; }
+vec3 hitAlbedo(Hit h) {
+    if (h.texel.x < 0) return voxelColor(h.data);
+    vec3 c = toLinear(atlasColor(h.texel));
+    return ((h.data >> 24) & 15u) != 0u ? c : c * voxelColor(h.data);
+}
+vec3 randomSphere() {
+    float z = rand() * 2.0 - 1.0;
+    float a = rand() * 6.2831853;
+    return vec3(sqrt(max(1.0 - z * z, 0.0)) * vec2(cos(a), sin(a)), z);
+}
+vec3 cosineDir(vec3 n) { return normalize(n * 1.001 + randomSphere()); }
+
+// Something in the way of a light that a body carries: that body is all around it, so bodies only count from one block away
+bool blockedToBody(vec3 o, vec3 d, float len) {
+    float far = max(len - 1.0, 0.0);
+    vec3 dye = vec3(1.0);
+    if (far > 0.0) {
+        if (obstructed(o, d, far, ivec3(-1), false)) return true;
+        dye = tint;
+    }
+    bool hit = obstructed(o + d * far, d, len - far, ivec3(-1), true);
+    tint *= dye;
+    return hit;
+}
+
+vec3 lightPlace(ivec3 cell, uint word) {
+    if (word < BURNING) return vec3(cell) + 0.5;
+    return vec3(cell) + ((word & AFLAME) != 0u ? vec3((word >> 16) & 255u, (word >> 8) & 255u, word & 255u) / 255.0 : vec3((word >> 19) & 31u, (word >> 14) & 31u, (word >> 9) & 31u) / 31.0);
+}
+float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
+    cell = ivec3(l & 255u, (l >> 8) & 127u, (l >> 15) & 255u);
+    bool moves = (l & MOVES) != 0u;
+    float level = lightLevel(l) / 15.0;
+    uint word = moves ? lampWord(cell) : 0u;
+    vec3 d = lightPlace(cell, word) - p;
+    float d2 = dot(d, d);
+    float reach = lightReach(l), window = max(1.0 - d2 / (reach * reach), 0.0);
+    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.04, 0.6, smoothstep(0.72, 0.98, -dot(d, unpackAim(lampAim(cell))) / sqrt(d2 + 1e-4))); // eyes: a beam, and a little light beside it
+    return max(dot(n, d) / sqrt(d2 + 1e-4), moves && d2 < 1.2 ? 0.25 : 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6) * flicker(l);
+}
+
+int gridBase(vec3 p) {
+    ivec3 g = ivec3(floor(p)) >> 4;
+    if (any(lessThan(g, ivec3(0))) || any(greaterThanEqual(g, GRID))) return -1;
+    return (g.x + GRID.x * (g.y + GRID.y * g.z)) * GRID_STRIDE;
+}
+
+// Resampled importance sampling over nearby light blocks, then one shadow ray to the winner
+vec3 sampleLights(vec3 p, vec3 n, uint most) {
+    int base = gridBase(p);
+    if (base < 0) return vec3(0.0);
+    uint count = grid[base] & 255u;
+    if (count == 0u) return vec3(0.0);
+    uint tries = min(count, most);
+    float sum = 0.0;
+    ivec3 chosen = ivec3(-1);
+    bool flame = false;
+    for (uint i = 0u; i < tries; i++) {
+        uint k = count <= most ? i : min(uint((float(i) + rand()) * float(count) / float(tries)), count - 1u);
+        ivec3 cell;
+        uint l = grid[base + 1 + int(k)];
+        float w = lightWeight(l, p, n, cell);
+        sum += w;
+        if (w > 0.0 && rand() * sum <= w) {
+            chosen = cell;
+            flame = (l >> 28) != 0u;
+        }
+    }
+    if (chosen.x < 0) return vec3(0.0);
+    uint word = lampWord(chosen);
+    bool burning = word >= BURNING;
+    vec3 d = lightPlace(chosen, word) + (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2) - p; // the size of a flame: a bigger light has softer shadows
+    if (flame && !burning) d += flameSway(flamePhase(chosen + ivec3(floor(cameraPosition)))); // and the shadows move with it
+    float len = length(d);
+    if (burning ? blockedToBody(p, d / len, len) : obstructed(p, d / len, len, chosen, false)) return vec3(0.0);
+    return dyed(lampColor(word)) * sum * float(count) / float(tries) * float(grid[base] >> 8) / 256.0;
+}
+
+vec3 emittedLight(uint v) {
+    float level = float((v >> 24) & 15u) / 15.0;
+    return lampColor(v) * level * level * LIGHT_STRENGTH;
+}
+bool isLava(uint v) { return ((v >> 29) & 1u) != 0u; }
+
+vec3 sampleSun(vec3 p, vec3 n) {
+    vec3 radiance = lightRadiance();
+    vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
+    float ndl = dot(n, l);
+    if (ndl <= 0.0 || radiance.x <= 0.0) return vec3(0.0);
+    return obstructed(p, l, 1e9, ivec3(-1), false) ? vec3(0.0) : dyed(radiance) * ndl;
+}
+
+// Sun, ray-marched clouds and their shadows. Needs common.glsl.
+const float CLOUD_LOW = 192.0, CLOUD_HIGH = 300.0;
+const vec2 CLOUD_WIND = vec2(2.2, 0.7); // blocks per second
+// The game's clock jumps back to 0 every hour, so the wind blows there and back instead of moving every cloud at once
+float cloudTime() { return 1800.0 - abs(frameTimeCounter - 1800.0); }
+
+float hashCell(ivec3 p) {
+    return float(hash(uint(p.x) * 73856093u ^ uint(p.y) * 19349663u ^ uint(p.z) * 83492791u)) * (1.0 / 4294967296.0);
+}
+float noise2(vec2 p) {
+    ivec3 i = ivec3(floor(p), 0);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hashCell(i), hashCell(i + ivec3(1, 0, 0)), f.x), mix(hashCell(i + ivec3(0, 1, 0)), hashCell(i + ivec3(1, 1, 0)), f.x), f.y);
+}
+float noise3(vec3 p) {
+    ivec3 i = ivec3(floor(p));
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hashCell(i), hashCell(i + ivec3(1, 0, 0)), f.x), mix(hashCell(i + ivec3(0, 1, 0)), hashCell(i + ivec3(1, 1, 0)), f.x), f.y),
+        mix(mix(hashCell(i + ivec3(0, 0, 1)), hashCell(i + ivec3(1, 0, 1)), f.x), mix(hashCell(i + ivec3(0, 1, 1)), hashCell(i + ivec3(1, 1, 1)), f.x), f.y), f.z);
+}
+
+// Even spread over every 3x3 block of pixels, so a small blur removes the pattern
+float dither(vec2 p) {
+    p += 5.588238 * float(frameCounter % 64);
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+// Henyey-Greenstein, scaled so that 1 means "the same in every direction"
+float phase(float c, float g) { return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5); }
+
+
+
+float cloudCover(vec2 q) {
+    float c = noise2(q * 0.0026) * 0.46 + noise2(q * 0.0070 + 17.0) * 0.34 + noise2(q * 0.0180 + 5.0) * 0.20;
+    return c - 0.09 * cold - mix(0.51, 0.04 - 0.12 * thunderStrength, skyRain * skyRain * (3.0 - 2.0 * skyRain));
+}
+// p in world blocks
+float cloudDensity(vec3 p, bool fine) {
+    float h = (p.y - CLOUD_LOW) / (CLOUD_HIGH - CLOUD_LOW);
+    if (h <= 0.0 || h >= 1.0) return 0.0;
+    vec3 q = vec3(p.x + cloudTime() * CLOUD_WIND.x, p.y, p.z + cloudTime() * CLOUD_WIND.y);
+    h -= 0.20 * noise2(q.xz * 0.019 + 41.0) * (1.0 - h); // lumpy undersides
+    if (h <= 0.0) return 0.0;
+    float d = cloudCover(q.xz) * mix(4.0, 5.0, skyRain);
+    d = min(d, 1.0) - h * h * 0.9;
+    if (d <= 0.0) return 0.0;
+    float n = noise3(q * 0.026) * 0.50;
+    // folded noise has round bumps with sharp creases between them, like a cauliflower
+    n += fine ? abs(noise3(q * 0.060) * 2.0 - 1.0) * 0.36 + abs(noise3(q * 0.140) * 2.0 - 1.0) * 0.20 + abs(noise3(q * 0.330) * 2.0 - 1.0) * 0.10 : 0.23;
+    d = (d - n * 0.80) * smoothstep(0.0, 0.10, h);
+    return clamp(d * 5.0, 0.0, 1.0);
+}
+
+// rgb light scattered towards the camera, a = how much of the background is left
+vec4 marchClouds(vec3 dir, float maxDist, float jitter, int steps) {
+#ifdef CLOUDS
+    if (!hasSkylight) return vec4(0.0, 0.0, 0.0, 1.0);
+    float inv = 1.0 / (abs(dir.y) < 1e-4 ? 1e-4 : dir.y);
+    float ta = (CLOUD_LOW - cameraPosition.y) * inv, tb = (CLOUD_HIGH - cameraPosition.y) * inv;
+    float t0 = max(min(ta, tb), 0.0), t1 = min(max(ta, tb), maxDist);
+    if (t1 <= t0 || t0 > 5000.0) return vec4(0.0, 0.0, 0.0, 1.0);
+    t1 = min(t1, t0 + 500.0);
+    float dt = (t1 - t0) / float(steps);
+    vec3 l = lightDir(), sun = lightRadiance(), top = skyRadiance(vec3(0.0, 1.0, 0.0));
+    vec3 ambient = mix(top, skyRadiance(normalize(vec3(dir.x, 0.35 * length(dir.xz) + 1e-3, dir.z))), 0.45), breaks = vec3(0.0);
+    if (skyRain > 0.0) { // rain clouds are one closed sheet, thick and dark here, thin enough for daylight there
+        vec2 q = cameraPosition.xz + dir.xz / (abs(dir.y) + 0.14) * 130.0 + cloudTime() * CLOUD_WIND; // less flattened towards the horizon than it should be
+        q += 60.0 * noise2(q * 0.006 + 3.0);
+        float thin = noise2(q * 0.0046) * 0.36 + noise2(q * 0.0115 + 7.0) * 0.28 + noise2(q * 0.027 + 1.0) * 0.19 + noise2(q * 0.060 + 11.0) * 0.11 + noise2(q * 0.130 + 2.0) * 0.06;
+        ambient = mix(ambient, top * mix(0.55, 2.3, smoothstep(0.30, 0.72, thin)), skyRain);
+        breaks = top * skyRain * 10.0 * pow(smoothstep(0.51, 0.78, thin), 1.7) * mix(1.0, 0.25, smoothstep(0.12, 0.55, abs(dir.y)));
+    }
+    float c = dot(dir, l), high = smoothstep(0.05, 0.40, abs(sunDir().y)), forward = min(phase(c, 0.75), mix(2.6, 5.0, high)) * mix(0.30, 0.42, high) + mix(0.12, 0.26, high);
+    sun *= mix(vec3(1.05, 0.44, 0.40), vec3(sunDir().y > 0.0 ? 0.76 : 1.5), high); // low sunlight has come a long way through the air
+    ambient *= mix(0.40, 0.90, high);
+    vec3 sum = vec3(0.0);
+    float left = 1.0;
+    for (int i = 0; i < steps && left > 0.02; i++) {
+        vec3 p = cameraPosition + dir * (t0 + dt * (float(i) + jitter));
+        float d = cloudDensity(p, true);
+        if (d <= 0.0) continue;
+        float depth = 0.0, s = 11.0;
+        for (int k = 0; k < 3; k++) {
+            depth += cloudDensity(p + l * s, false) * s;
+            s *= 2.3;
+        }
+        float h = (p.y - CLOUD_LOW) / (CLOUD_HIGH - CLOUD_LOW);
+        // the second term stands in for light that bounced around inside the cloud
+        vec3 light = sun * (exp(-depth * 0.10) * forward + exp(-depth * 0.022) * mix(0.07, 0.15, high)) + ambient * mix(0.60, 1.0, h) + breaks;
+        float pass = exp(-d * dt * 0.13);
+        sum += light * left * (1.0 - pass);
+        left *= pass;
+    }
+    left = max(left - 0.02, 0.0) / 0.98; // the march stops at 0.02, enough for the sun to show through as a disc
+    float haze = exp(-t0 * t0 / mix(6.0e6, 1.0e6, skyRain));
+    left = mix(1.0, left, smoothstep(5000.0, 3000.0, t0));
+    return vec4(mix(skyRadiance(dir), sum / max(1.0 - left, 1e-3), haze) * (1.0 - left), left);
+#else
+    return vec4(0.0, 0.0, 0.0, 1.0);
+#endif
+}
+
+// How much sun gets through the clouds to a point (camera-relative)
+float cloudShadow(vec3 p) {
+#ifdef CLOUDS
+    vec3 l = lightDir(), w = p + cameraPosition;
+    float up = CLOUD_LOW + 25.0 - w.y;
+    if (up <= 0.0 || l.y < 0.02) return 1.0;
+    w += l * up / l.y;
+    float d = cloudCover(w.xz + cloudTime() * CLOUD_WIND) * 5.0 - 0.25;
+    return mix(1.0, 0.25, smoothstep(0.0, 0.8, d));
+#else
+    return 1.0;
+#endif
+}
+
+// Where a cloud seen in this direction was one frame ago, relative to the previous camera
+vec3 previousCloud(vec3 dir) {
+    float t = ((CLOUD_LOW + CLOUD_HIGH) * 0.5 - cameraPosition.y) / dir.y;
+    vec3 p = dir * (t > 0.0 ? min(t, 5000.0) : 5000.0) + cameraPosition - previousCameraPosition;
+    p.xz += CLOUD_WIND * frameTime * (frameTimeCounter < 1800.0 ? 1.0 : -1.0);
+    return p;
+}
+
+// The sky turns around this line, see sunPathRotation
+const vec3 SKY_AXIS = vec3(0.0, -0.5, 0.8660254);
+const float MOON_SIZE = 0.052; // radius, five times as big as the real one but smaller than the game's square
+// The real moon as seen without a telescope: its dark seas where they are, and the bright rays of its young craters.
+// x to the right, y to the north, z the size of each sea
+const vec3 SEAS[12] = vec3[12](vec3(-0.24, 0.50, 0.31), vec3(0.27, 0.46, 0.18), vec3(0.45, 0.15, 0.22), vec3(0.82, 0.29, 0.10), vec3(0.75, -0.10, 0.16), vec3(0.53, -0.27, 0.09),
+    vec3(-0.70, 0.27, 0.26), vec3(-0.60, 0.00, 0.24), vec3(-0.33, 0.10, 0.18), vec3(-0.25, -0.35, 0.18), vec3(-0.58, -0.41, 0.11), vec3(0.06, 0.22, 0.08));
+float moonHeight(vec2 p) { // craters, they only show where the light comes in low
+    float h = 0.0;
+    for (int i = 0; i < 3; i++) {
+        float s = float[3](3.2, 6.5, 12.0)[i];
+        vec2 q = p * s + float(i) * 5.73 + 40.3;
+        for (int k = 0; k < 4; k++) {
+            ivec3 cell = ivec3(ivec2(floor(q - 0.5)) + ivec2(k & 1, k >> 1), 7 + i);
+            float have = hashCell(cell), r = 0.18 + 0.30 * hashCell(cell + ivec3(0, 0, 20));
+            if (have > 0.38) continue;
+            float a = length(q - vec2(cell.xy) - vec2(hashCell(cell + ivec3(0, 0, 40)), hashCell(cell + ivec3(0, 0, 60)))) / r;
+            h += (exp(-(a - 1.0) * (a - 1.0) * 14.0) * 0.35 - smoothstep(1.0, 0.2, a) * 0.6) * r / s;
+        }
+    }
+    return h;
+}
+// p from -1 to 1 across the disc, a = 0 full, half a turn = new. rgb light, a = how much it hides
+vec4 moonDisc(vec2 p, float a) {
+    float r = length(p);
+    if (r > 1.0) return vec4(0.0);
+    float z = sqrt(1.0 - r * r), fine = noise2(p * 9.0 + 5.0) * 0.5 + noise2(p * 21.0) * 0.3 + noise2(p * 47.0) * 0.2;
+    vec2 w = p + 0.13 * (vec2(noise2(p * 4.0 + 1.0), noise2(p * 4.0 + 9.0)) - 0.5) + 0.07 * (vec2(noise2(p * 11.0 + 3.0), noise2(p * 11.0 + 13.0)) - 0.5);
+    float dry = 1.0 - 0.6 * exp(-pow(length((w - vec2(0.02, 0.80)) / vec2(0.42, 0.045)), 2.0)); // what is left of the bright ground
+    for (int i = 0; i < 12; i++) dry *= 1.0 - smoothstep(1.35, 0.62, length((w - SEAS[i].xy) / vec2(SEAS[i].z * mix(1.0, 0.72, smoothstep(0.5, 0.9, abs(SEAS[i].x))), SEAS[i].z))) * (0.72 + 0.2 * hashCell(ivec3(i, 3, 3)));
+    float sea = smoothstep(0.05, 0.85, (1.0 - dry) * (0.75 + 0.5 * fine)), albedo = mix(0.74 + 0.36 * fine, 0.40 + 0.22 * fine, sea);
+    for (int i = 0; i < 3; i++) { // Tycho, Copernicus, Kepler
+        vec2 d = p - vec2[3](vec2(-0.13, -0.68), vec2(-0.33, 0.17), vec2(-0.61, 0.14))[i];
+        float l = length(d), size = float[3](1.0, 0.5, 0.35)[i], ang = atan(d.y, d.x);
+        float ray = pow(noise2(vec2(ang * 3.5 + 30.0, float(i) * 7.0)) * 0.6 + noise2(vec2(ang * 9.0 + 60.0, float(i) * 7.0 + 3.0)) * 0.4, 3.0) * 2.6;
+        albedo += (ray * exp(-l / (0.36 * size)) * smoothstep(0.02, 0.16 * size, l) * 0.34 * size + exp(-l * l / (0.0035 * size)) * 0.26);
+    }
+    float h = moonHeight(p);
+    vec3 n = normalize(vec3(p - vec2(moonHeight(p + vec2(0.008, 0.0)) - h, moonHeight(p + vec2(0.0, 0.008)) - h) / 0.008 * 0.13, z));
+    float lit = smoothstep(-0.03, 0.55, dot(n, vec3(-sin(a), 0.0, cos(a)))) * smoothstep(-0.10, 0.06, dot(vec3(p, z), vec3(-sin(a), 0.0, cos(a))));
+    vec3 tone = mix(vec3(1.0, 0.95, 0.87), vec3(0.88, 0.92, 1.0), sea * 0.7);
+    return vec4(tone * albedo * albedo * (0.95 * lit * (0.80 + 0.20 * z) + 0.008), 1.0) * smoothstep(1.0, 0.965, r);
+}
+
+vec4 moonView(vec3 d) {
+    vec3 m = -sunDir();
+    return dot(d, m) < 0.0 ? vec4(0.0) : moonDisc(vec2(dot(d, cross(SKY_AXIS, m)), -dot(d, SKY_AXIS)) / MOON_SIZE, float(moonPhase) * 0.7853982);
+}
+
+// Land this far away fades into what is behind it, clouds included, or it would stand in front of them like cut out paper
+bool fadesIntoSky(vec3 dir, float dist) { return dist > far * 0.6 && dir.y > 0.0 && max(dir.y * dist, 0.0) + cameraPosition.y < CLOUD_LOW; }
+
+// Thin ice clouds high above the others, combed out by the wind. a = how much of the sky they cover
+vec4 cirrus(vec3 d) {
+#ifdef CLOUDS
+    if (d.y < 0.05 || skyRain > 0.99) return vec4(0.0);
+    vec2 q = (cameraPosition.xz + d.xz / (d.y + 0.06) * 1500.0 + cloudTime() * CLOUD_WIND * 2.0) * 0.001;
+    float where = smoothstep(0.42, 0.78, noise2(q * 0.55 + 31.0) * 0.65 + noise2(q * 1.3 + 7.0) * 0.35);
+    if (where <= 0.0) return vec4(0.0);
+    q += (vec2(noise2(q * 1.1), noise2(q * 1.1 + 19.0)) - 0.5) * 0.35;
+    q = vec2(dot(q, vec2(0.90, 0.44)), dot(q, vec2(-0.44, 0.90))); // along the strands and across them
+    float strands = noise2(q * vec2(1.3, 3.1)) * 0.40 + noise2(q * vec2(2.9, 9.0) + 3.0) * 0.27 + noise2(q * vec2(6.0, 24.0) + 9.0) * 0.19 + noise2(q * vec2(13.0, 58.0) + 5.0) * 0.14;
+    float sun = sunDir().y, high = smoothstep(0.05, 0.40, abs(sun));
+    vec3 light = lightRadiance() * mix(vec3(0.62, 0.27, 0.25), vec3(0.42), high) * (0.8 + 0.35 * min(phase(dot(d, lightDir()), 0.6), 3.0)) + skyRadiance(vec3(0.0, 1.0, 0.0)) * 0.35;
+    return vec4(light, where * smoothstep(0.28, 0.85, strands) * 0.60 * smoothstep(0.05, 0.25, d.y) * (1.0 - skyRain));
+#else
+    return vec4(0.0);
+#endif
+}
+
+// Everything behind the clouds
+vec3 skyView(vec3 d, float sunDisc) {
+    vec3 c = skyRadiance(d);
+    if (!hasSkylight) return c;
+    vec3 sun = sunDir();
+    float s = max(dot(d, sun), 0.0), up = smoothstep(-0.02, 0.02, d.y) * smoothstep(-0.06, 0.02, sun.y) * (1.0 - skyRain);
+    float high = smoothstep(0.0, 0.35, sun.y);
+    vec3 tint = mix(vec3(1.4, 0.42, 0.08), vec3(1.0, 0.88, 0.70), high);
+    c += tint * (mix(0.10, 0.06, high) * pow(s, 8.0) + mix(0.80, 0.30, high) * pow(s, 90.0) + 3.0 * pow(s, 1200.0)) * up;
+    float m = max(-dot(d, sun), 0.0);
+    float night = smoothstep(0.02, -0.12, sun.y) * smoothstep(-0.02, 0.02, d.y) * (1.0 - skyRain);
+    if (night > 0.0) c += (vec3(0.30, 0.42, 0.85) * (0.07 * pow(m, 60.0) + 0.16 * pow(m, 700.0)) * mix(0.1, 1.0, moonFull()) + (sunDisc < 20.0 ? moonView(d).rgb : vec3(0.0))) * night; // the sky itself gets its moon in final.fsh
+    vec4 veil = cirrus(d);
+    c = mix(c, max(veil.rgb, c * 1.15), veil.a) + tint * smoothstep(0.99945, 0.99965, s) * sunDisc * up;
+    return c;
+}
+
+float viewZ(float depth) { return gbufferProjection[3][2] / (depth * 2.0 - 1.0 + gbufferProjection[2][2]); }
+
+// Smooth full-resolution read of a buffer rendered at the ray scale, without leaking over edges
+vec4 readLow(sampler2D low, sampler2D depths, ivec2 px, float depth, int r, bool centered) {
+    vec4 sum = vec4(0.0);
+    float total = 0.0, z = viewZ(depth);
+    ivec2 limit = textureSize(low, 0) - 1;
+    for (int y = -r; y <= r; y++) {
+        for (int x = -r; x <= r; x++) {
+            ivec2 c = clamp(px / RT_STRIDE + ivec2(x, y), ivec2(0), limit), q = centered ? centerPixel(c) : rayPixel(c);
+            vec2 d = vec2(q - px) / float(RT_STRIDE);
+            float dq = texelFetch(depths, q, 0).r;
+            float w = exp(-dot(d, d) * (r > 1 ? 0.35 : 0.9)) * ((dq >= 1.0) == (depth >= 1.0) ? depth >= 1.0 ? 1.0 : exp(-abs(viewZ(dq) - z) / (0.5 + 0.1 * z)) : 0.0) + 1e-5;
+            sum += texelFetch(low, c, 0) * w;
+            total += w;
+        }
+    }
+    return sum / total;
+}
+
+// Light that arrives at block faces, remembered in the world. Most rays that hit a face take what earlier rays found out
+// there instead of asking the sun, the lamps and a second bounce again. Needs common.glsl and sky.glsl.
+struct Memory { uint key, rg, bs, count, idle, r, g, b, s, n; }; // average (rgb light, share of the sun), then the sums of this frame
+const uint MEMORIES = 1u << 18;
+layout(std430, binding = 5) buffer LightMemory { Memory memory[]; };
+const float MEMORY_UNIT = 1024.0;
+const uint TRUSTED = 32u, REMEMBERED = 128u; // samples before a face counts as known, and how many its average reaches back
+
+// Place of a face in the table, -1 = full. p and n on the surface in voxel space
+int recall(vec3 p, vec3 n, bool sky) {
+    ivec3 c = ivec3(floor(p - n * 0.01)) + ivec3(floor(cameraPosition));
+    vec3 a = abs(n);
+    int axis = a.x > a.y && a.x > a.z ? 0 : a.y > a.z ? 1 : 2;
+    uint side = uint(axis * 2 + (n[axis] > 0.0 ? 1 : 0)) + (sky ? 8u : 0u) + (hasSkylight ? 16u : 0u);
+    uint h = hash(uint(c.x) + hash(uint(c.y) + hash(uint(c.z) + hash(side)))), key = hash(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u ^ uint(c.z) * 83492791u ^ side * 2654435761u) | 1u;
+    int empty = -1;
+    for (uint i = 0u; i < 4u; i++) {
+        int slot = int((h + i) & (MEMORIES - 1u));
+        uint k = memory[slot].key;
+        if (k == key) return slot;
+        if (k == 0u && empty < 0) empty = slot;
+    }
+    if (empty < 0) return -1;
+    uint k = atomicCompSwap(memory[empty].key, 0u, key);
+    return k == 0u || k == key ? empty : -1;
+}
+void remember(int slot, vec4 light) {
+    uvec4 v = uvec4(clamp(light, vec4(0.0), vec4(64.0)) * MEMORY_UNIT + 0.5);
+    atomicAdd(memory[slot].r, v.r);
+    atomicAdd(memory[slot].g, v.g);
+    atomicAdd(memory[slot].b, v.b);
+    atomicAdd(memory[slot].s, v.a);
+    atomicAdd(memory[slot].n, 1u);
+}
+
+// How much the camera is inside a closed room or cave, 0-1, measured by prepare.csh
+layout(std430, binding = 0) readonly buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
+
+// Light that reaches one pixel: indirect + block light, and one shadow ray towards the sun. Used by deferred.fsh and by rt/light.comp
+
+
+// Sunlit things light up what is next to them, stronger and more colourful than real
+vec3 sunTint(vec3 albedo) { return min(max(mix(vec3(lum(albedo)), albedo, 1.35), 0.0) / max(albedo, vec3(0.004)), vec3(1.8)); }
+
+// Light that comes to a surface over one more bounce or several, through = what of it will reach the eye
+vec3 laterBounces(vec3 o, vec3 n, float skyVis, vec3 seen) {
+    vec3 total = vec3(0.0), through = vec3(1.0);
+    for (int b = 1; b < RT_BOUNCES; b++) {
+        // the darker the light has become, the fewer rays follow it, and those count for more
+        vec3 left = seen * through;
+        float go = clamp(max(left.r, max(left.g, left.b)), 0.12, 0.6);
+        if (rand() > go) break;
+        through /= go;
+        vec3 dir = cosineDir(n);
+        Hit h = trace(o, dir, 64.0, ivec3(-1), false);
+        through *= tint;
+        if (!h.hit) return total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis;
+        if (isLava(h.data)) return total + through * emittedLight(h.data);
+        vec3 albedo = hitAlbedo(h);
+        through *= albedo;
+        o = h.pos;
+        n = h.normal;
+        int slot = h.texel.x >= 0 ? recall(o, n, skyVis > 0.5) : -1;
+        if (slot >= 0 && memory[slot].count >= TRUSTED) { // what is remembered came over all bounces before it, so light goes on for ever
+            vec4 light = vec4(unpackHalf2x16(memory[slot].rg), unpackHalf2x16(memory[slot].bs));
+            return total + through * (lightRadiance() * light.a * skyVis * BOUNCE_LIGHT * sunTint(albedo) + light.rgb);
+        }
+        total += through * ((skyVis > 0.0 ? sampleSun(o, n) * skyVis * BOUNCE_LIGHT * sunTint(albedo) : vec3(0.0)) + sampleLights(o, n, 12u));
+    }
+    return total;
+}
+
+// Light at a point that a ray found: rgb from everywhere else, a = share of the sun
+vec4 lightOn(Hit h, float skyVis, vec3 through) {
+    vec3 radiance = lightRadiance();
+    int slot = h.texel.x >= 0 ? recall(h.pos, h.normal, skyVis > 0.5) : -1; // mobs move on
+    if (slot >= 0 && memory[slot].count >= TRUSTED && rand() > 0.2) return vec4(unpackHalf2x16(memory[slot].rg), unpackHalf2x16(memory[slot].bs));
+    vec4 light = vec4(0.0);
+    if (skyVis > 0.0 && radiance.x > 0.0) {
+        vec3 sun = sampleSun(h.pos, h.normal), share = sun / max(radiance, vec3(1e-6));
+        light.a = min(share.r, min(share.g, share.b));
+        light.rgb = (sun - radiance * light.a) * skyVis * BOUNCE_LIGHT; // what coloured glass added
+    }
+    light.rgb += sampleLights(h.pos, h.normal, 12u) + laterBounces(h.pos, h.normal, skyVis, through);
+    if (slot >= 0 && !any(isnan(light))) remember(slot, light);
+    return light;
+}
+
+vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
+    vec3 total = sampleLights(o, n, 32u), dir = cosineDir(n);
+    Hit h = trace(o, dir, 64.0, ivec3(-1), hand);
+    vec3 through = tint;
+    if (!h.hit) return min(total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis, vec3(12.0));
+    if (isLava(h.data)) return min(total + through * emittedLight(h.data), vec3(12.0));
+    // Corners in the open are not as dark as two bounces make them. In a room with a hole in the roof the skylight level is
+    // high as well, so a ray has to find the sky from there, or every edge of the room glows. Outside, full skylight is proof enough
+    float fill = 0.75 * open * open * smoothstep(6.0, 0.0, length(h.pos - o));
+    if (fill > 0.01) {
+        vec3 glass = tint; // trace() sets it again
+        bool sky = (closedIn <= 0.0 && open > 0.97) || !obstructed(h.pos, normalize(h.normal + vec3(0.0, 1.2, 0.0) + randomSphere() * 0.9), 48.0, ivec3(-1), true);
+        total += glass * skyFill(vec3(dir.x, abs(dir.y), dir.z)) * fill * (sky ? 1.0 : 0.35 * (1.0 - closedIn));
+    }
+    vec3 albedo = hitAlbedo(h), radiance = lightRadiance();
+    through *= albedo;
+    vec4 light = lightOn(h, skyVis, through);
+    total += through * (radiance * light.a * skyVis * BOUNCE_LIGHT * sunTint(albedo) + light.rgb);
+    return min(total, vec3(12.0));
+}
+
+
+// In first person nobody sees the own body, so the ground it stands on must not be pitch black. Light from around passes
+// through it there, its shadows from the sun and from lamps stay
+bool underOwnFeet(vec3 pos, vec3 n) {
+    return n.y > 0.5 && dot(relativeEyePosition, relativeEyePosition) < 0.25 && pos.y < -0.3 && pos.y > -2.2 && rand() < smoothstep(1.1, 0.5, length(pos.xz));
+}
+
+// g = normal and light levels, result a = 0 for sky, else 1 + sun visibility
+vec4 lightAt(ivec2 px, float depth, vec4 g, vec4 material) {
+    if (depth >= 1.0) return vec4(0.0);
+    vec3 n = decodeNormal(g.xy);
+    vec2 lm = g.zw;
+    vec3 view = viewFromDepth((vec2(px) + 0.5) / vec2(viewWidth, viewHeight), depth);
+    vec3 pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz;
+    float dist = length(view);
+    initRng(px);
+
+    // Outside the volume (or fading towards its edge) fall back to vanilla light levels
+    vec3 a = abs(pos) / vec3(VOL / 2);
+    float edge = smoothstep(0.85, 0.97, max(a.x, max(a.y, a.z)));
+    // Sky seen from places without skylight is just geometry missing from the volume
+    float skyVis = hasSkylight ? smoothstep(0.0, 0.2, lm.y) : 1.0;
+    vec3 light = vec3(0.0);
+    vec3 o = toVoxel(pos) + n * (0.01 + dist * 0.0005);
+    float sun = 0.0;
+    vec3 stained = vec3(0.0);
+    bool leaf = isLeaf(material), behind = dot(n, lightDir()) <= 0.0;
+    if (hasSkylight && lm.y > 0.01 && (!behind || leaf)) { // deep in a cave there is no sun, a chunk that is not loaded yet must not let it in
+        vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
+        // Past the traced volume skylight is the only hint left
+        sun = max(a.x, max(a.y, a.z)) > 0.97 ? smoothstep(0.85, 0.95, lm.y)
+            : obstructed(behind ? toVoxel(pos) + l * 1.1 : o, l, 1e9, ivec3(-1), depth < 0.56) ? 0.0 : 1.0;
+        // Only one number per pixel is kept for the sun, so what glass adds in colour travels with the other light
+        float least = min(tint.r, min(tint.g, tint.b));
+        if (sun > 0.0 && least < 0.99) {
+            sun *= least;
+            stained = max(dyed(lightRadiance()) - lightRadiance() * least, vec3(0.0)) * max(dot(n, lightDir()), 0.0) * cloudShadow(pos);
+        }
+    }
+    if (edge < 1.0) {
+        for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis, hasSkylight ? lm.y : 0.0, depth < 0.56 || underOwnFeet(pos, n));
+        light /= float(RT_SPP);
+    }
+    vec3 vanilla = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y * 0.8 : 1.0)
+        + vec3(1.0, 0.65, 0.35) * pow(lm.x, 4.0) * 1.5;
+    light = mix(light, vanilla, edge) + stained;
+    if (any(isnan(light)) || any(isinf(light))) light = vec3(0.0);
+    return vec4(light, 1.0 + sun);
+}
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = 10) writeonly buffer CoreLight { vec4 coreLight[]; };
+layout(push_constant) uniform Push { uint width, height, room, pad; };
+
+void main() {
+    uvec2 low = gl_GlobalInvocationID.xy;
+    if (low.x >= width || low.y >= height) return;
+    uint i = low.y * width + low.x;
+    uvec4 g = gathered[i];
+    coreLight[i] = lightAt(rayPixel(ivec2(low)), uintBitsToFloat(g.x), vec4(unpackUnorm2x16(g.y), unpackUnorm2x16(g.z)), unpackUnorm4x8(g.w));
+}
