@@ -149,7 +149,7 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
         if (w > 0.0 && rand() * sum <= w) chosen = cell;
     }
     if (chosen.x < 0) return vec3(0.0);
-    vec3 d = vec3(chosen) + 0.5 + (vec3(rand(), rand(), rand()) - 0.5) * 0.5 - p;
+    vec3 d = vec3(chosen) + 0.5 + (vec3(rand(), rand(), rand()) - 0.5) * 0.2 - p; // the size of a flame: a bigger light has softer shadows
     float len = length(d);
     if (trace(p, d / len, len, chosen, false).hit) return vec3(0.0);
     return lampColor(texelFetch(voxelTex, chosen, 0).r) * sum * float(count) / float(tries) * float(grid[base] >> 8) / 256.0;

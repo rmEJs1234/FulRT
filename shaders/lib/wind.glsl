@@ -22,8 +22,9 @@ vec3 sway(int id, vec3 world, vec3 rel, vec3 toMid, float sky, float t) {
     }
     float r = hashCell(ivec3(cell.x, id == 43 ? cell.y - 1.0 : cell.y, cell.z)) * 6.2831853;
     float height = clamp(0.5 - toMid.y, 0.0, 1.0) + (id == 43 ? 1.0 : 0.0);
-    float calm = 0.12 * sin(t * 1.7 + r), tremble = 0.10 * now * sin(t * 11.0 + r * 5.0);
+    float calm = 0.12 * sin(t * 1.7 + r), tremble = (id == 41 ? 0.10 : 0.05) * now * sin(t * 11.0 + r * 5.0);
     vec2 lean = (WIND_DIR * (bend * (0.85 + 0.05 * r) + calm + tremble) + side * (0.10 * sin(t * 1.3 + r * 3.0) + 0.5 * tremble)) * WIND * mix(0.1, 1.0, smoothstep(0.3, 0.9, sky));
+    if (id != 41) lean *= 0.42; // tall ones are stiffer, their tips would swing by a whole block
     vec3 eye = rel + toMid + relativeEyePosition;
     float away = length(eye.xz);
     lean += eye.xz / max(away, 0.2) * smoothstep(1.3, 0.3, away) * smoothstep(1.6, 1.0, abs(eye.y + 1.1)) * 1.7;

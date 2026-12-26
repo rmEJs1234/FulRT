@@ -4,13 +4,14 @@
 #define RT_BOUNCES 2 // [1 2 3 4]
 #define LIGHT_STRENGTH 10.0 // [2.0 3.5 5.0 7.0 10.0]
 #define BOUNCE_LIGHT 3.0 // [1.0 1.6 2.2 3.0 4.0]
-#define SUN_SOFTNESS 0.010 // [0.002 0.005 0.010 0.020 0.040]
+#define SUN_SOFTNESS 0.005 // [0.002 0.005 0.010 0.020 0.040]
 #define EXPOSURE 1.0 // [0.5 0.7 0.85 1.0 1.2 1.5 2.0]
 #define REFLECTIONS
 #define CLOUDS
 #define LIGHT_SHAFTS
 #define WIND 1.0 // [0.0 0.5 1.0 1.5 2.0]
 #define MOTION_BLUR 0.5 // [0.0 0.25 0.5 0.75 1.0]
+#define SHARPNESS 0.5 // [0.0 0.25 0.5 0.75 1.0]
 #define BLOOM 0.18 // [0.0 0.04 0.08 0.12 0.18 0.26]
 
 const ivec3 VOL = ivec3(256, 128, 256);

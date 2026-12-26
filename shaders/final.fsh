@@ -81,6 +81,25 @@ void lookAround() {
     eyesNext = known ? mix(eyes, now, 1.0 - exp(-frameTime * 2.0)) : now;
 }
 
+// Brings back the detail that the pack's own anti-aliasing softens; DLSS does without. Only brightness is sharpened, so
+// no coloured edges, and less the more contrast there already is, so no bright and dark lines along edges
+vec3 sharpened(ivec2 px, vec3 c) {
+    ivec2 limit = ivec2(viewWidth, viewHeight) - 1;
+    float l = lum(max(c, vec3(0.0))), sum = 0.0;
+    l /= 1.0 + l;
+    float lo = l, hi = l;
+    for (int i = 0; i < 4; i++) {
+        float s = lum(max(texelFetch(colortex0, clamp(px + ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1))[i], ivec2(0), limit), 0).rgb, vec3(0.0)));
+        s /= 1.0 + s;
+        sum += s;
+        lo = min(lo, s);
+        hi = max(hi, s);
+    }
+    float room = (hi - lo) * 0.15, want = l + (l - sum * 0.25) * 3.0 * SHARPNESS * (1.0 - (hi - lo) / max(hi + lo, 1e-4));
+    want = clamp(want, max(lo - room, 0.0), min(hi + room, 0.999));
+    return l > 1e-5 ? c * (want / (1.0 - want)) / (l / (1.0 - l)) : c;
+}
+
 // The hand, and in third person the player: they move with the camera and stay sharp
 bool movesAlong(ivec2 q) {
     float depth = texelFetch(depthtex0, q, 0).r;
@@ -109,13 +128,16 @@ vec3 motionBlur(vec3 sharp) {
         ivec2 q = clamp(px + ivec2(round(v * ((float(i) + 0.5 + jitter) / 10.0 - 0.5))), ivec2(0), limit);
         if (!movesAlong(q)) sum += vec4(texelFetch(colortex0, q, 0).rgb, 1.0);
     }
-    return sum.a > 0.0 ? sum.rgb / sum.a : sharp;
+    return sum.a > 0.0 ? mix(sharp, sum.rgb / sum.a, smoothstep(1.0, 2.5, len)) : sharp;
 }
 
 void main() {
     vec2 p = uv;
     if (isEyeInWater == 1) p = (p - 0.5) * 0.994 + 0.5 + vec2(sin(p.y * 14.0 + frameTimeCounter * 1.4), cos(p.x * 12.0 + frameTimeCounter * 1.1)) * 0.0016;
     vec3 c = isEyeInWater == 1 ? textureLod(colortex0, p, 0.0).rgb : texelFetch(colortex0, ivec2(gl_FragCoord.xy), 0).rgb;
+#if defined TAA && !defined VOXELRT_DLSS
+    if (SHARPNESS > 0.0 && isEyeInWater != 1) c = sharpened(ivec2(gl_FragCoord.xy), c);
+#endif
     if (MOTION_BLUR > 0.0 && isEyeInWater != 1) c = motionBlur(c);
     if (BLOOM > 0.0) {
     float start = log2(viewHeight / 1080.0) + 2.0; // the same size on every screen
