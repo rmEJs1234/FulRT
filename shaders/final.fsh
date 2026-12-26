@@ -146,9 +146,15 @@ vec3 motionBlur(vec3 sharp) {
     if (dot(moved, moved) > 25.0 || movesAlong(px)) return sharp; // teleported
     float depth = texelFetch(depthtex0, px, 0).r;
     vec3 pos = (gbufferModelViewInverse * vec4(viewFromDepth(uv, depth), 1.0)).xyz;
-    vec4 clip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(depth < 1.0 ? pos + moved * 0.35 : pos, 1.0)); // walking past a wall smears it far more than looking around
+    vec4 clip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(pos, 1.0));
+    vec4 past = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(depth < 1.0 ? pos + moved * 3.5 : pos, 1.0)); // walking moves the picture far less than looking around, it would hardly show
     if (clip.w <= 0.0) return sharp;
-    vec2 v = (uv - taaJitter(frameCounter) * 0.5 - clip.xy / clip.w * 0.5 - 0.5) * MOTION_BLUR / (60.0 * max(frameTime, 0.002)) * vec2(viewWidth, viewHeight);
+    vec2 open = MOTION_BLUR / (60.0 * max(frameTime, 0.002)) * vec2(viewWidth, viewHeight);
+    vec2 v = (uv - taaJitter(frameCounter) * 0.5 - clip.xy / clip.w * 0.5 - 0.5) * open;
+    if (past.w > 0.05) {
+        vec2 walk = (clip.xy / clip.w - past.xy / past.w) * 0.5 * open;
+        v += walk / (1.0 + length(walk) / (viewHeight * 0.03)); // a wall right beside would be nothing but smear
+    }
     float len = length(v), most = viewHeight * 0.06;
     if (len < 1.0) return sharp;
     v *= min(1.0, most / len);

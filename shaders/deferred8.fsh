@@ -4,6 +4,7 @@
 #include "/lib/trace.glsl"
 #include "/lib/sky.glsl"
 #include "/lib/weather.glsl"
+#include "/lib/room.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
@@ -101,7 +102,7 @@ void main() {
     float sunSeen = sunVisibility(px, n);
 #endif
     if (depth > 0.56 && material.b < 0.9 && length(pos) < 60.0) light *= 1.0 - 0.8 * crowded(toVoxel(pos), n) * smoothstep(60.0, 45.0, length(pos)); // the volume ends at 64
-    light += 0.004 + nightVision * 0.4;
+    light += mix(0.004, 0.0001, closedIn) + nightVision * 0.4; // without a lamp a closed cave is dark
     float ndl = max(dot(n, lightDir()), 0.0);
     bool leaf = isLeaf(material);
     if (hasSkylight && sunSeen > 0.0 && (ndl > 0.0 || leaf)) {
@@ -144,7 +145,7 @@ void main() {
         if (open > 0.01 && facing > 0.0 && !trace(toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), d / len, len - 8.0, ivec3(-1), depth < 0.56).hit) light += dyed(strike) * 3.2 * facing;
     }
     light += vec3(0.010, 0.045, 0.024) * auroraNow() * open * open * (0.6 + 0.4 * n.y);
-    light += emission * emission * LIGHT_STRENGTH * (isEyes(material) ? 2.0 : smoothstep(0.05, 0.6, lum(base))); // red eyes count as dark colours, but have to shine
+    light += emission * emission * LIGHT_STRENGTH * (isEyes(material) ? 1.0 : smoothstep(0.05, 0.6, lum(base))); // red eyes count as dark colours, but have to shine
     float dist = length(pos);
     vec3 color = base * light * (isMetal(material) ? 0.22 : 1.0); // metal has no colour of its own beside what it mirrors
     float a = (1.0 - material.a) * (1.0 - material.a);

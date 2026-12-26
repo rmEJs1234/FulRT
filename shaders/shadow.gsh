@@ -91,29 +91,47 @@ void addCarried(vec3 at, uint word, uint level, uint flame) {
     }
 }
 
+uint eyeTone(vec3 c) {
+    uvec3 q = uvec3(c / max(max(c.r, max(c.g, c.b)), 1e-4) * 7.0 + 0.5);
+    return (q.r << 6) | (q.g << 3) | q.b;
+}
+
 // Eyes are a layer of their own over the body, a texture with next to nothing in it. The side of the head with most of them becomes a light
 void addEyes() {
     int filled = 0;
     for (int i = 0; i < 64; i++) if (textureLod(gtexture, (vec2(i & 7, i >> 3) + 0.5) / 8.0, 0.0).a > 0.5) filled++;
     if (filled > 6) return; // the body itself, the emptiest one has 13
     vec2 lo = min(vUv[0], min(vUv[1], vUv[2])), hi = max(vUv[0], max(vUv[1], vUv[2]));
-    vec4 sum = vec4(0.0);
+    vec4 dye[2] = vec4[2](vec4(0.0), vec4(0.0)); // of the left and the right eye: colour and number of its pixels
+    vec2 mid[2] = vec2[2](vec2(0.0), vec2(0.0)), ends[2] = vec2[2](vec2(9.0, -9.0), vec2(9.0, -9.0));
     for (int i = 0; i < 64; i++) {
-        vec4 s = textureLod(gtexture, mix(lo, hi, (vec2(i & 7, i >> 3) + 0.5) / 8.0), 0.0);
-        if (s.a > 0.5) sum += vec4(s.rgb, 1.0);
+        vec2 st = (vec2(i & 7, i >> 3) + 0.5) / 8.0;
+        vec4 s = textureLod(gtexture, mix(lo, hi, st), 0.0);
+        if (s.a <= 0.5) continue;
+        int side = (i & 7) >> 2;
+        dye[side] += vec4(s.rgb, 1.0);
+        mid[side] += st;
+        ends[side] = vec2(min(ends[side].x, st.x - 0.0625), max(ends[side].y, st.x + 0.0625));
     }
+    vec4 sum = dye[0] + dye[1];
     if (sum.a < 2.5) return;
-    vec3 a = vRest[1] - vRest[0], b = vRest[2] - vRest[1], c = vRest[0] - vRest[2];
-    float la = dot(a, a), lb = dot(b, b), lc = dot(c, c), most = max(la, max(lb, lc)); // both triangles of a side share its longest edge, so they agree on the middle
-    vec3 at = toVoxel((most == la ? vRest[0] + vRest[1] : most == lb ? vRest[1] + vRest[2] : vRest[2] + vRest[0]) * 0.5);
-    uvec3 place = uvec3(fract(at) * 31.0 + 0.5), dye = uvec3(sum.rgb / max(sum.r, max(sum.g, sum.b)) * 7.0 + 0.5);
-    uint tone = (dye.r << 6) | (dye.g << 3) | dye.b;
-    vec3 way = normalize(normalize(cross(a, b)) - vec3(0.0, 0.16, 0.0)); // a little down, or the beam would hardly touch the ground
-    addCarried(at, (place.x << 19) | (place.y << 14) | (place.z << 9) | tone, 14u, 0u);
+    vec3 a = vRest[1] - vRest[0], b = vRest[2] - vRest[0];
+    vec2 ua = vUv[1] - vUv[0], ub = vUv[2] - vUv[0];
+    float det = ua.x * ub.y - ua.y * ub.x;
+    if (abs(det) < 1e-9) return;
+    vec3 across = (a * ub.y - b * ua.y) / det * (hi.x - lo.x), down = (b * ua.x - a * ub.x) / det * (hi.y - lo.y); // sides of the picture in the world
+    vec2 first = (vUv[0] - lo) / (hi - lo);
+    vec3 corner = vRest[0] - across * first.x - down * first.y, way = normalize(normalize(cross(a, b)) - vec3(0.0, 0.16, 0.0)); // a little down, or the beam would hardly touch the ground
+    vec2 middle = (mid[0] + mid[1]) / sum.a;
+    vec3 at = toVoxel(corner + across * middle.x + down * middle.y);
+    uvec3 place = uvec3(fract(at) * 31.0 + 0.5);
+    addCarried(at, (place.x << 19) | (place.y << 14) | (place.z << 9) | eyeTone(sum.rgb), 14u, 0u); // both eyes are one light for what is around
     if (inVolume(ivec3(floor(at)))) imageAtomicMax(uvSideImg, ivec3(floor(at)), AIMED | packAim(way));
-    if ((gl_PrimitiveIDIn & 1) == 0 && dot(fromVoxel(at), fromVoxel(at)) < 64.0 * 64.0) { // once for both triangles
+    if ((gl_PrimitiveIDIn & 1) == 1 || dot(corner, corner) > 64.0 * 64.0) return; // once for both triangles
+    for (int i = 0; i < 2; i++) {
+        if (dye[i].a < 0.5) continue;
         uint slot = atomicAdd(stareCount, 1u);
-        if (slot < MAX_STARES) stares[slot] = Stare(vec4(fromVoxel(at), BEAM), vec4(way, float(tone)));
+        if (slot < MAX_STARES) stares[slot] = Stare(vec4(corner + across * mid[i].x / dye[i].a + down * mid[i].y / dye[i].a, BEAM), vec4(way, packStare(eyeTone(dye[i].rgb), length(across) * (ends[i].y - ends[i].x) * 0.5)));
     }
 }
 

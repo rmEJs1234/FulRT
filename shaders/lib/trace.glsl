@@ -183,7 +183,7 @@ float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     vec3 d = lightPlace(cell, word) - p;
     float d2 = dot(d, d);
     float reach = lightReach(l), window = max(1.0 - d2 / (reach * reach), 0.0);
-    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.08, 1.3, smoothstep(0.72, 0.98, -dot(d, unpackAim(texelFetch(uvSideTex, cell, 0).r)) / sqrt(d2 + 1e-4))); // eyes: a beam, and a little light beside it
+    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.04, 0.6, smoothstep(0.72, 0.98, -dot(d, unpackAim(texelFetch(uvSideTex, cell, 0).r)) / sqrt(d2 + 1e-4))); // eyes: a beam, and a little light beside it
     return max(dot(n, d) / sqrt(d2 + 1e-4), moves && d2 < 1.2 ? 0.25 : 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6) * flicker(l);
 }
 
