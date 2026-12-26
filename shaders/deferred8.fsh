@@ -57,6 +57,21 @@ vec3 handLight(bool left) {
     Hit h = trace(toVoxel(eye), d, len + 0.1, ivec3(-1), true);
     return eye + d * (h.hit ? max(length(h.pos - toVoxel(eye)) - 0.1, 0.0) : len);
 }
+// Ambient occlusion: how much of the surroundings of a spot on a block is filled by blocks standing on the same face, 0 in the
+// open, a half along a wall, three quarters in a corner. Bounced light alone hardly shows where blocks meet
+float crowded(vec3 p, vec3 n) {
+    const float R = 0.7;
+    if (max(abs(n.x), max(abs(n.y), abs(n.z))) < 0.99) return 0.0;
+    p += n * 0.1;
+    ivec3 u = abs(n.x) > 0.5 ? ivec3(0, 1, 0) : ivec3(1, 0, 0), v = abs(n.z) > 0.5 ? ivec3(0, 1, 0) : ivec3(0, 0, 1);
+    vec2 at = vec2(dot(fract(p), vec3(u)), dot(fract(p), vec3(v)));
+    float sum = 0.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        vec2 part = max(min(at + R, vec2(x, y) + 1.0) - max(at - R, vec2(x, y)), 0.0) / (2.0 * R);
+        if ((x != 0 || y != 0) && (texelFetch(faceTex, ivec3(floor(p)) + u * x + v * y, 0).r & 63u) != 0u) sum += part.x * part.y;
+    }
+    return sum;
+}
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
 #ifdef VOXELRT_DLSS
@@ -85,6 +100,7 @@ void main() {
     vec3 light = texelFetch(colortex5, px, 0).rgb;
     float sunSeen = sunVisibility(px, n);
 #endif
+    if (depth > 0.56 && material.b < 0.9 && length(pos) < 60.0) light *= 1.0 - 0.8 * crowded(toVoxel(pos), n) * smoothstep(60.0, 45.0, length(pos)); // the volume ends at 64
     light += 0.004 + nightVision * 0.4;
     float ndl = max(dot(n, lightDir()), 0.0);
     bool leaf = isLeaf(material);
@@ -128,7 +144,7 @@ void main() {
         if (open > 0.01 && facing > 0.0 && !trace(toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), d / len, len - 8.0, ivec3(-1), depth < 0.56).hit) light += dyed(strike) * 3.2 * facing;
     }
     light += vec3(0.010, 0.045, 0.024) * auroraNow() * open * open * (0.6 + 0.4 * n.y);
-    light += emission * emission * LIGHT_STRENGTH * smoothstep(0.05, 0.6, lum(base));
+    light += emission * emission * LIGHT_STRENGTH * (isEyes(material) ? 2.0 : smoothstep(0.05, 0.6, lum(base))); // red eyes count as dark colours, but have to shine
     float dist = length(pos);
     vec3 color = base * light * (isMetal(material) ? 0.22 : 1.0); // metal has no colour of its own beside what it mirrors
     float a = (1.0 - material.a) * (1.0 - material.a);

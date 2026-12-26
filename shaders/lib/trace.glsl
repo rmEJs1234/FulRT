@@ -172,15 +172,18 @@ bool blockedToBody(vec3 o, vec3 d, float len) {
 }
 
 vec3 lightPlace(ivec3 cell, uint word) {
-    return vec3(cell) + (word >= BURNING ? vec3((word >> 16) & 255u, (word >> 8) & 255u, word & 255u) / 255.0 : vec3(0.5));
+    if (word < BURNING) return vec3(cell) + 0.5;
+    return vec3(cell) + ((word & AFLAME) != 0u ? vec3((word >> 16) & 255u, (word >> 8) & 255u, word & 255u) / 255.0 : vec3((word >> 19) & 31u, (word >> 14) & 31u, (word >> 9) & 31u) / 31.0);
 }
 float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     cell = ivec3(l & 255u, (l >> 8) & 127u, (l >> 15) & 255u);
     bool moves = (l & MOVES) != 0u;
     float level = lightLevel(l) / 15.0;
-    vec3 d = lightPlace(cell, moves ? texelFetch(voxelTex, cell, 0).r : 0u) - p;
+    uint word = moves ? texelFetch(voxelTex, cell, 0).r : 0u;
+    vec3 d = lightPlace(cell, word) - p;
     float d2 = dot(d, d);
     float reach = lightReach(l), window = max(1.0 - d2 / (reach * reach), 0.0);
+    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.06, 2.4, smoothstep(0.91, 0.985, -dot(d, unpackAim(texelFetch(uvSideTex, cell, 0).r)) / sqrt(d2 + 1e-4))); // eyes: a beam, and a little light beside it
     return max(dot(n, d) / sqrt(d2 + 1e-4), moves && d2 < 1.2 ? 0.25 : 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6) * flicker(l);
 }
 

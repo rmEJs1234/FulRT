@@ -29,8 +29,6 @@ in vec2 leafSpeed;
 uniform float damp; // see lib/weather.glsl
 #ifdef WATER
 #include "/lib/shore.glsl"
-#elif !defined FORWARD
-#include "/lib/relief.glsl"
 #endif
 #endif
 
@@ -101,9 +99,9 @@ void main() {
 #ifdef FORWARD
 #ifdef WATER
     if (blockId == 1) {
-        albedo = toLinear(color.rgb) * 0.25;
+        albedo = waterBody(color.rgb);
         // composite1 colours the water by its depth. Falling water has no depth to speak of, so it keeps some body here
-        c.a = n.y > 0.5 ? 0.04 : 0.45;
+        c.a = 0.04;
         if (abs(n.y) > 0.5) { // seen from below too
             vec2 w = playerPos.xz + cameraPosition.xz, s = surfSlope(w, shoreNear(playerPos));
             n = normalize(waterNormal(w, length(playerPos)) - vec3(s.x, 0.0, s.y)) * sign(n.y);
@@ -111,8 +109,11 @@ void main() {
         else { // ripples running down falling water
             vec3 w = playerPos + cameraPosition;
             bool x = abs(n.x) > abs(n.z);
-            vec2 m = vec2(x ? w.z : w.x, w.y * 0.5 + mod(frameTimeCounter, 1000.0) * 1.6) * 3.0, r = vec2(noise2(m), noise2(m + 37.0)) - 0.5;
-            n = normalize(n + (x ? vec3(0.0, r.y * 0.5, r.x) : vec3(r.x, r.y * 0.5, 0.0)) * 0.22 * smoothstep(40.0, 10.0, length(playerPos)));
+            float a = x ? w.z : w.x, here = fallingWater(a, w.y), side = (fallingWater(a + 0.03, w.y) - here) / 0.03, down = (fallingWater(a, w.y + 0.06) - here) / 0.06, near = smoothstep(48.0, 12.0, length(playerPos));
+            n = normalize(n - (x ? vec3(0.0, down, side) : vec3(side, down, 0.0)) * 0.16 * near);
+            float veil = smoothstep(0.50, 0.78, here); // the thicker strands carry air and look paler
+            albedo = mix(albedo, vec3(0.70), veil);
+            c.a = mix(0.03, 0.40, veil);
         }
     } else if (blockId == 2 || blockId == 3) { // rounded towards the edges of the block, and never perfectly flat in between
         vec2 q = (uv - tileMid) / max(tileHalf, vec2(1e-6)), rim = smoothstep(0.76, 1.0, abs(q));
@@ -132,7 +133,11 @@ void main() {
 #endif
     vec3 so = toVoxel(playerPos) + n * 0.02;
     float sunVis = hasSkylight && c.a > 0.05 && !trace(so, lightDir(), 1e9, ivec3(-1), false).hit ? 1.0 : 0.0;
-    vec3 light = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y : 1.0)
+    vec3 sky = skyRadiance(vec3(0.0, 1.0, 0.0));
+#ifdef WATER
+    if (blockId == 1) sky = mix(vec3(lum(sky)), sky, 0.35); // white strands of water look white in the shade too
+#endif
+    vec3 light = sky * (hasSkylight ? lm.y * lm.y : 1.0)
         + dyed(lightRadiance()) * max(dot(n, lightDir()), 0.0) * sunVis
         + vec3(1.0, 0.65, 0.35) * pow(lm.x, 4.0) * 1.5 + 0.02 + nightVision * 0.4;
     float dist = length(playerPos);
@@ -140,19 +145,15 @@ void main() {
 #elif !defined SKY && !defined COLOR_ONLY
 #ifdef TERRAIN
     vec2 at = uv;
-    vec3 wall = vec3(0.0);
-    float turn = ux.x * uy.y - ux.y * uy.x, eyeDist = length(playerPos), carved = smoothstep(26.0, 12.0, eyeDist);
-    if (carved > 0.0 && turn != 0.0 && (blockId < 2 || blockId == 5 || (blockId >= 24 && blockId <= 25)) && textureLod(gtexture, tileMid, 4.0).a > 0.99) { // not where a texture has holes
-        Relief r = relief(uv, tileMid, tileHalf, (px * uy.y - py * ux.y) / turn, (py * ux.x - px * uy.x) / turn, n, playerPos / eyeDist, lightDir(), carved);
-        at = (vec2(r.texel) + 0.5) / vec2(textureSize(gtexture, 0));
-        wall = r.wall;
-        if (blockId == 5 && abs(n.y) < 0.5) { // the side of a grass block has a raw green under its painted grass, looking in from the side must not uncover it
-            vec3 raw = texelFetch(gtexture, r.texel, 0).rgb;
-            if (raw.g > raw.r * 1.1) { r.texel = ivec2(uv * vec2(textureSize(gtexture, 0))); at = uv; wall = vec3(0.0); }
-        }
-        if (r.texel != ivec2(uv * vec2(textureSize(gtexture, 0)))) albedo = toLinear(color.rgb * textureGrad(gtexture, at, ux, uy).rgb);
-        albedo *= (1.0 - 0.30 * r.low * carved) * (hasSkylight ? mix(1.0, 0.5, (1.0 - r.lit) * carved * smoothstep(0.8, 0.95, lm.y) * (1.0 - skyRain)) : 1.0); // shortcut: darkens the colour, so shaded blocks have these small sun shadows too
+    vec3 grain = floor((playerPos + cameraPosition - n * 0.01) * 16.0) / 16.0; // the pixel of the texture, in the world
+    if (blockId == 29) { // what glows below the crust creeps along, one pixel at a time
+        vec2 size = vec2(textureSize(gtexture, 0)), texel = floor(uv * size), low = round((tileMid - tileHalf) * size), wide = max(round(tileHalf * 2.0 * size), vec2(1.0));
+        vec3 q = grain * 2.6 + frameTimeCounter * vec3(0.16, -0.22, 0.13);
+        texel += round((vec2(noise3(q), noise3(q + 31.0)) - 0.5) * 4.0);
+        at = (low + mod(texel - low, wide) + 0.5) / size;
+        albedo = toLinear(color.rgb * textureGrad(gtexture, at, ux, uy).rgb);
     }
+    float turn = ux.x * uy.y - ux.y * uy.x;
     float puddle = 0.0;
     if (damp > 0.02 && biome_precipitation == 1 && n.y > 0.9 && blockId != 10) {
         vec2 p = playerPos.xz + cameraPosition.xz;
@@ -183,6 +184,14 @@ void main() {
 #ifdef TERRAIN
     if (blockId == 24 || blockId == 25) glow = min(sqrt(oreSpeck(blockId, albedo) * (0.045 + 0.25 * emission) / max(smoothstep(0.05, 0.6, lum(albedo)), 0.03)), 1.0); // evened out against what deferred8 does with dark colours
 #endif
+#if defined TERRAIN && !defined FORWARD
+    if (blockId == 29 || blockId == 35) { // brighter and darker waves run through the cracks of magma, and slowly down crying obsidian
+        float t = frameTimeCounter, wave = blockId == 29 ? noise3(grain * 1.5 + t * vec3(0.30, -0.45, 0.25)) : noise3(grain * vec3(3.0, 1.2, 3.0) + vec3(0.0, t * 0.55, 0.0));
+        float lit = blockId == 29 ? smoothstep(0.20, 0.50, albedo.r) * mix(0.07, 0.55, smoothstep(0.25, 0.75, wave)) : smoothstep(0.10, 0.18, albedo.b) * mix(0.35, 1.0, smoothstep(0.30, 0.70, wave));
+        if (blockId == 35) { outColor.rgb = mix(albedo, albedo * vec3(2.0, 3.0, 1.1), lit); lit *= 1.8; } // tears, a warmer violet than the texture
+        glow = min(sqrt(lit * 0.55 / max(smoothstep(0.05, 0.6, lum(albedo)), 0.03)), 1.0);
+    }
+#endif
 #ifdef GLOW
     glow = 1.0;
 #endif
@@ -196,19 +205,18 @@ void main() {
 #if defined TERRAIN && !defined FORWARD
     if (puddle > 0.5) f0 = 0.04;
     else if (blockId == 2) f0 = GLASS_F0;
-    else if (blockId != 10 && (blockId < 40 || blockId > 44) && emission < 0.5) {
+    else if (blockId != 10 && (blockId < 40 || blockId > 44) && (emission < 0.5 || blockId == 35)) {
         bool shiny = blockId >= 30;
         if (shiny) {
         f0 = blockId < 33 ? 1.0 : blockId == 33 ? 0.04 : 0.06;
         // The texture stands in for the height of the surface: its bright parts are worn smooth, its dark lines are dents
         float mean = lum(toLinear(textureLod(gtexture, tileMid, 4.0).rgb * color.rgb));
-        rough = float[5](0.26, 0.34, 0.50, 0.36, 0.16)[blockId - 30] * mix(1.45, 0.85, smoothstep(0.5, 1.2, lum(albedo) / max(mean, 0.01)));
+        rough = float[6](0.26, 0.34, 0.50, 0.36, 0.16, 0.16)[blockId - 30] * mix(1.45, 0.85, smoothstep(0.5, 1.2, lum(albedo) / max(mean, 0.01)));
         }
         vec2 texel = 1.0 / vec2(textureSize(gtexture, 0)), lo = tileMid - tileHalf + texel * 0.5, hi = tileMid + tileHalf - texel * 0.5;
         vec2 slope = vec2(lum(textureLod(gtexture, clamp(at + vec2(texel.x, 0.0), lo, hi), 0.0).rgb) - lum(textureLod(gtexture, clamp(at - vec2(texel.x, 0.0), lo, hi), 0.0).rgb),
             lum(textureLod(gtexture, clamp(at + vec2(0.0, texel.y), lo, hi), 0.0).rgb) - lum(textureLod(gtexture, clamp(at - vec2(0.0, texel.y), lo, hi), 0.0).rgb));
-        if (wall != vec3(0.0)) n = normalize(n + wall * 0.75 * carved); // not all the way round: light rays start on the flat face, and what faces away from the only lamp would be black
-        else if (abs(turn) > 0.0) {
+        if (abs(turn) > 0.0) {
             vec3 t = normalize((px * uy.y - py * ux.y) * sign(turn)), b = normalize((py * ux.x - px * uy.x) * sign(turn));
             n = normalize(n - (t * slope.x + b * slope.y) * (shiny ? 0.45 : 0.9) * smoothstep(32.0, 8.0, length(playerPos)));
         }
@@ -217,7 +225,12 @@ void main() {
 #endif
     outNormal = vec4(encodeNormal(n), lm);
 #ifdef ENTITY
+#ifdef EYES
+    outColor.rgb *= albedo / max(max(albedo.r, albedo.g), max(albedo.b, 0.001)); // bright light fades to white, stronger colours stay
+    outMaterial = vec4(sqrt(c.a), 0.0, 1.0, 0.5); // see isEyes
+#else
     outMaterial = vec4(glow, f0, 1.0, 1.0); // b: moves on its own
+#endif
 #else
     outMaterial = vec4(glow, f0, 0.0, 1.0 - min(rough, 0.9));
 #ifdef TERRAIN

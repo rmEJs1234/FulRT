@@ -4,6 +4,13 @@ const vec3 WATER_TINT = vec3(0.247, 0.463, 0.894); // the game's default, used w
 
 bool isWater(vec4 material) { return abs(material.g - WATER_F0) < 0.006; }
 
+// Height of the strands in water that falls or flows down a side. They wander and part instead of running straight
+float fallingWater(float a, float y) {
+    float t = mod(frameTimeCounter, 1000.0);
+    a += (noise2(vec2(a * 0.9, y * 0.40 + t * 1.1)) - 0.5) * 0.8;
+    return noise2(vec2(a * 2.3, y * 0.45 + t * 1.5)) * 0.50 + noise2(vec2(a * 5.7 + 17.0, y * 0.80 + t * 2.3)) * 0.32 + noise2(vec2(a * 13.0 + 41.0, y * 1.7 + t * 3.9)) * 0.18;
+}
+
 // Looking down into water shows its ground, looking along it mostly what it mirrors
 bool seesGround(vec4 material, vec3 dir) { return isWater(material) && isEyeInWater == 0 && dir.y < -0.28; }
 
@@ -69,12 +76,17 @@ vec2 alongLight(vec3 world) {
     return world.xz - l.xz / l.y * world.y;
 }
 
-// Light lost per block: red goes first, then whatever the biome's water does not look like
-vec3 waterAbsorb(vec3 tint) { return vec3(0.058, 0.027, 0.029) + 0.05 * pow(1.0 - tint, vec3(2.0)); }
-// Colour of deep water. The game's tint is a paint colour, real water is much duller
-vec3 waterBody(vec3 tint) {
+// Water itself has no colour. Light lost per metre as measured in clear sea water: red within a few metres, green and blue
+// hardly, so a glass of it is clear and the deep sea is blue. The game's tint only says how much there is in the water:
+// peat and algae in swamps swallow the blue as well
+vec3 waterAbsorb(vec3 tint) {
     vec3 c = toLinear(tint);
-    return mix(vec3(lum(c)), c, 0.22) * vec3(0.16, 0.40, 0.36);
+    return vec3(0.220, 0.048, 0.036) + smoothstep(0.15, 0.90, c.r / max(c.b, 0.001)) * vec3(0.08, 0.10, 0.30) + vec3(0.0, 0.0, 0.05) * smoothstep(1.0, 1.8, c.g / max(c.b, 0.001));
+}
+// Share of the light that very deep water sends back: what gets scattered before it is swallowed
+vec3 waterBody(vec3 tint) {
+    const vec3 back = vec3(0.0036, 0.0045, 0.0052);
+    return 0.66 * back / (waterAbsorb(tint) + back); // twice as much as real, or the sea would be nearly black beside sunlit sand
 }
 vec3 waterScatter(vec3 tint, float skyLight) {
     float sun = lum(lightRadiance()), sky = lum(skyRadiance(vec3(0.0, 1.0, 0.0)));

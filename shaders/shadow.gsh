@@ -15,6 +15,7 @@ layout(r32ui) uniform uimage3D maskImg;
 layout(std430, binding = 0) buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
 layout(std430, binding = 2) writeonly buffer Triangles { uint tris[]; };
 layout(std430, binding = 3) writeonly buffer Nodes { uint nodes[]; };
+#include "/lib/stare.glsl"
 uniform sampler2D gtexture;
 uniform int renderStage;
 uniform int entityId;
@@ -78,6 +79,44 @@ void addHeat(vec3 v) {
     }
 }
 
+// A light that a body carries
+void addCarried(vec3 at, uint word, uint level, uint flame) {
+    ivec3 cell = ivec3(floor(at));
+    if (!inVolume(cell)) return;
+    uint prev = imageAtomicMax(voxelImg, cell, BURNING | (level << 24) | word);
+    imageStore(brickImg, cell >> 3, uvec4(1u));
+    if (((prev >> 30) & 1u) == 0u) {
+        uint slot = atomicAdd(lightCount, 1u);
+        if (slot < MAX_LIGHTS) lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | (level << 23) | MOVES | (flame << 28);
+    }
+}
+
+// Eyes are a layer of their own over the body, a texture with next to nothing in it. The side of the head with most of them becomes a light
+void addEyes() {
+    int filled = 0;
+    for (int i = 0; i < 64; i++) if (textureLod(gtexture, (vec2(i & 7, i >> 3) + 0.5) / 8.0, 0.0).a > 0.5) filled++;
+    if (filled > 6) return; // the body itself, the emptiest one has 13
+    vec2 lo = min(vUv[0], min(vUv[1], vUv[2])), hi = max(vUv[0], max(vUv[1], vUv[2]));
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 64; i++) {
+        vec4 s = textureLod(gtexture, mix(lo, hi, (vec2(i & 7, i >> 3) + 0.5) / 8.0), 0.0);
+        if (s.a > 0.5) sum += vec4(s.rgb, 1.0);
+    }
+    if (sum.a < 2.5) return;
+    vec3 a = vRest[1] - vRest[0], b = vRest[2] - vRest[1], c = vRest[0] - vRest[2];
+    float la = dot(a, a), lb = dot(b, b), lc = dot(c, c), most = max(la, max(lb, lc)); // both triangles of a side share its longest edge, so they agree on the middle
+    vec3 at = toVoxel((most == la ? vRest[0] + vRest[1] : most == lb ? vRest[1] + vRest[2] : vRest[2] + vRest[0]) * 0.5);
+    uvec3 place = uvec3(fract(at) * 31.0 + 0.5), dye = uvec3(sum.rgb / max(sum.r, max(sum.g, sum.b)) * 7.0 + 0.5);
+    uint tone = (dye.r << 6) | (dye.g << 3) | dye.b;
+    vec3 way = normalize(normalize(cross(a, b)) - vec3(0.0, 0.16, 0.0)); // a little down, or the beam would hardly touch the ground
+    addCarried(at, (place.x << 19) | (place.y << 14) | (place.z << 9) | tone, 14u, 0u);
+    if (inVolume(ivec3(floor(at)))) imageAtomicMax(uvSideImg, ivec3(floor(at)), AIMED | packAim(way));
+    if ((gl_PrimitiveIDIn & 1) == 0 && dot(fromVoxel(at), fromVoxel(at)) < 64.0 * 64.0) { // once for both triangles
+        uint slot = atomicAdd(stareCount, 1u);
+        if (slot < MAX_STARES) stares[slot] = Stare(vec4(fromVoxel(at), BEAM), vec4(way, float(tone)));
+    }
+}
+
 uint packWord(vec3 c) {
     uvec3 q = uvec3(clamp(c, 0.0, 1.0) * 255.0 + 0.5);
     return (q.r << 16) | (q.g << 8) | q.b;
@@ -108,18 +147,11 @@ void main() {
         float la = length(a), lb = length(b), lc = length(c), most = max(la, max(lb, lc)), least = min(la, min(lb, lc)), high = la + lb + lc - most - least;
         if (least < high * 0.68) return;
         vec3 at = toVoxel((most == la ? vRest[0] + vRest[1] : most == lb ? vRest[1] + vRest[2] : vRest[2] + vRest[0]) * 0.5 + vec3(0.0, high * 0.25, 0.0));
-        ivec3 cell = ivec3(floor(at));
-        if (!inVolume(cell)) return;
-        const uint LEVEL = 14u;
         addHeat(at);
-        uint prev = imageAtomicMax(voxelImg, cell, BURNING | (LEVEL << 24) | packWord(fract(at)));
-        imageStore(brickImg, cell >> 3, uvec4(1u));
-        if (((prev >> 30) & 1u) == 0u) {
-            uint slot = atomicAdd(lightCount, 1u);
-            if (slot < MAX_LIGHTS) lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | (LEVEL << 23) | MOVES | (flameNow(0.0) << 28);
-        }
+        addCarried(at, AFLAME | packWord(fract(at)), 14u, flameNow(0.0));
         return;
     }
+    if (!terrain && entityId == 51) addEyes();
     if (!terrain) {
         // Every mob has its own texture, so its colour is baked per triangle
         vec2 mid = (vUv[0] + vUv[1] + vUv[2]) / 3.0;
@@ -140,6 +172,7 @@ void main() {
     float level = lava ? 15.0 : vMidBlock[0].w;
     bool ore = (id == 24 || id == 25) && dot(vRest[0], vRest[0]) < 48.0 * 48.0; // further away their little light is out of sight and only fills the list
     if (ore) level = max(level, ORE_LEVEL);
+    if (id == 29) level = 8.0; // the game gives magma hardly any light
     ivec3 cell = ivec3(floor(toVoxel(vRest[0] + vMidBlock[0].xyz)));
 
     // A triangle whose corners are all block corners is half of a full block face
@@ -169,6 +202,8 @@ void main() {
     if (level > 0.5) {
         if (lava) col = vec3(1.0, 0.55, 0.20);
         else if (id == 20 || id == 26 || id == 27) col = vec3(1.0, 0.72, 0.42);
+        else if (id == 29) col = vec3(1.0, 0.55, 0.25);
+        else if (id == 35) col = vec3(0.68, 0.22, 1.0);
         else if (id == 21 || id == 28) col = vec3(0.35, 0.85, 1.0);
         else if (id == 22) col = vec3(1.0, 0.22, 0.12);
         else if (id == 23) col = vec3(0.50, 1.0, 0.55);
@@ -186,7 +221,7 @@ void main() {
         }
     }
     bool listed = level > 0.5 && !lava, flame = id == 20 || id == 21 || id == 23 || id == 27 || id == 28;
-    if (level > 0.5 && (id == 27 || id == 28 || (lava && n.y > 0.5))) addHeat(vec3(cell) + 0.5);
+    if (level > 0.5 && (id == 27 || id == 28 || ((lava || id == 29) && n.y > 0.5))) addHeat(vec3(cell) + 0.5);
     uint word = (listed ? 1u << 30 : 0u) | (lava ? 1u << 29 : 0u) | (n.y > 0.9 ? 1u << 28 : 0u)
         | (uint(level + 0.5) << 24) | packWord(col);
 

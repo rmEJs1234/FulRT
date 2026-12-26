@@ -25,29 +25,3 @@ vec2 surfSlope(vec2 w, vec4 shore) {
     float time = surfTime(w), x = (shore.z - surfFront(time)) / 0.40;
     return shore.xy * x * exp(-x * x) * 0.38 * smoothstep(0.0, 0.3, time) * shore.w;
 }
-// Bubbles of many sizes: 1 on the walls between them, falling to 0 inside
-float bubbles(vec2 p) {
-    ivec2 i = ivec2(floor(p));
-    float a = 9.0, b = 9.0;
-    for (int k = 0; k < 9; k++) {
-        ivec2 c = i + ivec2(k % 3, k / 3) - 1;
-        float h = hashCell(ivec3(c, 3)), l = length(vec2(c) + vec2(h, fract(h * 97.0)) - p) - 0.25 * fract(h * 7.0);
-        if (l < a) { b = a; a = l; }
-        else b = min(b, l);
-    }
-    return 1.0 - min((b - a) * 2.0, 1.0);
-}
-// 0-1, w in world blocks
-float foam(vec2 w, vec4 shore) {
-    if (shore.w <= 0.0 || shore.z > SURF + 1.0) return 0.0;
-    float time = surfTime(w), front = surfFront(time), d = shore.z + (noise2(w * 1.4) - 0.5) * 0.5, grown = smoothstep(0.0, 0.35, time), t = frameTimeCounter;
-    float crest = smoothstep(0.30, 0.0, abs(d - front)) * grown;
-    float trail = smoothstep(front, front + 0.15, d) * smoothstep(front + 1.3, front, d) * grown;
-    float edge = smoothstep(0.45 + 0.35 * smoothstep(0.55, 0.80, time) * smoothstep(1.0, 0.80, time), 0.0, d);
-    float much = max(max(crest * 0.95, trail * 0.55), edge * 0.8);
-    if (much < 0.02) return 0.0;
-    // thick foam is closed, thinner foam has round holes in it, the last of it is only flecks
-    vec2 q = w + (vec2(noise2(w * 2.1 + t * 0.09), noise2(w * 2.1 + 40.0 - t * 0.08)) - 0.5) * 0.5;
-    float cover = 0.45 * bubbles(q * 5.0) + 0.25 * bubbles(q * 11.0 + 11.0) + 0.30 * noise2(q * 4.0) + 0.25 * (noise2(w * 1.3 - t * 0.05) - 0.5);
-    return smoothstep(1.0 - much, 1.35 - much, cover + 0.12) * min(much * 1.6, 1.0) * shore.w;
-}

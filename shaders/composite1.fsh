@@ -6,9 +6,9 @@
 #include "/lib/room.glsl"
 #include "/lib/mist.glsl"
 #include "/lib/weather.glsl"
+#include "/lib/stare.glsl"
 #define NO_TINT
 #include "/lib/trace.glsl"
-#include "/lib/shore.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
@@ -77,12 +77,17 @@ vec3 withCaustics(vec3 color, vec3 pos, ivec2 px) {
     float sun = clamp(texelFetch(colortex6, min(px / RT_STRIDE, textureSize(colortex6, 0) - 1), 0).a - 1.0, 0.0, 1.0);
     return hasSkylight ? color * mix(1.0, caustic(alongLight(pos + cameraPosition)), sun * smoothstep(0.0, 0.1, lightDir().y) * 0.85) : color;
 }
+// How much water there is up to what is behind it. Only water that falls or flows shows a side, and that is a block thick. Water with the sky behind it hangs in the air
+float waterDepth(vec3 pos, vec3 n, vec3 ground, bool sky) {
+    float dist = length(pos), thick = sky ? (dist < far * 0.6 ? 1.0 : 40.0) : length(ground - pos);
+    return abs(n.y) < 0.5 ? min(thick, 1.0 / max(abs(dot(n, pos)) / dist, 0.4)) : thick;
+}
 // What is behind a water surface: bent by the waves, coloured by how much water there is
 vec3 throughWater(ivec2 px, vec3 pos, vec3 n, vec4 material, float skyLight) {
     vec2 size = vec2(viewWidth, viewHeight);
     float near = texelFetch(depthtex0, px, 0).r, depth = texelFetch(depthtex1, px, 0).r;
     bool below = isEyeInWater == 1;
-    float thick = depth >= 1.0 ? 40.0 : length(playerPos(px, depth) - pos);
+    float thick = waterDepth(pos, n, playerPos(px, depth), depth >= 1.0);
     vec3 flat_ = abs(n.y) > 0.5 ? vec3(0.0, n.y, 0.0) : abs(n.x) > abs(n.z) ? vec3(n.x, 0.0, 0.0) : vec3(0.0, 0.0, n.z);
     vec2 bend = (mat3(gbufferModelView) * (n - flat_)).xy * thick / (thick + 3.0) * (below ? 0.9 : 0.24) / (1.0 + length(pos) * 0.08);
     ivec2 q = px;
@@ -100,8 +105,8 @@ vec3 throughWater(ivec2 px, vec3 pos, vec3 n, vec4 material, float skyLight) {
     vec3 color = texelFetch(colortex0, q, 0).rgb;
     if (below) return color;
     vec3 ground = playerPos(q, bent), tint = material.rab, absorb = waterAbsorb(tint);
-    thick = bent >= 1.0 ? 40.0 : length(ground - pos);
-    if (bent < 1.0) color = mix(color, withCaustics(color, ground, q), smoothstep(0.0, 2.5, thick) * 0.8) * exp(-absorb * max(pos.y - ground.y, 0.0));
+    thick = waterDepth(pos, n, ground, bent >= 1.0);
+    if (bent < 1.0) color = mix(color, withCaustics(color, ground, q), smoothstep(0.0, 2.5, thick) * 0.8) * exp(-absorb * min(max(pos.y - ground.y, 0.0), thick));
     return color * exp(-absorb * thick) + 0.7 * waterScatter(tint, skyLight * skyLight * mix(0.4, 1.0, cloudShadow(pos))) * (1.0 - exp(-absorb * thick * 1.5));
 }
 
@@ -124,16 +129,6 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist) {
     return (sum.a > 0.0 ? sum.rgb / sum.a : texelFetch(colortex0, px, 0).rgb) * exp(-0.46 / max(abs(dot(side, pos)) / dist, 0.35)); // more glass to pass at an angle
 }
 
-// How much of the sky a spot on the water really sees. The game's skylight hardly drops under trees
-float skyAbove(vec3 pos) {
-    float seen = 0.0;
-    for (int i = 0; i < 5; i++) {
-        vec3 d = i == 0 ? vec3(0.0, 1.0, 0.0) : normalize(vec3(i < 3 ? float(i * 2 - 3) : 0.35, 1.1, i < 3 ? -0.35 : float(i * 2 - 7)));
-        if (!trace(toVoxel(pos + vec3(0.0, 0.02, 0.0)), d, 1e9, ivec3(-1), true).hit) seen += 0.2;
-    }
-    return seen;
-}
-
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
 #ifdef VOXELRT_DLSS
@@ -148,16 +143,8 @@ void main() {
     vec3 pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz, n = decodeNormal(g.xy);
     float f0 = material.g;
     bool water = depth < 1.0 && isWater(material);
-    float foamy = 0.0;
     if (water) {
         color = throughWater(px, pos, n, material, g.w);
-        if (isEyeInWater == 0 && n.y > 0.5) {
-            vec3 w = pos + cameraPosition;
-            foamy = foam(w.xz, shoreNear(pos)) * mix(0.35, 0.9, smoothstep(4.0, 1.0, abs(w.y - 63.0))); // the sea has waves, lakes elsewhere hardly any
-            float sun = foamy > 0.01 && !trace(toVoxel(pos + vec3(0.0, 0.02, 0.0)), lightDir(), 1e9, ivec3(-1), false).hit ? 1.0 : 0.0; // only the few pixels with foam need this ray
-            vec3 sky = skyRadiance(vec3(0.0, 1.0, 0.0));
-            color = mix(color, 0.85 * (mix(vec3(lum(sky)), sky, 0.35) * g.w * g.w * 1.3 * (foamy > 0.01 ? mix(0.12, 1.0, skyAbove(pos)) : 1.0) + lightRadiance() * max(lightDir().y, 0.0) * sun * cloudShadow(pos) + vec3(1.0, 0.65, 0.35) * pow(g.z, 4.0) * 1.5 + 0.01), foamy);
-        }
         if (cameraPosition.y > CLOUD_LOW) { // the water was drawn over clouds that are in front of it
             vec4 cloud = readLow(colortex10, depthtex1, px, texelFetch(depthtex1, px, 0).r, 1, false);
             color = color * cloud.a + cloud.rgb;
@@ -175,7 +162,7 @@ void main() {
 #endif
         float facing = min(abs(dot(n, pos / dist)), 1.0);
         vec3 fresnel = water ? vec3(waterFresnel(facing, isEyeInWater == 1)) : specularOf(material, texelFetch(ALBEDO, px, 0).rgb, facing);
-        fresnel *= (1.0 - smoothstep(0.65, 1.0, dist / far)) * (1.0 - foamy);
+        fresnel *= (1.0 - smoothstep(0.65, 1.0, dist / far));
         color = color * (!water && isMetal(material) ? vec3(1.0) : 1.0 - fresnel) + outHistory.rgb * fresnel;
     }
 #endif
@@ -203,6 +190,7 @@ void main() {
     if (isEyeInWater == 0) color += readLow(colortex11, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true).r * lightRadiance() * mix(vec3(1.0), vec3(1.02, 0.99, 0.96), closedIn);
     else color += readLow(colortex11, depthtex0, px, depth, 1, false).rgb;
 #endif
+    if (isEyeInWater == 0) color += stareLight(pos / dist, depth >= 1.0 ? 1e9 : dist);
     if (isEyeInWater == 2) color = mix(vec3(1.2, 0.25, 0.03), color, exp(-dist * 1.5));
     if (isEyeInWater == 3) color = mix(vec3(0.6, 0.75, 0.9), color, exp(-dist * 1.5));
     color *= mix(1.0, exp(-dist * 0.35), max(blindness, darknessFactor));

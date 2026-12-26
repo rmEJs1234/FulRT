@@ -71,6 +71,8 @@ const float LEAF_SPEED = 0.04;
 vec3 leafMovement(vec4 material) {
     return isLeaf(material) ? vec3(floor(material.r * 255.0 + 0.5) - 128.0, 0.0, floor(material.a * 255.0 + 0.5) - 128.0) / 127.0 * LEAF_SPEED : vec3(0.0);
 }
+// Eyes that shine and other glowing layers on mobs
+bool isEyes(vec4 material) { return material.g == 0.0 && material.b > 0.9 && abs(material.a - 0.5) < 0.01; }
 bool isMetal(vec4 material) { return material.g > 0.5; }
 const float GLASS_F0 = 0.05; // only marks glass, see specularOf
 bool isGlass(vec4 material) { return abs(material.g - GLASS_F0) < 0.003; }
@@ -83,7 +85,7 @@ vec3 specularOf(vec4 material, vec3 albedo, float facing) {
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
 
-const float ORE_LEVEL = 4.0; // block light an ore gives off
+const float ORE_LEVEL = 3.0; // block light an ore gives off
 // The mineral in an ore texture: coloured in grey stone, bright in netherrack
 float oreSpeck(int id, vec3 albedo) {
     float most = max(albedo.r, max(albedo.g, albedo.b)), least = min(albedo.r, min(albedo.g, albedo.b));
@@ -99,9 +101,10 @@ vec3 voxelColor(uint v) {
     return toLinear(vec3((v >> 16) & 255u, (v >> 8) & 255u, v & 255u) / 255.0);
 }
 
+const uint AFLAME = 1u << 28; // in the voxel word of a light that a body carries: fire, its place in 24 bits. Without: eyes, their place in 15 bits and colour in 9
 // Colour of the light a lamp gives off. Yellow lamps shine orange, their textures are paler than fire
 vec3 lampColor(uint v) {
-    if (v >= 3u << 30) return vec3(1.30, 0.42, 0.12); // someone on fire
+    if (v >= 3u << 30) return (v & AFLAME) != 0u ? vec3(1.30, 0.42, 0.12) : toLinear(vec3((v >> 6) & 7u, (v >> 3) & 7u, v & 7u) / 7.0); // someone on fire, or eyes
     vec3 c = voxelColor(v);
     return c * mix(vec3(1.0), vec3(1.30, 0.82, 0.62), clamp((c.r - c.b) / max(c.r, 0.01), 0.0, 1.0));
 }
@@ -215,6 +218,11 @@ const uint MOVES = 1u << 27;
 const uint BURNING = 3u << 30; // its voxel word, no block has both bits and a level
 float lightLevel(uint l) { return float((l >> 23) & 15u); }
 float lightReach(uint l) { return LIGHT_RANGE * min(lightLevel(l) / 14.0, 1.0); }
+
+// Eyes shine in one direction, kept where a full block has the texture of its sides. No texture has this bit
+const uint AIMED = 1u << 30;
+uint packAim(vec3 d) { uvec2 q = uvec2(encodeNormal(d) * 32767.0 + 0.5); return (q.x << 15) | q.y; }
+vec3 unpackAim(uint v) { return decodeNormal(vec2((v >> 15) & 32767u, v & 32767u) / 32767.0); }
 
 float flicker(uint l) { return 1.0 - 0.14 * float(l >> 28) / 15.0; }
 

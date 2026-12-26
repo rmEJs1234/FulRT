@@ -4,6 +4,7 @@
 #include "/lib/common.glsl"
 #define NO_TINT
 #include "/lib/trace.glsl"
+#include "/lib/stare.glsl"
 layout(local_size_x = 64) in;
 const ivec3 workGroups = ivec3(1, 1, 1);
 layout(std430, binding = 0) buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
@@ -12,6 +13,11 @@ shared uint blocked;
 void main() {
     if (gl_LocalInvocationIndex == 0u) blocked = 0u;
     memoryBarrierShared(); barrier();
+    uint s = gl_LocalInvocationIndex;
+    if (s < min(stareCount, MAX_STARES)) {
+        Hit wall = trace(toVoxel(stares[s].place.xyz), stares[s].way.xyz, BEAM, ivec3(-1), true);
+        stares[s].place.w = wall.hit ? distance(wall.pos, toVoxel(stares[s].place.xyz)) : BEAM;
+    }
     float i = float(gl_LocalInvocationIndex) + 0.5, y = mix(0.35, 1.0, i / 64.0), a = i * 2.3999632;
     vec3 d = vec3(vec2(cos(a), sin(a)) * sqrt(1.0 - y * y), y), o = toVoxel(vec3(0.0));
     d = d.xzy;

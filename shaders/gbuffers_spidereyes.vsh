@@ -1,3 +1,4 @@
 #version 430 compatibility
-#define GLOW
+#define ENTITY
+#define EYES
 #include "/lib/gbuffer.vsh"
