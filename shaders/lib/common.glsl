@@ -12,6 +12,8 @@
 #define MORNING_FOG 1.0 // [0.0 0.5 1.0 1.5 2.0]
 #define WIND 1.0 // [0.0 0.5 1.0 1.5 2.0]
 #define MOTION_BLUR 0.5 // [0.0 0.25 0.5 0.75 1.0]
+#define COLOR_GRADE 1.0 // [0.0 0.25 0.5 0.75 1.0]
+#define CAMERA 0.5 // [0.0 0.25 0.5 0.75 1.0]
 #define SHARPNESS 0.5 // [0.0 0.25 0.5 0.75 1.0]
 #define BLOOM 0.18 // [0.0 0.04 0.08 0.12 0.18 0.26]
 
@@ -197,8 +199,13 @@ vec3 skyFill(vec3 d) {
     return mix(vec3(lum(c)), c, 0.66 + 0.34 * skyRain) * (1.1 + 0.35 * skyRain) * mix(vec3(1.0), vec3(2.9, 2.3, 1.7), low);
 }
 
+// The air itself turns distant things pale and blue, and hides where the world ends. Not from inside a cave, there it would glow
+float fogAmount(float dist) {
+    float x = dist / far, air = isEyeInWater == 0 ? 0.25 * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0) : 0.0;
+    return 1.0 - exp(-air * x * x) * (1.0 - smoothstep(0.65, 1.0, x));
+}
 vec3 applyFog(vec3 c, vec3 dir, float dist) {
-    return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)) * (1.0 - 0.45 * skyRain), smoothstep(0.65, 1.0, dist / far));
+    return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)) * (1.0 - 0.45 * skyRain), fogAmount(dist));
 }
 
 // Torches reach as far as LIGHT_RANGE, dim lights like glow lichen less

@@ -102,9 +102,9 @@ void main() {
     if (held > 0) { // shortcut: with a light in each hand only the brighter one shines, trace both if that is ever missed
         vec3 d = handLight(second == isRightHanded) - pos;
         float d2 = dot(d, d), level = float(held) / 15.0, window = max(1.0 - d2 / (LIGHT_RANGE * LIGHT_RANGE), 0.0), facing = dot(n, d) / sqrt(d2 + 1e-4);
-        if (window > 0.0 && (facing > 0.0 || depth < 0.56)) {
+        if (window > 0.0 && (facing > -0.3 || depth < 0.56)) {
             vec3 lamp = (item == 21 ? vec3(0.11, 0.55, 0.62) : item == 22 ? vec3(1.30, 0.03, 0.01) : item == 23 ? vec3(0.22, 1.0, 0.27) : vec3(1.30, 0.42, 0.12))
-                * (depth < 0.56 ? 0.05 : facing * 0.7 + 0.3) * level * level * (item == 20 || item == 21 || item == 23 ? flicker(flameNow(0.0) << 28) : 1.0) * window * window * LIGHT_STRENGTH / (d2 + 1.5)
+                * (depth < 0.56 ? 0.05 : max(facing, 0.0) * 0.7 + 0.3) * level * level * (item == 20 || item == 21 || item == 23 ? flicker(flameNow(0.0) << 28) : 1.0) * window * window * LIGHT_STRENGTH / (d2 + 1.5)
                 * mix(0.25, 1.0, smoothstep(0.2, 1.4, d2)); // eyes would get used to what is right beside the flame
             if (depth < 0.56) light += lamp; // the hand itself
             else {
@@ -137,5 +137,7 @@ void main() {
         float nh = max(dot(n, h), 0.0), lh = max(dot(lightDir(), h), 0.0), d = nh * nh * (a * a - 1.0) + 1.0;
         color += min(lightRadiance() * ndl * sunSeen * cloudShadow(pos) * specularOf(material, base, lh) * a * a / (d * d) / (4.0 * max(lh * lh, 0.1) * (a + 0.5)), vec3(8.0));
     }
-    outColor = vec4(applyFog(color, pos / dist, dist) * cloud.a + cloud.rgb, 1.0);
+    vec3 dir = pos / dist;
+    if (fadesIntoSky(dir, dist)) outColor = vec4(mix(color, skyView(dir, 40.0) * cloud.a + cloud.rgb + flashInClouds(dir) * (1.0 - cloud.a), fogAmount(dist)), 1.0);
+    else outColor = vec4(applyFog(color, dir, dist) * cloud.a + cloud.rgb, 1.0);
 }

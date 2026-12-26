@@ -12,6 +12,7 @@ void main() {
     float depth = texelFetch(depthtex0, px, 0).r;
     vec3 eye = viewFromDepth((vec2(px) + 0.5) / vec2(viewWidth, viewHeight), depth);
     vec3 dir = mat3(gbufferModelViewInverse) * normalize(eye);
-    outCloud = marchClouds(dir, depth >= 1.0 ? 1e9 : length(eye), dither(gl_FragCoord.xy), 28);
-    if (depth >= 1.0) outCloud.rgb += aurora(dir, dither(gl_FragCoord.xy + 17.0), 14) * outCloud.a;
+    bool sky = depth >= 1.0 || fadesIntoSky(dir, length(eye));
+    outCloud = marchClouds(dir, sky ? 1e9 : length(eye), dither(gl_FragCoord.xy), 28);
+    if (sky) outCloud.rgb += aurora(dir, dither(gl_FragCoord.xy + 17.0), 14) * outCloud.a;
 }

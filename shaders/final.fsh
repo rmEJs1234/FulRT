@@ -8,6 +8,7 @@
 #include "/lib/stars.glsl"
 #include "/lib/mist.glsl"
 #include "/lib/weather.glsl"
+uniform sampler3D lutTex;
 uniform sampler3D heatTex;
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
@@ -16,6 +17,7 @@ uniform sampler2D colortex0;
 uniform sampler2D colortex2;
 uniform vec3 relativeEyePosition; // player to camera, not zero in third person
 in vec2 uv;
+#include "/lib/lens.glsl"
 const bool colortex0MipmapEnabled = true;
 layout(location = 0) out vec4 outColor;
 
@@ -82,6 +84,17 @@ float rainStreaks(vec3 dir, float dist) {
         left *= 1.0 - smoothstep(0.42, 0.95, line) * (0.08 + 0.34 * rainGust(w.xz)) * rainStrength * (0.75 + 0.25 * thunderStrength) * smoothstep(1.0, 1.15, dist / t);
     }
     return (1.0 - left) * smoothstep(0.10, 0.25, flatness);
+}
+
+// Eyes see detail in the shade and in bright sand at once, a film does not: shaded areas come closer to the average of
+// the picture while the contrast within them stays. An edge between light and dark counts for itself, or it would get a halo
+float localExposure(vec3 c, vec2 p, bool sky) {
+    if (!(eyes.a > 0.0 && eyes.a < 1e4) || isEyeInWater != 0) return 1.0;
+    float l = max(lum(c), 1e-4), around = max(lum(blurred(p, floor(log2(viewHeight / 1080.0) + 5.5))), 1e-4), step_ = log2(l / around);
+    float base = around * exp2(step_ * smoothstep(0.7, 2.5, abs(step_)));
+    float even = clamp(pow(base / (eyes.a + 0.002), -0.20 * (1.0 - 0.3 * closedIn)), 1.0, 1.5);
+    if (!sky) even *= exp2(clamp(step_ - log2(base / around), -0.6, 0.6) * 0.9 * smoothstep(0.5, 1.6, base)); // the film curve is flat up there, so the texture of bright sand needs more contrast to survive. Not the sky, the sun would get a dark ring
+    return even * mix(clamp(pow(0.55 / eyes.a, 0.5), 0.72, 1.0), 1.0, closedIn); // snow and deserts would blind
 }
 
 // Average colour and brightness of the picture, slowly following it
@@ -193,6 +206,7 @@ void main() {
     if (SHARPNESS > 0.0 && !wet && !hazy) c = sharpened(ivec2(gl_FragCoord.xy), c);
 #endif
     if (MOTION_BLUR > 0.0 && !wet) c = motionBlur(c);
+    if (CAMERA > 0.0 && !wet) c = cornerColours(depthOfField(c), p);
     if (BLOOM > 0.0) {
     float start = log2(viewHeight / 1080.0) + 2.0; // the same size on every screen
     vec3 glow = vec3(0.0);
@@ -222,16 +236,18 @@ void main() {
         c = mix(c, lens, rainStreaks(dir, dist) * 0.32);
     }
     // In rooms and caves eyes get used to the light there: how much of it, and partly its colour
-    if (ivec2(gl_FragCoord.xy) == ivec2(0)) lookAround();
-    c = max(c, vec3(0.0)) * EXPOSURE * 0.62;
+    if (ivec2(gl_FragCoord.xy) == ivec2(0)) { lookAround(); measureLens(); }
+    c = max(c, vec3(0.0));
+    if (CAMERA > 0.0) c = (c + lensFlare(uv)) * cornerShade(uv);
+    c *= localExposure(c, p, texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r >= 1.0) * EXPOSURE * 0.62;
     if (hasSkylight && isEyeInWater == 0 && closedIn > 0.0 && eyes.a > 0.0) {
-        c *= mix(1.0, clamp(0.16 / eyes.a, 0.4, 8.0), closedIn);
+        c *= mix(1.0, clamp(0.20 / eyes.a, 0.4, 10.0), closedIn);
         vec3 tint = pow(clamp(lum(eyes.rgb) / max(eyes.rgb, vec3(1e-4)), 0.4, 3.0), vec3(0.35));
         c *= mix(vec3(1.0), tint, closedIn * (1.0 - smoothstep(0.25, 1.0, lum(c)))); // what is nearly white already would turn blue
     }
     c = clamp(c * (2.51 * c + 0.09) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); // ACES fit with lifted shadows
     c = pow(c, vec3(1.0 / 2.2));
-    c = clamp(mix(vec3(lum(c)), c, 1.10 - 0.36 * skyRain), 0.0, 1.0);
+    c = textureLod(lutTex, c * (31.0 / 32.0) + 0.5 / 32.0, 0.0).rgb;
     initRng(ivec2(gl_FragCoord.xy));
     outColor = vec4(c + (rand() - 0.5) / 255.0, 1.0);
 }

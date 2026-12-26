@@ -4,6 +4,7 @@
 #include "/lib/trace.glsl"
 #include "/lib/sky.glsl"
 #include "/lib/memory.glsl"
+#include "/lib/room.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex1;
 uniform sampler2D colortex2;
@@ -52,6 +53,11 @@ vec3 laterBounces(vec3 o, vec3 n, float skyVis, vec3 seen) {
         through *= albedo;
         o = h.pos;
         n = h.normal;
+        int slot = h.texel.x >= 0 ? recall(o, n, skyVis > 0.5) : -1;
+        if (slot >= 0 && memory[slot].count >= TRUSTED) { // what is remembered came over all bounces before it, so light goes on for ever
+            vec4 light = vec4(unpackHalf2x16(memory[slot].rg), unpackHalf2x16(memory[slot].bs));
+            return total + through * (lightRadiance() * light.a * skyVis * BOUNCE_LIGHT * sunTint(albedo) + light.rgb);
+        }
         total += through * ((skyVis > 0.0 ? sampleSun(o, n) * skyVis * BOUNCE_LIGHT * sunTint(albedo) : vec3(0.0)) + sampleLights(o, n, 12u));
     }
     return total;
@@ -63,8 +69,14 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
     vec3 through = tint;
     if (!h.hit) return min(total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis, vec3(12.0));
     if (isLava(h.data)) return min(total + through * emittedLight(h.data), vec3(12.0));
-    // Corners in the open are not as dark as two bounces make them
-    if (open > 0.0) total += through * skyFill(vec3(dir.x, abs(dir.y), dir.z)) * 0.75 * open * open * smoothstep(6.0, 0.0, length(h.pos - o));
+    // Corners in the open are not as dark as two bounces make them. In a room with a hole in the roof the skylight level is
+    // high as well, so a ray has to find the sky from there, or every edge of the room glows. Outside, full skylight is proof enough
+    float fill = 0.75 * open * open * smoothstep(6.0, 0.0, length(h.pos - o));
+    if (fill > 0.01) {
+        vec3 glass = tint; // trace() sets it again
+        bool sky = (closedIn <= 0.0 && open > 0.97) || !trace(h.pos, normalize(h.normal + vec3(0.0, 1.2, 0.0) + randomSphere() * 0.9), 48.0, ivec3(-1), true).hit;
+        total += glass * skyFill(vec3(dir.x, abs(dir.y), dir.z)) * fill * (sky ? 1.0 : 0.35 * (1.0 - closedIn));
+    }
     vec3 albedo = hitAlbedo(h), radiance = lightRadiance();
     through *= albedo;
     vec4 light; // rgb from everywhere else, a = share of the sun

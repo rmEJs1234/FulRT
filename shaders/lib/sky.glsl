@@ -133,6 +133,27 @@ vec4 moonView(vec3 d) {
     return dot(d, m) < 0.0 ? vec4(0.0) : moonDisc(vec2(dot(d, cross(SKY_AXIS, m)), -dot(d, SKY_AXIS)) / MOON_SIZE, float(moonPhase) * 0.7853982);
 }
 
+// Land this far away fades into what is behind it, clouds included, or it would stand in front of them like cut out paper
+bool fadesIntoSky(vec3 dir, float dist) { return dist > far * 0.6 && dir.y > 0.0 && max(dir.y * dist, 0.0) + cameraPosition.y < CLOUD_LOW; }
+
+// Thin ice clouds high above the others, combed out by the wind. a = how much of the sky they cover
+vec4 cirrus(vec3 d) {
+#ifdef CLOUDS
+    if (d.y < 0.05 || skyRain > 0.99) return vec4(0.0);
+    vec2 q = (cameraPosition.xz + d.xz / (d.y + 0.06) * 1500.0 + cloudTime() * CLOUD_WIND * 2.0) * 0.001;
+    float where = smoothstep(0.42, 0.78, noise2(q * 0.55 + 31.0) * 0.65 + noise2(q * 1.3 + 7.0) * 0.35);
+    if (where <= 0.0) return vec4(0.0);
+    q += (vec2(noise2(q * 1.1), noise2(q * 1.1 + 19.0)) - 0.5) * 0.35;
+    q = vec2(dot(q, vec2(0.90, 0.44)), dot(q, vec2(-0.44, 0.90))); // along the strands and across them
+    float strands = noise2(q * vec2(1.3, 3.1)) * 0.40 + noise2(q * vec2(2.9, 9.0) + 3.0) * 0.27 + noise2(q * vec2(6.0, 24.0) + 9.0) * 0.19 + noise2(q * vec2(13.0, 58.0) + 5.0) * 0.14;
+    float sun = sunDir().y, high = smoothstep(0.05, 0.40, abs(sun));
+    vec3 light = lightRadiance() * mix(vec3(0.62, 0.27, 0.25), vec3(0.42), high) * (0.8 + 0.35 * min(phase(dot(d, lightDir()), 0.6), 3.0)) + skyRadiance(vec3(0.0, 1.0, 0.0)) * 0.35;
+    return vec4(light, where * smoothstep(0.28, 0.85, strands) * 0.60 * smoothstep(0.05, 0.25, d.y) * (1.0 - skyRain));
+#else
+    return vec4(0.0);
+#endif
+}
+
 // Everything behind the clouds
 vec3 skyView(vec3 d, float sunDisc) {
     vec3 c = skyRadiance(d);
@@ -145,7 +166,8 @@ vec3 skyView(vec3 d, float sunDisc) {
     float m = max(-dot(d, sun), 0.0);
     float night = smoothstep(0.02, -0.12, sun.y) * smoothstep(-0.02, 0.02, d.y) * (1.0 - skyRain);
     if (night > 0.0) c += (vec3(0.30, 0.42, 0.85) * (0.07 * pow(m, 60.0) + 0.16 * pow(m, 700.0)) * mix(0.1, 1.0, moonFull()) + (sunDisc < 20.0 ? moonView(d).rgb : vec3(0.0))) * night; // the sky itself gets its moon in final.fsh
-    c += tint * smoothstep(0.99945, 0.99965, s) * sunDisc * up;
+    vec4 veil = cirrus(d);
+    c = mix(c, max(veil.rgb, c * 1.15), veil.a) + tint * smoothstep(0.99945, 0.99965, s) * sunDisc * up;
     return c;
 }
 

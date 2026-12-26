@@ -29,6 +29,8 @@ in vec2 leafSpeed;
 uniform float damp; // see lib/weather.glsl
 #ifdef WATER
 #include "/lib/shore.glsl"
+#elif !defined FORWARD
+#include "/lib/relief.glsl"
 #endif
 #endif
 
@@ -68,6 +70,9 @@ void main() {
     if (c.a < alphaTestRef) discard;
 #endif
     vec3 albedo = toLinear(c.rgb);
+#if !defined TERRAIN && !defined ENTITY
+    if (isEyeInWater == 1 && renderStage == MC_RENDER_STAGE_PARTICLES) albedo = vec3(0.55, 0.75, 0.66) * (0.4 + 0.6 * lum(albedo)); // the game's specks are purple
+#endif
     vec3 n = length(normal) > 0.1 ? normalize(normal) : vec3(0.0, 1.0, 0.0);
 #endif
 #if defined HAS_GBUFFER || defined FORWARD
@@ -134,6 +139,16 @@ void main() {
     outColor = vec4(applyFog(albedo * (light + emission * LIGHT_STRENGTH), playerPos / dist, dist), c.a);
 #elif !defined SKY && !defined COLOR_ONLY
 #ifdef TERRAIN
+    vec2 at = uv;
+    vec3 wall = vec3(0.0);
+    float turn = ux.x * uy.y - ux.y * uy.x, eyeDist = length(playerPos), carved = smoothstep(26.0, 12.0, eyeDist);
+    if (carved > 0.0 && turn != 0.0 && (blockId < 2 || (blockId >= 24 && blockId <= 25)) && textureLod(gtexture, tileMid, 4.0).a > 0.99) { // not where a texture has holes
+        Relief r = relief(uv, tileMid, tileHalf, (px * uy.y - py * ux.y) / turn, (py * ux.x - px * uy.x) / turn, n, playerPos / eyeDist, lightDir(), carved);
+        at = (vec2(r.texel) + 0.5) / vec2(textureSize(gtexture, 0));
+        wall = r.wall;
+        if (r.texel != ivec2(uv * vec2(textureSize(gtexture, 0)))) albedo = toLinear(color.rgb * textureGrad(gtexture, at, ux, uy).rgb);
+        albedo *= (1.0 - 0.30 * r.low * carved) * (hasSkylight ? mix(1.0, 0.5, (1.0 - r.lit) * carved * smoothstep(0.8, 0.95, lm.y) * (1.0 - skyRain)) : 1.0); // shortcut: darkens the colour, so shaded blocks have these small sun shadows too
+    }
     float puddle = 0.0;
     if (damp > 0.02 && biome_precipitation == 1 && n.y > 0.9 && blockId != 10) {
         vec2 p = playerPos.xz + cameraPosition.xz;
@@ -151,6 +166,10 @@ void main() {
 #endif
 #ifdef TERRAIN
     if (color.g > max(color.r, color.b) * 1.03) albedo = mix(vec3(lum(albedo)), albedo, 0.84) * vec3(1.09, 1.0, 0.95); // whatever the biome paints green: real leaves and grass are less of a pure green
+    if (color.g > max(color.r, color.b) * 1.03 && blockId != 40) { // meadows are lush here and dry there
+        vec2 p = playerPos.xz + cameraPosition.xz;
+        albedo *= mix(vec3(1.22, 1.04, 0.80), vec3(0.80, 0.93, 0.92), smoothstep(0.25, 0.75, noise2(p * 0.055 + 50.0) * 0.6 + noise2(p * 0.21) * 0.4));
+    }
 #endif
     outColor = vec4(albedo, c.a);
 #endif
@@ -182,10 +201,10 @@ void main() {
         rough = float[5](0.26, 0.34, 0.50, 0.36, 0.16)[blockId - 30] * mix(1.45, 0.85, smoothstep(0.5, 1.2, lum(albedo) / max(mean, 0.01)));
         }
         vec2 texel = 1.0 / vec2(textureSize(gtexture, 0)), lo = tileMid - tileHalf + texel * 0.5, hi = tileMid + tileHalf - texel * 0.5;
-        vec2 slope = vec2(lum(textureLod(gtexture, clamp(uv + vec2(texel.x, 0.0), lo, hi), 0.0).rgb) - lum(textureLod(gtexture, clamp(uv - vec2(texel.x, 0.0), lo, hi), 0.0).rgb),
-            lum(textureLod(gtexture, clamp(uv + vec2(0.0, texel.y), lo, hi), 0.0).rgb) - lum(textureLod(gtexture, clamp(uv - vec2(0.0, texel.y), lo, hi), 0.0).rgb));
-        float turn = ux.x * uy.y - ux.y * uy.x;
-        if (abs(turn) > 0.0) {
+        vec2 slope = vec2(lum(textureLod(gtexture, clamp(at + vec2(texel.x, 0.0), lo, hi), 0.0).rgb) - lum(textureLod(gtexture, clamp(at - vec2(texel.x, 0.0), lo, hi), 0.0).rgb),
+            lum(textureLod(gtexture, clamp(at + vec2(0.0, texel.y), lo, hi), 0.0).rgb) - lum(textureLod(gtexture, clamp(at - vec2(0.0, texel.y), lo, hi), 0.0).rgb));
+        if (wall != vec3(0.0)) n = normalize(n + wall * 0.75 * carved); // not all the way round: light rays start on the flat face, and what faces away from the only lamp would be black
+        else if (abs(turn) > 0.0) {
             vec3 t = normalize((px * uy.y - py * ux.y) * sign(turn)), b = normalize((py * ux.x - px * uy.x) * sign(turn));
             n = normalize(n - (t * slope.x + b * slope.y) * (shiny ? 0.45 : 0.9) * smoothstep(32.0, 8.0, length(playerPos)));
         }

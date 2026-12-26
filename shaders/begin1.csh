@@ -9,7 +9,7 @@ layout(r32ui) writeonly uniform uimage3D headImg;
 layout(r32ui) writeonly uniform uimage3D uvSideImg;
 layout(r32ui) writeonly uniform uimage3D uvTopImg;
 layout(r32ui) writeonly uniform uimage3D maskImg;
-layout(std430, binding = 4) readonly buffer Eyes { vec4 eyes, eyesNext; float inWater, splash, boltHere, boltAge; vec4 bolt; uint cleared, fresh; };
+layout(std430, binding = 4) readonly buffer Eyes { vec4 eyes, eyesNext; float inWater, splash, boltHere, boltAge; vec4 bolt; uint cleared, fresh; float focusNear, sunSeen; };
 
 void main() {
     ivec3 brick = ivec3(gl_WorkGroupID), cell = ivec3(gl_GlobalInvocationID);

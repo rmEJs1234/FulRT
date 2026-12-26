@@ -26,6 +26,7 @@ void main() {
 #ifdef TERRAIN
     int plant = int(mc_Entity.x + 0.5);
     vec3 moved = sway(plant, playerPos + cameraPosition, playerPos, at_midBlock.xyz / 64.0, lm.y, frameTimeCounter);
+    if (plant >= 41 && plant <= 43) color.rgb *= mix(0.74, 1.08, (clamp(0.5 - at_midBlock.y / 64.0, 0.0, 1.0) + (plant == 43 ? 1.0 : 0.0)) * (plant == 41 ? 1.0 : 0.5)); // little light gets down between the stalks
     leafSpeed = (moved - sway(plant, playerPos + cameraPosition, playerPos, at_midBlock.xyz / 64.0, lm.y, frameTimeCounter - frameTime)).xz;
     playerPos += moved;
     view.xyz += mat3(gbufferModelView) * moved;
