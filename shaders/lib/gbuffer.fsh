@@ -23,6 +23,9 @@ flat in vec2 tileHalf;
 in vec2 leafSpeed;
 #include "/lib/sky.glsl"
 #include "/lib/water.glsl"
+#ifdef WATER
+#include "/lib/shore.glsl"
+#endif
 #endif
 
 #if defined SKY || defined COLOR_ONLY || (defined FORWARD && !defined WATER)
@@ -89,7 +92,10 @@ void main() {
         albedo = toLinear(color.rgb) * 0.25;
         // composite1 colours the water by its depth. Falling water has no depth to speak of, so it keeps some body here
         c.a = n.y > 0.5 ? 0.04 : 0.45;
-        if (abs(n.y) > 0.5) n = waterNormal(playerPos.xz + cameraPosition.xz, length(playerPos)) * sign(n.y); // seen from below too
+        if (abs(n.y) > 0.5) { // seen from below too
+            vec2 w = playerPos.xz + cameraPosition.xz, s = surfSlope(w, shoreNear(playerPos));
+            n = normalize(waterNormal(w, length(playerPos)) - vec3(s.x, 0.0, s.y)) * sign(n.y);
+        }
         else { // ripples running down falling water
             vec3 w = playerPos + cameraPosition;
             bool x = abs(n.x) > abs(n.z);

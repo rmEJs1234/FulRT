@@ -10,6 +10,7 @@ layout(r32ui) uniform uimage3D headImg;
 layout(r32ui) uniform uimage3D uvSideImg;
 layout(r32ui) uniform uimage3D uvTopImg;
 layout(r32ui) writeonly uniform uimage3D brickImg;
+layout(r8) writeonly uniform image3D heatImg;
 layout(std430, binding = 0) buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
 layout(std430, binding = 2) writeonly buffer Triangles { uint tris[]; };
 layout(std430, binding = 3) writeonly buffer Nodes { uint nodes[]; };
@@ -62,6 +63,12 @@ void addTriangle(uint word) {
     }
 }
 
+// Air above this place is hot, see heatHaze in final.fsh
+void addHeat(vec3 v) {
+    ivec3 c = (ivec3(floor(v)) - VOL / 2 + 32 + (ivec3(floor(cameraPosition)) & 1)) >> 1;
+    if (all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, ivec3(32)))) imageStore(heatImg, c, vec4(1.0));
+}
+
 uint packWord(vec3 c) {
     uvec3 q = uvec3(clamp(c, 0.0, 1.0) * 255.0 + 0.5);
     return (q.r << 16) | (q.g << 8) | q.b;
@@ -85,11 +92,12 @@ void main() {
         ivec3 cell = ivec3(floor(at));
         if (!inVolume(cell)) return;
         const uint LEVEL = 14u;
+        addHeat(at);
         uint prev = imageAtomicMax(voxelImg, cell, BURNING | (LEVEL << 24) | packWord(fract(at)));
         imageStore(brickImg, cell >> 3, uvec4(1u));
         if (((prev >> 30) & 1u) == 0u) {
             uint slot = atomicAdd(lightCount, 1u);
-            if (slot < MAX_LIGHTS) lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | (LEVEL << 23) | MOVES;
+            if (slot < MAX_LIGHTS) lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | (LEVEL << 23) | MOVES | (flameNow(0.0) << 28);
         }
         return;
     }
@@ -141,8 +149,8 @@ void main() {
     vec3 col = vColor[0].rgb;
     if (level > 0.5) {
         if (lava) col = vec3(1.0, 0.55, 0.20);
-        else if (id == 20) col = vec3(1.0, 0.72, 0.42);
-        else if (id == 21) col = vec3(0.35, 0.85, 1.0);
+        else if (id == 20 || id == 26 || id == 27) col = vec3(1.0, 0.72, 0.42);
+        else if (id == 21 || id == 28) col = vec3(0.35, 0.85, 1.0);
         else if (id == 22) col = vec3(1.0, 0.22, 0.12);
         else if (id == 23) col = vec3(0.50, 1.0, 0.55);
         else if (ore) { // the colour of the mineral without the stone around it
@@ -158,7 +166,8 @@ void main() {
             col = mix(vec3(1.0), col / max(max(col.r, col.g), max(col.b, 0.05)), 0.7);
         }
     }
-    bool listed = level > 0.5 && !lava;
+    bool listed = level > 0.5 && !lava, flame = id == 20 || id == 21 || id == 23 || id == 27 || id == 28;
+    if (level > 0.5 && (id == 27 || id == 28 || (lava && n.y > 0.5))) addHeat(vec3(cell) + 0.5);
     uint word = (listed ? 1u << 30 : 0u) | (lava ? 1u << 29 : 0u) | (n.y > 0.9 ? 1u << 28 : 0u)
         | (uint(level + 0.5) << 24) | packWord(col);
 
@@ -185,7 +194,8 @@ void main() {
     if (listed && ((prev >> 30) & 1u) == 0u) {
         uint slot = atomicAdd(lightCount, 1u);
         if (slot < MAX_LIGHTS) {
-            lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | (uint(level + 0.5) << 23);
+            lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | (uint(level + 0.5) << 23)
+                | (flame ? flameNow(flamePhase(cell + ivec3(floor(cameraPosition)))) << 28 : 0u);
         }
     }
 }

@@ -9,6 +9,7 @@
 #define REFLECTIONS
 #define CLOUDS
 #define LIGHT_SHAFTS
+#define MORNING_FOG 1.0 // [0.0 0.5 1.0 1.5 2.0]
 #define WIND 1.0 // [0.0 0.5 1.0 1.5 2.0]
 #define MOTION_BLUR 0.5 // [0.0 0.25 0.5 0.75 1.0]
 #define SHARPNESS 0.5 // [0.0 0.25 0.5 0.75 1.0]
@@ -202,10 +203,13 @@ vec3 applyFog(vec3 c, vec3 dir, float dist) {
 
 // Torches reach as far as LIGHT_RANGE, dim lights like glow lichen less
 // Listed light: cell x8 y7 z8, level(4), moves(1). One that moves keeps its place inside the cell in the voxel's colour bits
+// The top four bits say how far a flame has died down at the moment, 0 for lights that burn evenly
 const uint MOVES = 1u << 27;
 const uint BURNING = 3u << 30; // its voxel word, no block has both bits and a level
 float lightLevel(uint l) { return float((l >> 23) & 15u); }
 float lightReach(uint l) { return LIGHT_RANGE * min(lightLevel(l) / 14.0, 1.0); }
+
+float flicker(uint l) { return 1.0 - 0.14 * float(l >> 28) / 15.0; }
 
 uint rngState;
 uint hash(uint v) { // PCG
@@ -214,6 +218,16 @@ uint hash(uint v) { // PCG
     return (v >> 22) ^ v;
 }
 void initRng(ivec2 p) { rngState = hash(uint(p.x) + hash(uint(p.y) + hash(uint(frameCounter)))); }
+// Flames breathe slowly, each in its own rhythm
+float flamePhase(ivec3 world) { return float(hash(uint(world.x) + hash(uint(world.y) + hash(uint(world.z)))) >> 20) * 0.0015339808; }
+uint flameNow(float p) {
+    float t = frameTimeCounter;
+    return uint(clamp((0.5 + 0.24 * sin(t * 2.3 + p) + 0.16 * sin(t * 5.1 + p * 3.0) + 0.10 * sin(t * 8.7 + p * 5.0)) * 15.0 + 0.5, 1.0, 15.0));
+}
+vec3 flameSway(float p) {
+    float t = frameTimeCounter;
+    return vec3(sin(t * 2.1 + p) + 0.5 * sin(t * 4.7 + p * 3.0), 0.6 * sin(t * 3.3 + p * 2.0), sin(t * 2.6 + p * 4.0) + 0.5 * sin(t * 5.3 + p)) * 0.035;
+}
 float rand() {
     rngState = rngState * 747796405u + 2891336453u;
     uint w = ((rngState >> ((rngState >> 28) + 4u)) ^ rngState) * 277803737u;

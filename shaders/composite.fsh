@@ -5,6 +5,7 @@
 #include "/lib/sky.glsl"
 #include "/lib/water.glsl"
 #include "/lib/room.glsl"
+#include "/lib/mist.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
@@ -69,7 +70,7 @@ vec4 airShafts(vec3 dir, float dist) {
     float dust = closedIn, c = dot(dir, lightDir());
     int n = dust > 0.0 ? 8 : 1;
     float reach = min(dist, dust > 0.0 ? 48.0 : 96.0);
-    float open = (min(phase(c, 0.65), 4.0) + 0.15) * mix(0.0003, 0.0005, smoothstep(0.45, 0.05, abs(sunDir().y)));
+    float open = (min(phase(c, 0.65), 4.0) + 0.15) * mix(0.0003, 0.0005, smoothstep(0.45, 0.05, abs(sunDir().y))) * (1.0 + 2.5 * morningMist() * mistAtEye()); // sunbeams between trees show best in fog
     float closed = (min(phase(c, 0.5), 3.0) * 0.5 + 0.5) * 0.120 * dust;
     uint seed = hash(uint(gl_FragCoord.x) + hash(uint(gl_FragCoord.y)));
     vec4 start = vec4(seed & 255u, (seed >> 8) & 255u, (seed >> 16) & 255u, seed >> 24) / 256.0;

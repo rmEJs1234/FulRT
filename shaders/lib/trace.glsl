@@ -163,7 +163,7 @@ float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     vec3 d = lightPlace(cell, moves ? texelFetch(voxelTex, cell, 0).r : 0u) - p;
     float d2 = dot(d, d);
     float reach = lightReach(l), window = max(1.0 - d2 / (reach * reach), 0.0);
-    return max(dot(n, d) / sqrt(d2 + 1e-4), moves && d2 < 1.2 ? 0.25 : 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6);
+    return max(dot(n, d) / sqrt(d2 + 1e-4), moves && d2 < 1.2 ? 0.25 : 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6) * flicker(l);
 }
 
 int gridBase(vec3 p) {
@@ -181,17 +181,23 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
     uint tries = min(count, most);
     float sum = 0.0;
     ivec3 chosen = ivec3(-1);
+    bool flame = false;
     for (uint i = 0u; i < tries; i++) {
         uint k = count <= most ? i : min(uint((float(i) + rand()) * float(count) / float(tries)), count - 1u);
         ivec3 cell;
-        float w = lightWeight(grid[base + 1 + int(k)], p, n, cell);
+        uint l = grid[base + 1 + int(k)];
+        float w = lightWeight(l, p, n, cell);
         sum += w;
-        if (w > 0.0 && rand() * sum <= w) chosen = cell;
+        if (w > 0.0 && rand() * sum <= w) {
+            chosen = cell;
+            flame = (l >> 28) != 0u;
+        }
     }
     if (chosen.x < 0) return vec3(0.0);
     uint word = texelFetch(voxelTex, chosen, 0).r;
     bool burning = word >= BURNING;
     vec3 d = lightPlace(chosen, word) + (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2) - p; // the size of a flame: a bigger light has softer shadows
+    if (flame && !burning) d += flameSway(flamePhase(chosen + ivec3(floor(cameraPosition)))); // and the shadows move with it
     float len = length(d);
     if (burning ? blockedToBody(p, d / len, len) : trace(p, d / len, len, chosen, false).hit) return vec3(0.0);
     return dyed(lampColor(word)) * sum * float(count) / float(tries) * float(grid[base] >> 8) / 256.0;

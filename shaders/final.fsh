@@ -6,6 +6,8 @@
 #include "/lib/sky.glsl"
 #include "/lib/room.glsl"
 #include "/lib/stars.glsl"
+#include "/lib/mist.glsl"
+uniform sampler3D heatTex;
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex10;
@@ -146,6 +148,25 @@ vec3 throughWet(vec2 p) {
     return mix(less, soft, fract(lod));
 }
 
+// Hot air above fire and lava bends what is behind it. Returns how far to look aside
+vec2 heatHaze(vec2 p) {
+    float depth = texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r;
+    if (depth < 0.56) return vec2(0.0);
+    vec3 dir = rayDir(p), inCells = fract(cameraPosition) + vec3(ivec3(floor(cameraPosition)) & 1) + 32.0;
+    float reach = min(depth >= 1.0 ? 1e9 : length(viewFromDepth(p, depth)), 28.0), sum = 0.0, at = 0.0;
+    for (int i = 0; i < 14; i++) {
+        float t = reach * (float(i) + 0.5) / 14.0;
+        vec3 q = (dir * t + inCells) / 64.0;
+        float h = (textureLod(heatTex, q - vec3(0.0, 1.4, 0.0) / 64.0, 0.0).r + 0.6 * textureLod(heatTex, q - vec3(0.0, 3.2, 0.0) / 64.0, 0.0).r) * smoothstep(0.5, 2.5, t);
+        sum += h;
+        at += h * t;
+    }
+    if (sum < 0.01) return vec2(0.0);
+    at /= sum;
+    vec3 w = (cameraPosition + dir * at) * 2.1 - vec3(0.0, frameTimeCounter * 3.4, 0.0);
+    return (vec2(noise3(w), noise3(w + 23.0)) - 0.5) * min(sum * reach / 14.0 * 0.5, 1.0) * 0.012 / (1.0 + at * 0.10) * vec2(viewHeight / viewWidth, 1.0);
+}
+
 void main() {
     vec2 p = uv;
     bool wet = isEyeInWater == 1 || splash > 0.02;
@@ -154,9 +175,12 @@ void main() {
         p = clamp(p + (vec2(noise2(q), noise2(q + 19.0)) - 0.5) * vec2(0.05, 0.03) * splash, 0.0, 1.0);
     }
     if (isEyeInWater == 1) p = (p - 0.5) * 0.994 + 0.5 + vec2(sin(p.y * 14.0 + frameTimeCounter * 1.4), cos(p.x * 12.0 + frameTimeCounter * 1.1)) * 0.0016;
-    vec3 c = wet ? throughWet(p) : texelFetch(colortex0, ivec2(gl_FragCoord.xy), 0).rgb;
+    vec2 haze = wet ? vec2(0.0) : heatHaze(uv);
+    bool hazy = dot(haze, haze) > 1e-9;
+    p = clamp(p + haze, 0.0, 1.0);
+    vec3 c = wet ? throughWet(p) : hazy ? textureLod(colortex0, p, 0.0).rgb : texelFetch(colortex0, ivec2(gl_FragCoord.xy), 0).rgb;
 #if defined TAA && !defined VOXELRT_DLSS
-    if (SHARPNESS > 0.0 && !wet) c = sharpened(ivec2(gl_FragCoord.xy), c);
+    if (SHARPNESS > 0.0 && !wet && !hazy) c = sharpened(ivec2(gl_FragCoord.xy), c);
 #endif
     if (MOTION_BLUR > 0.0 && !wet) c = motionBlur(c);
     if (BLOOM > 0.0) {
@@ -171,7 +195,7 @@ void main() {
         bool glass = isGlass(texelFetch(colortex2, px, 0));
         if ((glass ? texelFetch(depthtex1, px, 0) : texelFetch(depthtex0, px, 0)).r >= 1.0) {
             vec3 stars = starView(rayDir(p + taaJitter(frameCounter) * 0.5)); // the picture does not shake any more
-            if (stars.r > 0.0) c += stars * readLow(colortex10, depthtex1, px, 1.0, 1, false).a * (glass ? 0.6 : 1.0);
+            if (stars.r > 0.0) c += stars * readLow(colortex10, depthtex1, px, 1.0, 1, false).a * (glass ? 0.6 : 1.0) * throughMist(rayDir(p), 1e9);
         }
     }
     if (rainStrength > 0.0 && biome_precipitation == 1 && isEyeInWater == 0 && hasSkylight) {

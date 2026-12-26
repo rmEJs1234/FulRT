@@ -102,7 +102,7 @@ void main() {
         float d2 = dot(d, d), level = float(held) / 15.0, window = max(1.0 - d2 / (LIGHT_RANGE * LIGHT_RANGE), 0.0), facing = dot(n, d) / sqrt(d2 + 1e-4);
         if (window > 0.0 && (facing > 0.0 || depth < 0.56)) {
             vec3 lamp = (item == 21 ? vec3(0.11, 0.55, 0.62) : item == 22 ? vec3(1.30, 0.03, 0.01) : item == 23 ? vec3(0.22, 1.0, 0.27) : vec3(1.30, 0.42, 0.12))
-                * (depth < 0.56 ? 0.05 : facing * 0.7 + 0.3) * level * level * window * window * LIGHT_STRENGTH / (d2 + 1.5)
+                * (depth < 0.56 ? 0.05 : facing * 0.7 + 0.3) * level * level * (item == 20 || item == 21 || item == 23 ? flicker(flameNow(0.0) << 28) : 1.0) * window * window * LIGHT_STRENGTH / (d2 + 1.5)
                 * mix(0.25, 1.0, smoothstep(0.2, 1.4, d2)); // eyes would get used to what is right beside the flame
             if (depth < 0.56) light += lamp; // the hand itself
             else {

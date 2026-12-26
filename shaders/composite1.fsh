@@ -4,6 +4,10 @@
 #include "/lib/sky.glsl"
 #include "/lib/water.glsl"
 #include "/lib/room.glsl"
+#include "/lib/mist.glsl"
+#define NO_TINT
+#include "/lib/trace.glsl"
+#include "/lib/shore.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
@@ -133,8 +137,16 @@ void main() {
     vec3 pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz, n = decodeNormal(g.xy);
     float f0 = material.g;
     bool water = depth < 1.0 && isWater(material);
+    float foamy = 0.0;
     if (water) {
         color = throughWater(px, pos, n, material, g.w);
+        if (isEyeInWater == 0 && n.y > 0.5) {
+            vec3 w = pos + cameraPosition;
+            foamy = foam(w.xz, shoreNear(pos)) * mix(0.35, 0.9, smoothstep(4.0, 1.0, abs(w.y - 63.0))); // the sea has waves, lakes elsewhere hardly any
+            float sun = foamy > 0.01 && !trace(toVoxel(pos + vec3(0.0, 0.02, 0.0)), lightDir(), 1e9, ivec3(-1), false).hit ? 1.0 : 0.0; // only the few pixels with foam need this ray
+            vec3 sky = skyRadiance(vec3(0.0, 1.0, 0.0));
+            color = mix(color, 0.85 * (mix(vec3(lum(sky)), sky, 0.35) * g.w * g.w * 1.3 + lightRadiance() * max(lightDir().y, 0.0) * sun * cloudShadow(pos) + vec3(1.0, 0.65, 0.35) * pow(g.z, 4.0) * 1.5 + 0.01), foamy);
+        }
         if (cameraPosition.y > CLOUD_LOW) { // the water was drawn over clouds that are in front of it
             vec4 cloud = readLow(colortex10, depthtex1, px, texelFetch(depthtex1, px, 0).r, 1, false);
             color = color * cloud.a + cloud.rgb;
@@ -152,7 +164,7 @@ void main() {
 #endif
         float facing = min(abs(dot(n, pos / dist)), 1.0);
         vec3 fresnel = water ? vec3(waterFresnel(facing, isEyeInWater == 1)) : specularOf(material, texelFetch(ALBEDO, px, 0).rgb, facing);
-        fresnel *= 1.0 - smoothstep(0.65, 1.0, dist / far);
+        fresnel *= (1.0 - smoothstep(0.65, 1.0, dist / far)) * (1.0 - foamy);
         color = color * (!water && isMetal(material) ? vec3(1.0) : 1.0 - fresnel) + outHistory.rgb * fresnel;
     }
 #endif
@@ -167,6 +179,10 @@ void main() {
         float mist = down * (abs(rise) > 1e-3 ? (1.0 - exp(-clamp(rise, -12.0, 12.0))) / rise : 1.0) * 0.048 * (0.20 + 1.3 * noise2((pos.xz + cameraPosition.xz) * 0.03 + frameTimeCounter * 0.05));
         float air = exp(-max(dist - 14.0, 0.0) * (0.0016 + mist) * rainStrength * smoothstep(0.1, 0.8, eyeSkyLight()));
         color = mix(skyRadiance(vec3(pos.x, 0.0, pos.z) / max(length(pos.xz), 1e-3)) * 0.50, color, air);
+    }
+    if (isEyeInWater == 0 && depth >= 0.56) {
+        float left = throughMist(pos / dist, depth >= 1.0 ? 1e9 : dist);
+        if (left < 0.999) color = mix(mistColor(pos / dist), color, left);
     }
 #ifdef LIGHT_SHAFTS
     if (isEyeInWater == 0) color += readLow(colortex11, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true).r * lightRadiance() * mix(vec3(1.0), vec3(1.02, 0.99, 0.96), closedIn);
