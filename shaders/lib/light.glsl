@@ -95,19 +95,10 @@ vec4 lightAt(ivec2 px, float depth, vec4 g, vec4 material) {
     vec3 o = toVoxel(pos) + n * (0.01 + dist * 0.0005);
     float sun = 0.0;
     vec3 stained = vec3(0.0);
-    bool leaf = isLeaf(material), behind = dot(n, lightDir()) <= 0.0;
-    if (hasSkylight && lm.y > 0.01 && (!behind || leaf)) { // deep in a cave there is no sun, a chunk that is not loaded yet must not let it in
-        vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
-        // Past the traced volume skylight is the only hint left
-        sun = max(a.x, max(a.y, a.z)) > 0.97 ? smoothstep(0.85, 0.95, lm.y)
-            : obstructed(behind ? toVoxel(pos) + l * 1.1 : o, l, 1e9, ivec3(-1), depth < 0.56) ? 0.0 : 1.0;
-        // Only one number per pixel is kept for the sun, so what glass adds in colour travels with the other light
-        float least = min(tint.r, min(tint.g, tint.b));
-        if (sun > 0.0 && least < 0.99) {
-            sun *= least;
-            stained = max(dyed(lightRadiance()) - lightRadiance() * least, vec3(0.0)) * max(dot(n, lightDir()), 0.0) * cloudShadow(pos);
-        }
-    }
+    tint = vec3(1.0);
+    sun = sunRay(pos, n, lm.y, isLeaf(material), depth < 0.56);
+    float least = min(tint.r, min(tint.g, tint.b));
+    if (sun > 0.0 && least < 0.99) stained = max(dyed(lightRadiance()) - lightRadiance() * least, vec3(0.0)) * max(dot(n, lightDir()), 0.0) * cloudShadow(pos); // the colour travels with the other light
     if (edge < 1.0) {
         for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis, hasSkylight ? lm.y : 0.0, depth < 0.56 || underOwnFeet(pos, n));
         light /= float(RT_SPP);

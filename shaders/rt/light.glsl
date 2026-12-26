@@ -277,7 +277,7 @@ vec3 skyFill(vec3 d) {
     vec3 c = skyRadiance(d);
     float s = sunDir().y;
     float low = smoothstep(0.40, 0.15, s) * smoothstep(-0.26, -0.06, s) * (1.0 - skyRain);
-    return mix(vec3(lum(c)), c, 0.66 + 0.34 * skyRain) * (1.1 + 0.35 * skyRain) * mix(vec3(1.0), vec3(2.9, 2.3, 1.7), low);
+    return mix(vec3(lum(c)), c, mix(0.66, 0.38, smoothstep(0.12, 0.38, s)) * (1.0 - skyRain) + skyRain) * (1.1 + 0.35 * skyRain) * mix(vec3(1.0), vec3(2.9, 2.3, 1.7), low);
 }
 
 // The air itself turns distant things pale and blue, and hides where the world ends. Not from inside a cave, there it would glow
@@ -675,6 +675,16 @@ vec3 emittedLight(uint v) {
 }
 bool isLava(uint v) { return ((v >> 29) & 1u) != 0u; }
 
+// One ray towards the sun from what a pixel shows. tint = what glass on the way does to it
+float sunRay(vec3 pos, vec3 n, float skylight, bool leaf, bool hand) {
+    bool behind = dot(n, lightDir()) <= 0.0;
+    if (!hasSkylight || skylight <= 0.01 || (behind && !leaf)) return 0.0; // deep in a cave there is no sun, a chunk that is not loaded yet must not let it in
+    vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS), a = abs(pos) / vec3(VOL / 2);
+    // Past the traced volume skylight is the only hint left
+    if (max(a.x, max(a.y, a.z)) > 0.97) return smoothstep(0.85, 0.95, skylight);
+    if (obstructed(toVoxel(pos) + (behind ? l * 1.1 : n * (0.01 + length(pos) * 0.0005)), l, 1e9, ivec3(-1), hand)) return 0.0;
+    return min(tint.r, min(tint.g, tint.b)); // only one number per pixel is kept for the sun
+}
 vec3 sampleSun(vec3 p, vec3 n) {
     vec3 radiance = lightRadiance();
     vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
@@ -759,7 +769,7 @@ vec4 marchClouds(vec3 dir, float maxDist, float jitter, int steps) {
     }
     float c = dot(dir, l), high = smoothstep(0.05, 0.40, abs(sunDir().y)), forward = min(phase(c, 0.75), mix(2.6, 5.0, high)) * mix(0.30, 0.42, high) + mix(0.12, 0.26, high);
     sun *= mix(vec3(1.05, 0.44, 0.40), vec3(sunDir().y > 0.0 ? 0.76 : 1.5), high); // low sunlight has come a long way through the air
-    ambient *= mix(0.40, 0.90, high);
+    ambient = mix(vec3(lum(ambient)), ambient, 1.0 - 0.60 * smoothstep(0.05, 0.40, sunDir().y) * (1.0 - skyRain)) * mix(0.40, 0.90, high);
     vec3 sum = vec3(0.0);
     float left = 1.0;
     for (int i = 0; i < steps && left > 0.02; i++) {
@@ -1051,19 +1061,10 @@ vec4 lightAt(ivec2 px, float depth, vec4 g, vec4 material) {
     vec3 o = toVoxel(pos) + n * (0.01 + dist * 0.0005);
     float sun = 0.0;
     vec3 stained = vec3(0.0);
-    bool leaf = isLeaf(material), behind = dot(n, lightDir()) <= 0.0;
-    if (hasSkylight && lm.y > 0.01 && (!behind || leaf)) { // deep in a cave there is no sun, a chunk that is not loaded yet must not let it in
-        vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
-        // Past the traced volume skylight is the only hint left
-        sun = max(a.x, max(a.y, a.z)) > 0.97 ? smoothstep(0.85, 0.95, lm.y)
-            : obstructed(behind ? toVoxel(pos) + l * 1.1 : o, l, 1e9, ivec3(-1), depth < 0.56) ? 0.0 : 1.0;
-        // Only one number per pixel is kept for the sun, so what glass adds in colour travels with the other light
-        float least = min(tint.r, min(tint.g, tint.b));
-        if (sun > 0.0 && least < 0.99) {
-            sun *= least;
-            stained = max(dyed(lightRadiance()) - lightRadiance() * least, vec3(0.0)) * max(dot(n, lightDir()), 0.0) * cloudShadow(pos);
-        }
-    }
+    tint = vec3(1.0);
+    sun = sunRay(pos, n, lm.y, isLeaf(material), depth < 0.56);
+    float least = min(tint.r, min(tint.g, tint.b));
+    if (sun > 0.0 && least < 0.99) stained = max(dyed(lightRadiance()) - lightRadiance() * least, vec3(0.0)) * max(dot(n, lightDir()), 0.0) * cloudShadow(pos); // the colour travels with the other light
     if (edge < 1.0) {
         for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis, hasSkylight ? lm.y : 0.0, depth < 0.56 || underOwnFeet(pos, n));
         light /= float(RT_SPP);

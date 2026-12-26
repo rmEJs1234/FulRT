@@ -240,6 +240,16 @@ vec3 emittedLight(uint v) {
 }
 bool isLava(uint v) { return ((v >> 29) & 1u) != 0u; }
 
+// One ray towards the sun from what a pixel shows. tint = what glass on the way does to it
+float sunRay(vec3 pos, vec3 n, float skylight, bool leaf, bool hand) {
+    bool behind = dot(n, lightDir()) <= 0.0;
+    if (!hasSkylight || skylight <= 0.01 || (behind && !leaf)) return 0.0; // deep in a cave there is no sun, a chunk that is not loaded yet must not let it in
+    vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS), a = abs(pos) / vec3(VOL / 2);
+    // Past the traced volume skylight is the only hint left
+    if (max(a.x, max(a.y, a.z)) > 0.97) return smoothstep(0.85, 0.95, skylight);
+    if (obstructed(toVoxel(pos) + (behind ? l * 1.1 : n * (0.01 + length(pos) * 0.0005)), l, 1e9, ivec3(-1), hand)) return 0.0;
+    return min(tint.r, min(tint.g, tint.b)); // only one number per pixel is kept for the sun
+}
 vec3 sampleSun(vec3 p, vec3 n) {
     vec3 radiance = lightRadiance();
     vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);

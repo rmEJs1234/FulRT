@@ -27,9 +27,10 @@ in vec2 leafSpeed;
 #include "/lib/sky.glsl"
 #include "/lib/water.glsl"
 uniform float damp; // see lib/weather.glsl
-#ifdef WATER
-#include "/lib/shore.glsl"
+#ifndef FORWARD
+uniform usampler3D faceTex;
 #endif
+#include "/lib/shore.glsl"
 #endif
 
 #if defined SKY || defined COLOR_ONLY || (defined FORWARD && !defined WATER)
@@ -116,11 +117,11 @@ void main() {
             albedo = mix(albedo, vec3(0.70), veil);
             c.a = mix(0.03, 0.40, veil);
         }
-    } else if (blockId == 2 || blockId == 3) { // rounded towards the edges of the block, and never perfectly flat in between
+    } else if (blockId == 2 || blockId == 3) { // rounded towards the edges of the block but flat again right at them, or what is behind would jump from block to block, and never perfectly flat in between
         // A pane is drawn in several strips, so the edges are those of the block and not of the piece
         vec3 w = playerPos + cameraPosition, t = abs(n.x) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), b = abs(n.y) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
         vec2 m = vec2(dot(w, t), dot(w, b)), q = fract(m) * 2.0 - 1.0, rim = smoothstep(0.76, 1.0, abs(q));
-        vec2 bend = sign(q) * rim * 0.28 + (vec2(noise2(m * 1.9), noise2(m * 1.9 + 37.0)) - 0.5) * 0.07;
+        vec2 bend = sign(q) * smoothstep(0.70, 0.87, abs(q)) * smoothstep(1.0, 0.87, abs(q)) * 0.20 + (vec2(noise2(m * 1.9), noise2(m * 1.9 + 37.0)) - 0.5) * 0.07;
         n = normalize(n + (t * bend.x + b * bend.y) * smoothstep(40.0, 10.0, length(playerPos)));
         c.a = mix(c.a, min(c.a + 0.3, 0.9), max(rim.x, rim.y) * 0.6); // more glass to look through at the edge
         if (blockId == 3) c.a *= 0.35; // its colour is in the light that comes through, see throughGlass, not painted on
@@ -152,7 +153,8 @@ void main() {
         albedo = toLinear(color.rgb * textureGrad(gtexture, at, ux, uy).rgb);
     }
     float turn = ux.x * uy.y - ux.y * uy.x;
-    float puddle = 0.0;
+    float puddle = 0.0, washed = n.y > -0.5 && blockId != 10 && lm.y > 0.8 ? shoreWet(grain, n.y > 0.9 ? vec3(0.0) : n) : 0.0;
+    albedo *= 1.0 - 0.45 * washed;
     if (damp * rainHere > 0.02 && n.y > 0.9 && blockId != 10) {
         vec2 p = playerPos.xz + cameraPosition.xz;
         float dist = length(playerPos), wet = damp * rainHere * smoothstep(0.88, 0.96, lm.y); // skylight stands in for "rained on"
@@ -201,7 +203,7 @@ void main() {
     f0 = blockId == 2 || blockId == 3 ? GLASS_F0 : 0.04;
 #else
 #if defined TERRAIN && !defined FORWARD
-    if (puddle > 0.5) f0 = 0.04;
+    if (puddle > 0.5 || washed > 0.5) f0 = 0.04;
     else if (blockId == 2) f0 = GLASS_F0;
     else if (blockId != 10 && (blockId < 40 || blockId > 44) && (emission < 0.5 || blockId == 35)) {
         bool shiny = blockId >= 30;

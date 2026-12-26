@@ -13,6 +13,6 @@ void main() {
     vec3 eye = viewFromDepth((vec2(px) + 0.5) / vec2(viewWidth, viewHeight), depth);
     vec3 dir = mat3(gbufferModelViewInverse) * normalize(eye);
     bool sky = depth >= 1.0 || fadesIntoSky(dir, length(eye));
-    outCloud = marchClouds(dir, sky ? 1e9 : length(eye), dither(gl_FragCoord.xy), 28);
+    outCloud = marchClouds(dir, sky ? 1e9 : length(eye), fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + 0.6180340 * float(frameCounter % 1024)), 28);
     if (sky) outCloud.rgb += aurora(dir, dither(gl_FragCoord.xy + 17.0), 14) * outCloud.a;
 }

@@ -24,8 +24,30 @@ uniform sampler2D colortex6;
 /* RENDERTARGETS: 0,3 */
 layout(location = 1) out vec4 outAlbedo;
 #else
-/* RENDERTARGETS: 0,5 */
+/* RENDERTARGETS: 0,5,13 */
 layout(location = 1) out vec4 outAlbedo;
+layout(location = 2) out vec4 outClouds; // what gathered so far, r < 0 = no sky here
+uniform sampler2D colortex13;
+
+// Each frame marches one pixel of every cell. That one counts for itself and its neighbours, the rest comes from where the cloud was before
+vec4 gatherClouds(ivec2 px, vec4 smoothed) {
+    ivec2 low = min(px / RT_STRIDE, textureSize(colortex10, 0) - 1), limit = ivec2(viewWidth, viewHeight) - 1;
+    vec2 away = vec2(rayPixel(low) - px);
+    float near = exp(-dot(away, away) * 0.35);
+    vec4 now = mix(smoothed, texelFetch(colortex10, low, 0), near), sum = vec4(0.0);
+    vec4 clip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(previousCloud(rayDir(uv)), 1.0));
+    if (clip.w <= 0.0) return now;
+    vec2 q = (clip.xy / clip.w * 0.5 + 0.5) * vec2(viewWidth, viewHeight) - 0.5, f = fract(q);
+    float total = 0.0;
+    for (int i = 0; i < 4; i++) {
+        ivec2 o = ivec2(i & 1, i >> 1), c = ivec2(floor(q)) + o;
+        if (c != clamp(c, ivec2(0), limit)) continue;
+        vec4 was = texelFetch(colortex13, c, 0);
+        float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+        if (was.r >= 0.0 && was.r < 1e4 && was.r + was.a > 0.0) { sum += was * w; total += w; }
+    }
+    return total > 0.05 ? mix(sum / total, now, 0.01 + 0.24 * near) : now;
+}
 #endif
 layout(location = 0) out vec4 outColor;
 
@@ -118,6 +140,10 @@ void main() {
     vec4 raw = texelFetch(colortex6, min(px / RT_STRIDE, textureSize(colortex6, 0) - 1), 0);
 #endif
     vec4 cloud = readLow(colortex10, depthtex0, px, depth, 1, false);
+#ifndef VOXELRT_DLSS
+    outClouds = vec4(-1.0);
+    if (depth >= 1.0 || fadesIntoSky(rayDir(uv), length(viewFromDepth(uv, depth)))) outClouds = cloud = gatherClouds(px, cloud);
+#endif
     if (depth >= 1.0) {
         vec3 dir = rayDir(uv);
         outColor = vec4((skyView(dir, 40.0) + base) * cloud.a + cloud.rgb + flashInClouds(dir) * (1.0 - cloud.a), 1.0);

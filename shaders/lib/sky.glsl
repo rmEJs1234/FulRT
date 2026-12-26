@@ -74,7 +74,7 @@ vec4 marchClouds(vec3 dir, float maxDist, float jitter, int steps) {
     }
     float c = dot(dir, l), high = smoothstep(0.05, 0.40, abs(sunDir().y)), forward = min(phase(c, 0.75), mix(2.6, 5.0, high)) * mix(0.30, 0.42, high) + mix(0.12, 0.26, high);
     sun *= mix(vec3(1.05, 0.44, 0.40), vec3(sunDir().y > 0.0 ? 0.76 : 1.5), high); // low sunlight has come a long way through the air
-    ambient *= mix(0.40, 0.90, high);
+    ambient = mix(vec3(lum(ambient)), ambient, 1.0 - 0.60 * smoothstep(0.05, 0.40, sunDir().y) * (1.0 - skyRain)) * mix(0.40, 0.90, high);
     vec3 sum = vec3(0.0);
     float left = 1.0;
     for (int i = 0; i < steps && left > 0.02; i++) {

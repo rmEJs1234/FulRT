@@ -81,9 +81,9 @@ vec3 withCaustics(vec3 color, vec3 pos, ivec2 px) {
     float sun = clamp(texelFetch(colortex6, min(px / RT_STRIDE, textureSize(colortex6, 0) - 1), 0).a - 1.0, 0.0, 1.0);
     return hasSkylight ? color * mix(1.0, caustic(alongLight(pos + cameraPosition)), sun * smoothstep(0.0, 0.1, lightDir().y) * 0.85) : color;
 }
-// How much water there is up to what is behind it. Only water that falls or flows shows a side, and that is a block thick. Water with the sky behind it hangs in the air
+// How much water there is up to what is behind it. Only water that falls or flows shows a side, and that is a block thick. Water with the sky behind it hangs in the air, unless it is at sea level: there the ground is just not loaded
 float waterDepth(vec3 pos, vec3 n, vec3 ground, bool sky) {
-    float dist = length(pos), thick = sky ? (dist < far * 0.6 ? 1.0 : 40.0) : length(ground - pos);
+    float dist = length(pos), thick = sky ? (dist < far * 0.6 && abs(pos.y + cameraPosition.y - 62.9) > 1.2 ? 1.0 : 120.0) : length(ground - pos);
     return abs(n.y) < 0.5 ? min(thick, 1.0 / max(abs(dot(n, pos)) / dist, 0.4)) : thick;
 }
 // What is behind a water surface: bent by the waves, coloured by how much water there is

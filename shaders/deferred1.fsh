@@ -2,6 +2,7 @@
 // Rebuilds full-resolution light from the low-resolution rays: surface-aware upsampling of this
 // frame's samples, blended into a reprojected history. Handles light and sun shadows.
 #include "/lib/common.glsl"
+#include "/lib/trace.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex1;
 uniform sampler2D colortex2;
@@ -98,8 +99,14 @@ void main() {
     // Shadow edges stay sharp because a pixel only trusts its own rays once it has had one;
     // until then, and when everything around it agrees on a new state, neighbours fill in.
     const float cycle = float(RT_STRIDE * RT_STRIDE);
-    float rate = own ? max(1.0 / outLight.a, RT_STRIDE == 1 ? 0.17 : 0.35) : outLight.a <= cycle ? 1.0 / outLight.a : 0.0;
+    float rate = own ? max(1.0 / outLight.a, RT_STRIDE == 1 ? 0.17 : 0.2) : outLight.a <= cycle ? 1.0 / outLight.a : 0.0;
 #if RT_STRIDE > 1
+    if (!own && (hi - lo > 0.1 || abs(histSun - 0.5) < 0.47) && ((px.x & 1) + (px.y & 1) * 2 + ((px.x ^ px.y) >> 1 & 1) * 4 + frameCounter * 3) % 8 == 0) {
+        initRng(px);
+        sun = sunRay(pos, n, g.w, isLeaf(texelFetch(colortex2, px, 0)), hand);
+        own = true;
+        rate = max(1.0 / outLight.a, 0.25);
+    }
     if (lo <= hi) histSun = mix(histSun, clamp(histSun, lo, hi), 0.3);
 #endif
     sun = mix(histSun, sun, rate);
