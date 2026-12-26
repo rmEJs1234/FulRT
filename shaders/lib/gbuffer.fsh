@@ -148,8 +148,8 @@ void main() {
     vec3 grain = floor((playerPos + cameraPosition - n * 0.01) * 16.0) / 16.0; // the pixel of the texture, in the world
     if (blockId == 29) { // what glows below the crust creeps along, one pixel at a time
         vec2 size = vec2(textureSize(gtexture, 0)), texel = floor(uv * size), low = round((tileMid - tileHalf) * size), wide = max(round(tileHalf * 2.0 * size), vec2(1.0));
-        vec3 q = grain * 2.6 + frameTimeCounter * vec3(0.16, -0.22, 0.13);
-        texel += round((vec2(noise3(q), noise3(q + 31.0)) - 0.5) * 4.0);
+        vec3 q = grain * 2.6 + frameTimeCounter * vec3(0.04, -0.055, 0.03);
+        texel += round((vec2(noise3(q), noise3(q + 31.0)) - 0.5) * 2.4);
         at = (low + mod(texel - low, wide) + 0.5) / size;
         albedo = toLinear(color.rgb * textureGrad(gtexture, at, ux, uy).rgb);
     }
@@ -186,8 +186,8 @@ void main() {
 #endif
 #if defined TERRAIN && !defined FORWARD
     if (blockId == 29 || blockId == 35) { // brighter and darker waves run through the cracks of magma, and slowly down crying obsidian
-        float t = frameTimeCounter, wave = blockId == 29 ? noise3(grain * 1.5 + t * vec3(0.30, -0.45, 0.25)) : noise3(grain * vec3(3.0, 1.2, 3.0) + vec3(0.0, t * 0.55, 0.0));
-        float lit = blockId == 29 ? smoothstep(0.20, 0.50, albedo.r) * mix(0.07, 0.55, smoothstep(0.25, 0.75, wave)) : smoothstep(0.10, 0.18, albedo.b) * mix(0.35, 1.0, smoothstep(0.30, 0.70, wave));
+        float t = frameTimeCounter, wave = blockId == 29 ? noise3(grain * 1.5 + t * vec3(0.12, -0.18, 0.10)) : noise3(grain * vec3(3.0, 1.2, 3.0) + vec3(0.0, t * 0.55, 0.0));
+        float lit = blockId == 29 ? smoothstep(0.20, 0.50, albedo.r) * mix(0.18, 0.45, smoothstep(0.25, 0.75, wave)) : smoothstep(0.10, 0.18, albedo.b) * mix(0.35, 1.0, smoothstep(0.30, 0.70, wave));
         if (blockId == 35) { outColor.rgb = mix(albedo, albedo * vec3(2.0, 3.0, 1.1), lit); lit *= 1.8; } // tears, a warmer violet than the texture
         glow = min(sqrt(lit * 0.55 / max(smoothstep(0.05, 0.6, lum(albedo)), 0.03)), 1.0);
     }

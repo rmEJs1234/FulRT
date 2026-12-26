@@ -221,7 +221,7 @@ void main() {
         }
     }
     bool listed = level > 0.5 && !lava, flame = id == 20 || id == 21 || id == 23 || id == 27 || id == 28;
-    if (level > 0.5 && (id == 27 || id == 28 || ((lava || id == 29) && n.y > 0.5))) addHeat(vec3(cell) + 0.5);
+    if (level > 0.5 && (id == 27 || id == 28 || (lava && n.y > 0.5))) addHeat(vec3(cell) + 0.5);
     uint word = (listed ? 1u << 30 : 0u) | (lava ? 1u << 29 : 0u) | (n.y > 0.9 ? 1u << 28 : 0u)
         | (uint(level + 0.5) << 24) | packWord(col);
 
