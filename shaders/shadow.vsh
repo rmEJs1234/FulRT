@@ -15,7 +15,7 @@ void main() {
     gl_Position = vec4(0.0);
     marks = uvec3(packUnorm2x16((gl_TextureMatrix[0] * gl_MultiTexCoord0).xy), packUnorm2x16(mc_midTexCoord), packUnorm4x8(gl_Color));
     ivec4 middle = ivec4(round(at_midBlock));
-    int id = int(mc_Entity.x + 0.5);
+    int id = faceId(mc_Entity.x, gl_Color.rgb);
     // Leaf blocks stay full cubes here, their small movement is not worth thousands of triangles
     if (id > 40) moved = sway(id, rest + cameraPosition, rest, at_midBlock.xyz / 64.0, clamp(((gl_TextureMatrix[1] * gl_MultiTexCoord1).y - 1.0 / 32.0) * 16.0 / 15.0, 0.0, 1.0), 0.0);
     place = rest;

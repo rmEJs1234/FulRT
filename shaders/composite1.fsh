@@ -19,6 +19,7 @@ uniform sampler2D colortex8;
 uniform sampler2D colortex9;
 uniform sampler2D colortex10;
 uniform sampler2D colortex11;
+uniform sampler2D colortex12;
 #ifdef VOXELRT_DLSS
 uniform sampler2D colortex3;
 #define ALBEDO colortex3
@@ -111,7 +112,8 @@ vec3 throughWater(ivec2 px, vec3 pos, vec3 n, vec4 material, float skyLight) {
 }
 
 // What is behind glass: bent where its surface is not flat, a little out of focus the further behind it is, and darker
-vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist) {
+// shortcut: of several panes behind each other only the first one dyes fully, the others need their own pass
+vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
     vec3 a = abs(n), side = a.x > max(a.y, a.z) ? vec3(sign(n.x), 0.0, 0.0) : a.y > a.z ? vec3(0.0, sign(n.y), 0.0) : vec3(0.0, 0.0, sign(n.z));
     vec2 bend = (mat3(gbufferModelView) * (n - side * dot(n, side))).xy * -0.07 / (1.0 + dist * 0.15) * viewHeight;
     float behind = texelFetch(depthtex1, px, 0).r, thick = behind >= 1.0 ? 40.0 : length(playerPos(px, behind) - pos);
@@ -126,7 +128,7 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist) {
 #endif
         if (isGlass(texelFetch(colortex2, q, 0))) sum += vec4(min(texelFetch(colortex0, q, 0).rgb, vec3(20.0)), 1.0);
     }
-    return (sum.a > 0.0 ? sum.rgb / sum.a : texelFetch(colortex0, px, 0).rgb) * exp(-0.46 / max(abs(dot(side, pos)) / dist, 0.35)); // more glass to pass at an angle
+    return (sum.a > 0.0 ? sum.rgb / sum.a : texelFetch(colortex0, px, 0).rgb) * mix(vec3(1.0), dye, 0.9) * exp(-0.46 / max(abs(dot(side, pos)) / dist, 0.35)); // more glass to pass at an angle
 }
 
 void main() {
@@ -150,7 +152,7 @@ void main() {
             color = color * cloud.a + cloud.rgb;
         }
         color = applyFog(color, pos / dist, dist);
-    } else if (depth < 1.0 && isGlass(material)) color = throughGlass(px, pos, n, dist);
+    } else if (depth < 1.0 && isGlass(material)) color = throughGlass(px, pos, n, dist, dyeOf(material));
     else if (isEyeInWater == 1 && depth >= 0.56 && depth < 1.0) color = withCaustics(color, pos, px);
 #ifdef REFLECTIONS
     if (depth < 1.0 && f0 > 0.01 && (isEyeInWater == 0 || (water && isEyeInWater == 1))) {
@@ -187,7 +189,7 @@ void main() {
         if (left < 0.999) color = mix(mistColor(pos / dist), color, left);
     }
 #ifdef LIGHT_SHAFTS
-    if (isEyeInWater == 0) color += readLow(colortex11, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true).r * (1.0 - rainStrength) * lightRadiance() * mix(vec3(1.0), vec3(1.02, 0.99, 0.96), closedIn);
+    if (isEyeInWater == 0) color += readLow(colortex12, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true).rgb * (1.0 - rainStrength) * lightRadiance() * mix(vec3(1.0), vec3(1.02, 0.99, 0.96), closedIn);
     else color += readLow(colortex11, depthtex0, px, depth, 1, false).rgb;
 #endif
     if (isEyeInWater == 0) color += stareLight(pos / dist, depth >= 1.0 ? 1e9 : dist);

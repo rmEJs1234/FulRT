@@ -21,12 +21,14 @@ const int colortex8Format = RGBA16F;
 const int colortex9Format = RGBA16F;
 const int colortex10Format = RGBA16F;
 const int colortex11Format = RGBA16F;
+const int colortex12Format = RGBA16F;
 */
 const bool colortex3Clear = false;
 const bool colortex4Clear = false;
 const bool colortex7Clear = false;
 const bool colortex9Clear = false;
 const bool colortex11Clear = false;
+const bool colortex12Clear = false;
 const vec4 colortex0ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 /* RENDERTARGETS: 6 */
 uniform vec3 relativeEyePosition; // player to camera, not zero in third person

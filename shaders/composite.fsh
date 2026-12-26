@@ -13,9 +13,11 @@ uniform sampler2D colortex0;
 uniform sampler2D colortex1;
 uniform sampler2D colortex2;
 uniform sampler2D colortex11;
-/* RENDERTARGETS: 8,11 */
+uniform sampler2D colortex12;
+/* RENDERTARGETS: 8,11,12 */
 layout(location = 0) out vec4 outRefl;    // rgb, a = distance to what is mirrored (0 = not a mirror)
 layout(location = 1) out vec4 outShafts;  // in water: rgb. In air: strength, distance to the beam, distance to the surface, frames gathered
+layout(location = 2) out vec4 outBeam;    // in air: the light of the beam, coloured by glass it came through
 
 vec3 shadeHit(Hit h, float skyVis) {
     // Use the rendered pixel when the hit point is on screen: full texture detail for free
@@ -87,6 +89,7 @@ vec4 airShafts(vec3 dir, float dist) {
     vec4 start = vec4(seed & 255u, (seed >> 8) & 255u, (seed >> 16) & 255u, seed >> 24) / 256.0;
     float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + 0.6180340 * float(frameCounter % 1024));
     float sum = 0.0, far = 0.0;
+    vec3 beams = vec3(0.0), sunlight = lightRadiance();
     for (int i = 0; i < n; i++) {
         float x = (float(i) + jitter) / float(n), t = reach * (dust > 0.0 ? x * x : x), w = (dust > 0.0 ? 2.0 * x : 1.0) / float(n);
         vec3 p = dir * t, o = toVoxel(p), to = lightDir();
@@ -96,21 +99,24 @@ vec4 airShafts(vec3 dir, float dist) {
             to = normalize(to + vec3(sqrt(1.0 - z * z) * vec2(cos(a), sin(a)), z) * 0.03);
         }
         if (trace(o, to, 1e9, ivec3(-1), dust <= 0.0).hit) continue; // players and mobs stand in the beams of a room
-        float air = open, left = lum(tint); // shortcut: glass makes beams in the air weaker but not coloured, that needs two more channels in colortex11
+        float air = open;
+        vec3 dye = min(tint.r, min(tint.g, tint.b)) > 0.99 ? vec3(1.0) : min(dyed(sunlight) / max(sunlight, vec3(1e-4)), vec3(4.0)) * 0.7; // before the next trace() sets it again
         if (dust > 0.0) {
             // Only air under a roof is dusty. Looking up away from the sun sees that roof even from right below the hole
             vec3 l = lightDir();
             Hit roof = trace(o, normalize(vec3(-l.x, max(abs(l.y), 0.5), -l.z)), 1e9, ivec3(-1), true);
             if (roof.hit && !isLeafBlock(roof)) air += closed * min(t * 0.25, 1.0) * exp(-t * 0.03 - length(roof.pos - o) * 0.10); // no glare from a beam right at the eye
         }
-        air *= left * cloudShadow(p) * w * reach;
+        air *= cloudShadow(p) * w * reach;
+        beams += air * dye;
+        air *= max(dye.r, max(dye.g, dye.b));
         sum += air;
         far += air * t;
     }
     vec4 old = texelFetch(colortex11, ivec2(gl_FragCoord.xy), 0);
     far = sum > 0.0 ? max(far / sum, 3.0) : old.a > 0.0 ? old.g : reach * 0.5;
     // Follow the beam itself, not the wall behind it
-    vec3 beam = dir * (old.a > 0.0 ? old.g : far), moved = cameraPosition - previousCameraPosition;
+    vec3 oldBeams = vec3(0.0), beam = dir * (old.a > 0.0 ? old.g : far), moved = cameraPosition - previousCameraPosition;
     vec4 now = gbufferProjection * (gbufferModelView * vec4(beam, 1.0)), was = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(beam + moved, 1.0));
     vec2 uv = gl_FragCoord.xy / vec2(textureSize(colortex11, 0)) + (was.xy / was.w - now.xy / now.w) * 0.5;
     float wall = min(length(dir * dist + moved), 96.0), gathered = 0.0;
@@ -119,9 +125,11 @@ vec4 airShafts(vec3 dir, float dist) {
         vec2 off = (fract(start.zw + float(frameCounter % 1024) * vec2(0.7548777, 0.5698403)) - 0.5) * 2.0 / vec2(textureSize(colortex11, 0));
         for (int i = dust > 0.0 ? 0 : 1; i < 2 && gathered == 0.0; i++) {
             old = texture(colortex11, uv + (i == 0 ? off : vec2(0.0)));
+            oldBeams = texture(colortex12, uv + (i == 0 ? off : vec2(0.0))).rgb;
             if (old.a > 0.0 && abs(old.b - wall) < 0.4 + 0.2 * wall) gathered = min(old.a, 47.0 / (1.0 + 60.0 * length(moved))); // while walking, beams slide past each other and would smear
         }
     }
+    outBeam.rgb = rest ? gathered > 0.0 ? oldBeams : vec3(0.0) : mix(oldBeams, beams, 1.0 / (gathered + 1.0));
     if (rest) return gathered > 0.0 ? vec4(old.rg, min(dist, 96.0), gathered) : vec4(0.0);
     return vec4(mix(old.rg, vec2(sum, far), 1.0 / (gathered + 1.0)), min(dist, 96.0), gathered + 1.0);
 }
@@ -129,7 +137,7 @@ vec4 airShafts(vec3 dir, float dist) {
 void main() {
     ivec2 px = rayPixel(ivec2(gl_FragCoord.xy));
     outRefl = vec4(0.0);
-    outShafts = vec4(0.0);
+    outShafts = outBeam = vec4(0.0);
 #ifdef LIGHT_SHAFTS
     if (hasSkylight && isEyeInWater < 2) {
         bool air = isEyeInWater == 0;

@@ -21,13 +21,16 @@ void main() {
     vec2 dir = off / max(away, 0.2), x = s.xy, v = s.zw;
     float press = smoothstep(1.3, 0.3, away) * smoothstep(1.6, 1.0, feet - ground[i]);
     float w = 8.0 * (0.93 + 0.14 * fract(sin(dot(vec2(cell & 1023), vec2(12.9898, 78.233))) * 43758.5453)); // neighbours do not swing in step
-    float time = min(frameTime, 0.1);
+    float time = min(frameTime, 0.1), go = length(cameraPosition.xz - previousCameraPosition.xz) / max(frameTime, 1e-3);
+    go = go > 30.0 ? 0.0 : min(go / 4.3, 1.3) * smoothstep(5.0, 2.5, away) * smoothstep(1.6, 1.0, feet - ground[i]); // someone walking sets the plants around them swinging, also those they see ahead
+    float turn = 6.2831853 * fract(sin(dot(vec2(cell & 1023), vec2(39.3468, 11.1351))) * 24634.6345);
     int steps = max(int(ceil(time * 200.0)), 1);
     float h = time / float(steps);
     for (int k = 0; k < steps; k++) {
-        vec2 a = -w * w * x - 0.2 * w * v;
-        float lack = press * 2.1 - dot(x, dir);
-        if (press > 0.0 && lack > 0.0) a += dir * lack * 400.0 - v * 26.0; // legs push, they never pull
+        float beat = w * (frameTimeCounter + float(k) * h) + turn;
+        vec2 a = -w * w * x - 0.2 * w * v + go * 24.0 * vec2(sin(beat), cos(beat * 0.83));
+        float lack = press * (2.1 + 0.7 * go * sin(beat)) - dot(x, dir);
+        if (press > 0.0 && lack > 0.0) a += dir * lack * 400.0 - v * mix(26.0, 8.0, min(go, 1.0)); // legs push, they never pull
         v += a * h;
         x += v * h;
     }

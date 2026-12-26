@@ -248,7 +248,8 @@ void main() {
     if (CAMERA > 0.0) c = (c + lensFlare(uv)) * cornerShade(uv);
     c *= localExposure(c, p, texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r >= 1.0) * EXPOSURE * 0.62;
     if (hasSkylight && isEyeInWater == 0 && closedIn > 0.0 && eyes.a > 0.0) {
-        float used = clamp(0.20 / eyes.a, 0.4, 8.0);
+        float used = min(0.20 / eyes.a, 8.0);
+        if (used < 0.4) used = 0.4 * pow(used / 0.4, 0.6); // a white room full of lamps stays bright, but must not dazzle
         c *= mix(1.0, used > 1.0 ? pow(used, mix(0.28, 0.75, smoothstep(0.0, 160.0, float(eyeBrightnessSmooth.y)))) : used, closedIn); // only a little of that where no daylight gets to: caves are dark
         vec3 tint = pow(clamp(lum(eyes.rgb) / max(eyes.rgb, vec3(1e-4)), 0.4, 3.0), vec3(0.35));
         c *= mix(vec3(1.0), tint, closedIn * (1.0 - smoothstep(0.25, 1.0, lum(c)))); // what is nearly white already would turn blue

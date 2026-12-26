@@ -116,16 +116,13 @@ void main() {
             c.a = mix(0.03, 0.40, veil);
         }
     } else if (blockId == 2 || blockId == 3) { // rounded towards the edges of the block, and never perfectly flat in between
-        vec2 q = (uv - tileMid) / max(tileHalf, vec2(1e-6)), rim = smoothstep(0.76, 1.0, abs(q));
-        vec3 w = playerPos + cameraPosition;
-        vec2 m = abs(n.y) > 0.5 ? w.xz : abs(n.x) > 0.5 ? w.zy : w.xy;
+        // A pane is drawn in several strips, so the edges are those of the block and not of the piece
+        vec3 w = playerPos + cameraPosition, t = abs(n.x) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), b = abs(n.y) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+        vec2 m = vec2(dot(w, t), dot(w, b)), q = fract(m) * 2.0 - 1.0, rim = smoothstep(0.76, 1.0, abs(q));
         vec2 bend = sign(q) * rim * 0.28 + (vec2(noise2(m * 1.9), noise2(m * 1.9 + 37.0)) - 0.5) * 0.07;
-        float turn = ux.x * uy.y - ux.y * uy.x;
-        if (abs(turn) > 0.0) {
-            vec3 t = normalize((px * uy.y - py * ux.y) * sign(turn)), b = normalize((py * ux.x - px * uy.x) * sign(turn));
-            n = normalize(n + (t * bend.x + b * bend.y) * smoothstep(40.0, 10.0, length(playerPos)));
-        }
+        n = normalize(n + (t * bend.x + b * bend.y) * smoothstep(40.0, 10.0, length(playerPos)));
         c.a = mix(c.a, min(c.a + 0.3, 0.9), max(rim.x, rim.y) * 0.6); // more glass to look through at the edge
+        if (blockId == 3) c.a *= 0.35; // its colour is in the light that comes through, see throughGlass, not painted on
     }
 #endif
 #ifdef WEATHER
@@ -135,7 +132,7 @@ void main() {
     float sunVis = hasSkylight && c.a > 0.05 && !trace(so, lightDir(), 1e9, ivec3(-1), false).hit ? 1.0 : 0.0;
     vec3 sky = skyRadiance(vec3(0.0, 1.0, 0.0));
 #ifdef WATER
-    if (blockId == 1) sky = mix(vec3(lum(sky)), sky, 0.35); // white strands of water look white in the shade too
+    sky = mix(vec3(lum(sky)), sky, blockId == 1 ? 0.35 : 0.10); // white strands of water look white in the shade too, and glass keeps its own colour
 #endif
     vec3 light = sky * (hasSkylight ? lm.y * lm.y : 1.0)
         + dyed(lightRadiance()) * max(dot(n, lightDir()), 0.0) * sunVis
@@ -240,6 +237,7 @@ void main() {
     }
 #endif
 #ifdef WATER
+    if (blockId == 2 || blockId == 3) outMaterial.rb = packDye(blockId == 3 ? glassDye(albedo) : vec3(1.0));
     if (blockId == 1) outMaterial = vec4(color.r, WATER_F0, color.b, color.g); // rest of the material is the biome tint
 #endif
 #endif

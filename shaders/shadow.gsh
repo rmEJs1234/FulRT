@@ -64,7 +64,7 @@ void addTriangle(uint word) {
                 if (node >= MAX_NODES) return;
                 nodes[node * 2u] = slot;
                 nodes[node * 2u + 1u] = imageAtomicExchange(headImg, ivec3(x, y, z), node + 1u);
-                if (imageAtomicOr(faceImg, ivec3(x, y, z), HAS_TRIS) == 0u) mark(ivec3(x, y, z)); // the first one here says so
+                if ((imageAtomicOr(faceImg, ivec3(x, y, z), HAS_TRIS) & ~WATER_TOP) == 0u) mark(ivec3(x, y, z)); // the first one here says so
             }
         }
     }
@@ -186,6 +186,14 @@ void main() {
     }
 
     int id = vId[0];
+    if (id == 1 && n.y > 0.7) {
+        ivec3 c = ivec3(floor(toVoxel((vRest[0] + vRest[1] + vRest[2]) / 3.0 - vec3(0.0, 0.05, 0.0))));
+        if (inVolume(c)) {
+            imageAtomicOr(faceImg, c, WATER_TOP);
+            imageStore(brickImg, c >> 3, uvec4(1u)); // or begin1.csh would not clear it
+            imageStore(brickImg, ivec3(2, 16, 0), uvec4(1u));
+        }
+    }
     if (id == 1 || id == 2) return;
     bool lava = id == 10;
     float level = lava ? 15.0 : vMidBlock[0].w;
@@ -201,14 +209,13 @@ void main() {
     bool full = min(corner.x, min(corner.y, corner.z)) > 0.49 && max(an.x, max(an.y, an.z)) > 0.99;
     if (full && (gl_PrimitiveIDIn & 1) == 1) return; // the other half of the face says the same
 
-    if (id == 3) { // stops no light, only dyes it: strong colours, and dark glass lets less through
+    if (id == 3) { // stops no light, only dyes it
         vec3 c = toLinear(textureLod(gtexture, vMidUv[0], 4.0).rgb);
-        float most = max(max(c.r, c.g), max(c.b, 0.002));
-        uint word = GLASS | packWord(pow(c / most * pow(most, 0.35), vec3(1.0 / 2.2)));
+        uint word = GLASS | packWord(pow(glassDye(c), vec3(1.0 / 2.2)));
         if (!full) addTriangle(word);
         else if (inVolume(cell)) {
             imageAtomicMax(voxelImg, cell, word);
-            if (imageAtomicOr(faceImg, cell, TINTED) == 0u) mark(cell);
+            if ((imageAtomicOr(faceImg, cell, TINTED) & ~WATER_TOP) == 0u) mark(cell);
         }
         return;
     }
@@ -250,7 +257,7 @@ void main() {
         int axis = an.x > 0.99 ? 0 : an.y > 0.99 ? 1 : 2;
         int face = axis * 2 + (n[axis] > 0.0 ? 1 : 0);
         bool opaque = tex.a > 2.92;
-        if (imageAtomicOr(faceImg, cell, 1u << (opaque ? face : face + 8)) == 0u) mark(cell);
+        if ((imageAtomicOr(faceImg, cell, 1u << (opaque ? face : face + 8)) & ~WATER_TOP) == 0u) mark(cell);
         vec2 size = vec2(textureSize(gtexture, 0));
         vec2 ext = max(abs(vUv[0] - vMidUv[0]), max(abs(vUv[1] - vMidUv[0]), abs(vUv[2] - vMidUv[0]))) * size * 2.0;
         uvec2 m = uvec2(vMidUv[0] * size * 0.5 + 0.5);

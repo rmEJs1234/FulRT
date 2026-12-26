@@ -26,6 +26,7 @@ const uint MAX_TRIS = 1000000u;
 const uint MAX_NODES = 2000000u;
 const uint HAS_TRIS = 1u << 16; // faceTex: bits 0-5 opaque faces, 8-13 cutout faces
 const uint TINTED = 1u << 17; // a full block of coloured glass, its voxel holds the colour
+const uint WATER_TOP = 1u << 18; // the surface of water is in here. Rays do not see it, only waterGlitter in deferred8.fsh looks for it
 const uint GLASS = 3u << 29;  // surface word of coloured glass: both the lit and the lava bit
 
 const float shadowDistance = 128.0;
@@ -63,6 +64,11 @@ uniform bool hasSkylight;
 uniform int worldDay;
 uniform int moonPhase; // 0 full, 4 new, 6 half and growing
 
+// block.properties number of a face. The water in a cauldron belongs to the block of metal, only the tint of the biome gives it away
+int faceId(float entity, vec3 tint) {
+    int id = int(entity + 0.5);
+    return id == 32 && max(tint.r, max(tint.g, tint.b)) - min(tint.r, min(tint.g, tint.b)) > 0.05 ? 1 : id;
+}
 // Leaves and plants, which light shines through. Entities have 1.0 there and water its tint, but water has a g as well
 bool isLeaf(vec4 material) { return material.g == 0.0 && material.b > 0.1 && material.b < 0.5; }
 
@@ -76,6 +82,13 @@ bool isEyes(vec4 material) { return material.g == 0.0 && material.b > 0.9 && abs
 bool isMetal(vec4 material) { return material.g > 0.5; }
 const float GLASS_F0 = 0.05; // only marks glass, see specularOf
 bool isGlass(vec4 material) { return abs(material.g - GLASS_F0) < 0.003; }
+// What coloured glass lets through: strong colours, and dark glass less of it. Kept in the free channels of the material, 4 bits each
+vec3 glassDye(vec3 c) {
+    float most = max(max(c.r, c.g), max(c.b, 0.002));
+    return c / most * pow(most, 0.35);
+}
+vec2 packDye(vec3 c) { vec3 q = floor(sqrt(clamp(c, 0.0, 1.0)) * 15.0 + 0.5); return vec2(q.r * 16.0 + q.g, q.b) / 255.0; }
+vec3 dyeOf(vec4 material) { uvec2 q = uvec2(material.rb * 255.0 + 0.5); vec3 c = vec3(q.x >> 4, q.x & 15u, q.y) / 15.0; return c * c; }
 // Share of the light a solid surface mirrors
 vec3 specularOf(vec4 material, vec3 albedo, float facing) {
     vec3 f0 = isMetal(material) ? albedo : vec3(isGlass(material) ? 0.09 : material.g); // glass mirrors with its front and its back

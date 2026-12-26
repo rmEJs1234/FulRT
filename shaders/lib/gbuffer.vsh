@@ -38,7 +38,7 @@ void main() {
     emission = 0.0;
 #ifdef TERRAIN
     color.a = 1.0; // separateAo: alpha is vanilla AO, which the traced light replaces
-    blockId = int(mc_Entity.x + 0.5);
+    blockId = faceId(mc_Entity.x, gl_Color.rgb);
     emission = at_midBlock.w / 15.0;
     tileMid = mc_midTexCoord;
     tileHalf = abs(uv - mc_midTexCoord);

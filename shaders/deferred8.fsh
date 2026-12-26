@@ -5,6 +5,7 @@
 #include "/lib/sky.glsl"
 #include "/lib/weather.glsl"
 #include "/lib/room.glsl"
+#include "/lib/water.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
@@ -73,6 +74,38 @@ float crowded(vec3 p, vec3 n) {
     }
     return sum;
 }
+// Light that waves mirror runs together in long thin lines, a net with wide meshes. Averages about 1, p in world blocks
+float mirroredNet(vec2 p) {
+    float t = frameTimeCounter;
+    p += (vec2(noise2(p * 0.7 + t * 0.30), noise2(p * 0.7 + 31.0 - t * 0.27)) - 0.5) * 1.5;
+    vec2 a = 1.0 - abs(vec2(noise2(p * 0.95 + t * 0.33), noise2(p * 1.45 + 9.0 - t * 0.38)) * 2.0 - 1.0);
+    return 0.25 + 1.6 * pow(a.x, 9.0) + 1.1 * pow(a.y, 9.0) + 1.5 * pow(a.x * a.y, 5.0);
+}
+// Sunlight that water throws back up: a net of light wandering over ceilings, bridges and walls beside it
+vec3 waterGlitter(vec3 pos, vec3 n) {
+    vec3 l = lightDir(), d = vec3(l.x, -l.y, l.z), sun = lightRadiance(); // the way back to the water, waves only show in the pattern
+    float facing = dot(n, d);
+    if (facing < 0.02 || l.y < 0.05 || sun.r <= 0.0 || texelFetch(brickTex, ivec3(2, 16, 0), 0).r == 0u) return vec3(0.0);
+    const float LEVEL = 0.888, REACH = 40.0;
+    vec3 o = toVoxel(pos) + n * (0.01 + length(pos) * 0.0005);
+    float y = floor(o.y - LEVEL) + LEVEL;
+    for (int i = 0; i < 32; i++, y -= 1.0) {
+        float t = (o.y - y) / l.y;
+        vec3 q = o + d * t;
+        ivec3 cell = ivec3(floor(q));
+        if (t > REACH || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VOL))) break;
+        uint faces = texelFetch(faceTex, cell, 0).r;
+        if ((faces & 63u) != 0u) break; // inside a block
+        if ((faces & WATER_TOP) == 0u) continue;
+        if (trace(o, d, t, ivec3(-1), false).hit) break;
+        vec3 dye = tint;
+        if (trace(q + vec3(0.0, 0.02, 0.0), l, 1e9, ivec3(-1), false).hit) break;
+        float net = mix(1.0, mirroredNet((fromVoxel(q) + cameraPosition).xz), smoothstep(0.0, 2.0, t) * mix(1.0, 0.4, smoothstep(8.0, REACH, t))); // waves need some way to focus the light, further on the lines run into each other
+        // far more than real, a camera set for the sunny water would hardly show it
+        return dyed(sun) * dye * net * facing * min(waterFresnel(l.y, false) * 12.0, 0.6) * smoothstep(REACH, REACH * 0.4, t) * cloudShadow(pos);
+    }
+    return vec3(0.0);
+}
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
 #ifdef VOXELRT_DLSS
@@ -114,6 +147,7 @@ void main() {
         if (leaf) seen += max(mix(vec3(1.0), base / max(lum(base), 0.01), 0.25), 0.0) * mix(vec3(2.2, 1.0, 0.45), vec3(1.15, 1.0, 0.75), smoothstep(0.05, 0.40, sunDir().y)) * (0.18 + 1.2 * pow(against, 4.0));
         light += lightRadiance() * seen * sunSeen * cloudShadow(pos);
     }
+    if (depth > 0.56 && hasSkylight) light += waterGlitter(pos, n);
     bool second = heldBlockLightValue2 > heldBlockLightValue;
     int held = second ? heldBlockLightValue2 : heldBlockLightValue, item = second ? heldItemId2 : heldItemId;
     if (held > 0) { // shortcut: with a light in each hand only the brighter one shines, trace both if that is ever missed
