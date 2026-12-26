@@ -187,7 +187,7 @@ void main() {
         if (left < 0.999) color = mix(mistColor(pos / dist), color, left);
     }
 #ifdef LIGHT_SHAFTS
-    if (isEyeInWater == 0) color += readLow(colortex11, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true).r * lightRadiance() * mix(vec3(1.0), vec3(1.02, 0.99, 0.96), closedIn);
+    if (isEyeInWater == 0) color += readLow(colortex11, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true).r * (1.0 - rainStrength) * lightRadiance() * mix(vec3(1.0), vec3(1.02, 0.99, 0.96), closedIn);
     else color += readLow(colortex11, depthtex0, px, depth, 1, false).rgb;
 #endif
     if (isEyeInWater == 0) color += stareLight(pos / dist, depth >= 1.0 ? 1e9 : dist);

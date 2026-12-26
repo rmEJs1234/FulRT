@@ -172,6 +172,7 @@ void main() {
     float level = lava ? 15.0 : vMidBlock[0].w;
     bool ore = (id == 24 || id == 25) && dot(vRest[0], vRest[0]) < 48.0 * 48.0; // further away their little light is out of sight and only fills the list
     if (ore) level = max(level, ORE_LEVEL);
+    if (id == 12) level = ORE_LEVEL; // caves are full of it, with its own 7 it lights them up like lamps
     if (id == 29) level = 8.0; // the game gives magma hardly any light
     ivec3 cell = ivec3(floor(toVoxel(vRest[0] + vMidBlock[0].xyz)));
 

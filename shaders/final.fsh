@@ -37,7 +37,7 @@ vec3 blurred(vec2 p, float lod) {
 // shortcut: it rains or not by the biome the camera is in, a biome border cannot have rain on one side only
 float rainStreaks(vec3 dir, float dist) {
     const vec2 WIND_LEAN = vec2(0.16, 0.05);
-    const float GAP = 3.4;
+    const float GAP = 3.4, SPEED = 44.0; // blocks per second. Real drops fall at 9, but streaks this long seem to float unless they move by most of their length every frame
     vec2 d = dir.xz + WIND_LEAN * dir.y; // leaned over with the rain, so that drops fall straight down
     float flatness = length(d), left = 1.0, near = 1.0, cellSize = 0.42, heavy = rainStrength * (0.55 + 0.50 * rainGust(cameraPosition.xz) + 0.25 * thunderStrength);
     if (flatness < 0.10) return 0.0;
@@ -58,7 +58,7 @@ float rainStreaks(vec3 dir, float dist) {
             if (t > 0.0 && t < dist) {
                 float across = abs(to.x * d.y - to.y * d.x) / flatness, w = max(0.0040 + 0.0048 * r1, t * pixel * 0.95); // never thinner than a pixel and a half, but then more transparent
                 if (across < w) {
-                    float y = dir.y * t, fall = (y + cameraPosition.y + frameTimeCounter * (17.0 + 7.0 * r1)) / GAP + r * 17.0;
+                    float y = dir.y * t, fall = (y + cameraPosition.y + frameTimeCounter * SPEED * (1.0 + 0.35 * r1) * (1.0 + 0.15 * float(layer))) / GAP + r * 17.0;
                     int drop = int(floor(fall));
                     float r2 = hashCell(ivec3(cell, drop * 4 + layer + 40)), size = 1.1 + 1.3 * r2;
                     float along = (fract(fall) - 0.25 - 0.5 * hashCell(ivec3(cell, drop * 4 + layer + 80))) * GAP;
@@ -80,8 +80,9 @@ float rainStreaks(vec3 dir, float dist) {
         if (t > dist) break;
         vec3 w = cameraPosition + dir * t;
         vec2 q = (w.xz + WIND_LEAN * w.y) * float[3](4.6, 2.9, 1.8)[i];
-        float line = noise3(vec3(q.x, (w.y + frameTimeCounter * 21.0) * float[3](0.42, 0.30, 0.20)[i], q.y));
-        left *= 1.0 - smoothstep(0.42, 0.95, line) * (0.08 + 0.34 * rainGust(w.xz)) * rainStrength * (0.75 + 0.25 * thunderStrength) * smoothstep(1.0, 1.15, dist / t);
+        float line = noise3(vec3(q.x, (w.y + frameTimeCounter * SPEED * 1.3) * float[3](0.42, 0.30, 0.20)[i], q.y));
+        float veil = smoothstep(0.42, 0.95, line) * (0.08 + 0.34 * rainGust(w.xz)) * rainStrength * (0.75 + 0.25 * thunderStrength) * smoothstep(1.0, 1.15, dist / t);
+        if (veil > 0.004 && !trace(toVoxel(dir * t), vec3(0.0, 1.0, 0.0), 1e9, ivec3(-1), true).hit) left *= 1.0 - veil; // not into caves and halls
     }
     return (1.0 - left) * smoothstep(0.10, 0.25, flatness);
 }
@@ -241,8 +242,8 @@ void main() {
     if (CAMERA > 0.0) c = (c + lensFlare(uv)) * cornerShade(uv);
     c *= localExposure(c, p, texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r >= 1.0) * EXPOSURE * 0.62;
     if (hasSkylight && isEyeInWater == 0 && closedIn > 0.0 && eyes.a > 0.0) {
-        float used = clamp(0.20 / eyes.a, 0.4, 10.0);
-        c *= mix(1.0, used > 1.0 ? pow(used, mix(0.35, 1.0, smoothstep(0.0, 120.0, float(eyeBrightnessSmooth.y)))) : used, closedIn); // only a little of that where no daylight gets to: caves are dark
+        float used = clamp(0.20 / eyes.a, 0.4, 8.0);
+        c *= mix(1.0, used > 1.0 ? pow(used, mix(0.28, 0.75, smoothstep(0.0, 160.0, float(eyeBrightnessSmooth.y)))) : used, closedIn); // only a little of that where no daylight gets to: caves are dark
         vec3 tint = pow(clamp(lum(eyes.rgb) / max(eyes.rgb, vec3(1e-4)), 0.4, 3.0), vec3(0.35));
         c *= mix(vec3(1.0), tint, closedIn * (1.0 - smoothstep(0.25, 1.0, lum(c)))); // what is nearly white already would turn blue
     }

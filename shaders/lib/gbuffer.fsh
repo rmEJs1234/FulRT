@@ -180,7 +180,7 @@ void main() {
 #endif
 
 #ifdef HAS_GBUFFER
-    float glow = emission;
+    float glow = blockId == 12 ? emission * 0.6 : emission;
 #ifdef TERRAIN
     if (blockId == 24 || blockId == 25) glow = min(sqrt(oreSpeck(blockId, albedo) * (0.045 + 0.25 * emission) / max(smoothstep(0.05, 0.6, lum(albedo)), 0.03)), 1.0); // evened out against what deferred8 does with dark colours
 #endif

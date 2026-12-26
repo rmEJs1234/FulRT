@@ -31,7 +31,7 @@ void main() {
     memoryBarrierShared(); barrier();
     if (gl_LocalInvocationIndex == 0u && turn) {
         float now = smoothstep(0.72, 0.92, float(blocked) / 64.0), old = closedIn >= 0.0 && closedIn <= 1.0 ? closedIn : now;
-        old = mix(old, now, 1.0 - exp(-frameTime * 16.0));
+        old = mix(old, now, 1.0 - exp(-frameTime * 5.0));
         closedIn = abs(old - now) < 0.004 ? now : old;
     }
 }
