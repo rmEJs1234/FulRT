@@ -4,6 +4,9 @@ const vec3 WATER_TINT = vec3(0.247, 0.463, 0.894); // the game's default, used w
 
 bool isWater(vec4 material) { return abs(material.g - WATER_F0) < 0.006; }
 
+// Looking down into water shows its ground, looking along it mostly what it mirrors
+bool seesGround(vec4 material, vec3 dir) { return isWater(material) && isEyeInWater == 0 && dir.y < -0.28; }
+
 // Wind waves: many small waves with sharp crests that push each other around. Returns the slope of the surface
 vec2 waveSlope(vec2 p, float dist) {
     float k = 0.55, size = 1.0, sum = 0.0;
@@ -56,10 +59,14 @@ float caustic(vec2 p) {
     float b = 1.0 - abs(noise2(p * 1.7 - w + 9.0 - t * 0.26) * 2.0 - 1.0);
     return 0.35 + 5.5 * pow(a * b, 5.0);
 }
-// The same line of light hits every point below it
+// Sunlight inside water, steeper than in air. The same line of light hits every point below it
+vec3 lightInWater() {
+    vec2 l = lightDir().xz / 1.33;
+    return vec3(l.x, sqrt(1.0 - dot(l, l)), l.y);
+}
 vec2 alongLight(vec3 world) {
-    vec3 l = lightDir();
-    return world.xz - l.xz / max(l.y, 0.2) * world.y;
+    vec3 l = lightInWater();
+    return world.xz - l.xz / l.y * world.y;
 }
 
 // Light lost per block: red goes first, then whatever the biome's water does not look like
@@ -76,11 +83,12 @@ vec3 waterScatter(vec3 tint, float skyLight) {
 
 // How much of the light a water surface mirrors, total reflection from below included
 float waterFresnel(float c, bool fromBelow) {
-    if (fromBelow) {
-        float s2 = (1.0 - c * c) * 1.33 * 1.33;
-        if (s2 >= 1.0) return 1.0;
-        c = sqrt(1.0 - s2);
+    if (!fromBelow) return WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - c, 5.0);
+    float sum = 0.0; // ripples too small to see blur the edge of the round window to the sky
+    for (int i = -2; i <= 2; i++) {
+        float x = clamp(c + float(i) * 0.035, 0.0, 1.0), inAir = sqrt(max(1.0 - (1.0 - x * x) * 1.33 * 1.33, 0.0));
+        sum += WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - inAir, 5.0);
     }
-    return WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - c, 5.0);
+    return sum / 5.0;
 }
 float eyeSkyLight() { return clamp(float(eyeBrightnessSmooth.y) / 240.0, 0.0, 1.0); }

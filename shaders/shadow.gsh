@@ -15,6 +15,7 @@ layout(std430, binding = 2) writeonly buffer Triangles { uint tris[]; };
 layout(std430, binding = 3) writeonly buffer Nodes { uint nodes[]; };
 uniform sampler2D gtexture;
 uniform int renderStage;
+uniform int entityId;
 in vec2 vUv[];
 in vec2 vMidUv[];
 in vec4 vColor[];
@@ -76,6 +77,22 @@ void main() {
     if (area < 1e-7) return;
     n /= area;
 
+    if (!terrain && entityId == 50) { // flames on a burning body: a stack of pictures, each narrower than the one below. The lowest becomes a light
+        vec3 a = vRest[1] - vRest[0], b = vRest[2] - vRest[1], c = vRest[0] - vRest[2];
+        float la = length(a), lb = length(b), lc = length(c), most = max(la, max(lb, lc)), least = min(la, min(lb, lc)), high = la + lb + lc - most - least;
+        if (least < high * 0.68) return;
+        vec3 at = toVoxel((most == la ? vRest[0] + vRest[1] : most == lb ? vRest[1] + vRest[2] : vRest[2] + vRest[0]) * 0.5 + vec3(0.0, high * 0.25, 0.0));
+        ivec3 cell = ivec3(floor(at));
+        if (!inVolume(cell)) return;
+        const uint LEVEL = 14u;
+        uint prev = imageAtomicMax(voxelImg, cell, BURNING | (LEVEL << 24) | packWord(fract(at)));
+        imageStore(brickImg, cell >> 3, uvec4(1u));
+        if (((prev >> 30) & 1u) == 0u) {
+            uint slot = atomicAdd(lightCount, 1u);
+            if (slot < MAX_LIGHTS) lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | (LEVEL << 23) | MOVES;
+        }
+        return;
+    }
     if (!terrain) {
         // Every mob has its own texture, so its colour is baked per triangle
         vec2 mid = (vUv[0] + vUv[1] + vUv[2]) / 3.0;
@@ -94,7 +111,27 @@ void main() {
     if (id == 1 || id == 2) return;
     bool lava = id == 10;
     float level = lava ? 15.0 : vMidBlock[0].w;
+    bool ore = (id == 24 || id == 25) && dot(vRest[0], vRest[0]) < 48.0 * 48.0; // further away their little light is out of sight and only fills the list
+    if (ore) level = max(level, ORE_LEVEL);
     ivec3 cell = ivec3(floor(toVoxel(vRest[0] + vMidBlock[0].xyz)));
+
+    // A triangle whose corners are all block corners is half of a full block face
+    vec3 corner = min(abs(vMidBlock[0].xyz), min(abs(vMidBlock[1].xyz), abs(vMidBlock[2].xyz)));
+    vec3 an = abs(n);
+    bool full = min(corner.x, min(corner.y, corner.z)) > 0.49 && max(an.x, max(an.y, an.z)) > 0.99;
+
+    if (id == 3) { // stops no light, only dyes it: strong colours, and dark glass lets less through
+        vec3 c = toLinear(textureLod(gtexture, vMidUv[0], 4.0).rgb);
+        float most = max(max(c.r, c.g), max(c.b, 0.002));
+        uint word = GLASS | packWord(pow(c / most * pow(most, 0.35), vec3(1.0 / 2.2)));
+        if (!full) addTriangle(word);
+        else if (inVolume(cell)) {
+            imageAtomicMax(voxelImg, cell, word);
+            imageAtomicOr(faceImg, cell, TINTED);
+            imageStore(brickImg, cell >> 3, uvec4(1u));
+        }
+        return;
+    }
 
     vec4 tex = vec4(0.0);
     for (int i = 0; i < 3; i++) {
@@ -108,7 +145,15 @@ void main() {
         else if (id == 21) col = vec3(0.35, 0.85, 1.0);
         else if (id == 22) col = vec3(1.0, 0.22, 0.12);
         else if (id == 23) col = vec3(0.50, 1.0, 0.55);
-        else {
+        else if (ore) { // the colour of the mineral without the stone around it
+            vec2 half_ = max(abs(vUv[0] - vMidUv[0]), max(abs(vUv[1] - vMidUv[0]), abs(vUv[2] - vMidUv[0])));
+            vec3 sum = vec3(0.0);
+            for (int i = 0; i < 64; i++) {
+                vec3 s = toLinear(textureLod(gtexture, vMidUv[0] + half_ * (vec2(i & 7, i >> 3) * 0.25 - 0.875), 0.0).rgb);
+                sum += s * oreSpeck(id, s);
+            }
+            col = pow(sum / max(max(sum.r, sum.g), max(sum.b, 1e-4)), vec3(1.0 / 2.2));
+        } else {
             col *= tex.rgb / max(tex.a, 0.01);
             col = mix(vec3(1.0), col / max(max(col.r, col.g), max(col.b, 0.05)), 0.7);
         }
@@ -117,10 +162,7 @@ void main() {
     uint word = (listed ? 1u << 30 : 0u) | (lava ? 1u << 29 : 0u) | (n.y > 0.9 ? 1u << 28 : 0u)
         | (uint(level + 0.5) << 24) | packWord(col);
 
-    // A triangle whose corners are all block corners is half of a full block face
-    vec3 corner = min(abs(vMidBlock[0].xyz), min(abs(vMidBlock[1].xyz), abs(vMidBlock[2].xyz)));
-    vec3 an = abs(n);
-    if (min(corner.x, min(corner.y, corner.z)) > 0.49 && max(an.x, max(an.y, an.z)) > 0.99) {
+    if (full) {
         if (!inVolume(cell)) return;
         int axis = an.x > 0.99 ? 0 : an.y > 0.99 ? 1 : 2;
         int face = axis * 2 + (n[axis] > 0.0 ? 1 : 0);

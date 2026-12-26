@@ -22,6 +22,8 @@ const uint MAX_LIGHTS = 4092u;
 const uint MAX_TRIS = 1000000u;
 const uint MAX_NODES = 2000000u;
 const uint HAS_TRIS = 1u << 16; // faceTex: bits 0-5 opaque faces, 8-13 cutout faces
+const uint TINTED = 1u << 17; // a full block of coloured glass, its voxel holds the colour
+const uint GLASS = 3u << 29;  // surface word of coloured glass: both the lit and the lava bit
 
 const float shadowDistance = 128.0;
 const float shadowDistanceRenderMul = 1.0;
@@ -41,6 +43,7 @@ uniform vec3 sunPosition;
 uniform vec3 shadowLightPosition;
 uniform vec3 fogColor;
 uniform float rainStrength;
+uniform float skyRain; // follows rainStrength slowly, see shaders.properties: the game changes the weather within 5 seconds
 uniform float wetness;
 uniform int biome_precipitation; // where the camera is: 0 dry, 1 rain, 2 snow
 uniform float viewWidth;
@@ -55,6 +58,7 @@ uniform int frameCounter;
 uniform int isEyeInWater;
 uniform ivec2 eyeBrightnessSmooth;
 uniform bool hasSkylight;
+uniform int moonPhase; // 0 full, 4 new, 6 half and growing
 
 // Leaves and plants, which light shines through. Entities have 1.0 there and water its tint, but water has a g as well
 bool isLeaf(vec4 material) { return material.g == 0.0 && material.b > 0.1 && material.b < 0.5; }
@@ -65,14 +69,23 @@ vec3 leafMovement(vec4 material) {
     return isLeaf(material) ? vec3(floor(material.r * 255.0 + 0.5) - 128.0, 0.0, floor(material.a * 255.0 + 0.5) - 128.0) / 127.0 * LEAF_SPEED : vec3(0.0);
 }
 bool isMetal(vec4 material) { return material.g > 0.5; }
+const float GLASS_F0 = 0.05; // only marks glass, see specularOf
+bool isGlass(vec4 material) { return abs(material.g - GLASS_F0) < 0.003; }
 // Share of the light a solid surface mirrors
 vec3 specularOf(vec4 material, vec3 albedo, float facing) {
-    vec3 f0 = isMetal(material) ? albedo : vec3(material.g);
+    vec3 f0 = isMetal(material) ? albedo : vec3(isGlass(material) ? 0.09 : material.g); // glass mirrors with its front and its back
     return f0 + (max(vec3(material.a), f0) - f0) * pow(1.0 - facing, 5.0);
 }
 
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
+
+const float ORE_LEVEL = 4.0; // block light an ore gives off
+// The mineral in an ore texture: coloured in grey stone, bright in netherrack
+float oreSpeck(int id, vec3 albedo) {
+    float most = max(albedo.r, max(albedo.g, albedo.b)), least = min(albedo.r, min(albedo.g, albedo.b));
+    return id == 24 ? smoothstep(0.25, 0.50, (most - least) / max(most, 1e-3)) * smoothstep(0.06, 0.14, most) : smoothstep(0.08, 0.16, lum(albedo));
+}
 
 // Player space (camera-relative, world axes) <-> voxel volume space
 vec3 toVoxel(vec3 p) { return p + fract(cameraPosition) + vec3(VOL) * 0.5; }
@@ -85,6 +98,7 @@ vec3 voxelColor(uint v) {
 
 // Colour of the light a lamp gives off. Yellow lamps shine orange, their textures are paler than fire
 vec3 lampColor(uint v) {
+    if (v >= 3u << 30) return vec3(1.30, 0.42, 0.12); // someone on fire
     vec3 c = voxelColor(v);
     return c * mix(vec3(1.0), vec3(1.30, 0.82, 0.62), clamp((c.r - c.b) / max(c.r, 0.01), 0.0, 1.0));
 }
@@ -143,15 +157,16 @@ vec3 rayDir(vec2 uv) {
 }
 
 vec3 sunDir() { return normalize(mat3(gbufferModelViewInverse) * sunPosition); }
+float moonFull() { return 0.5 + 0.5 * cos(float(moonPhase) * 0.7853982); }
 vec3 lightDir() { return normalize(mat3(gbufferModelViewInverse) * shadowLightPosition); }
 
 vec3 lightRadiance() {
     if (!hasSkylight) return vec3(0.0);
     float s = sunDir().y;
     vec3 day = mix(vec3(2.5, 1.05, 0.32), vec3(2.9, 2.38, 1.80), smoothstep(0.0, 0.42, s));
-    vec3 c = s > 0.0 ? day : vec3(0.085, 0.115, 0.22);
-    c = mix(c, vec3(0.88, 1.00, 1.20) * lum(c), rainStrength * 0.9);
-    return c * smoothstep(0.0, 0.1, abs(s)) * (1.0 - 0.9 * rainStrength);
+    vec3 c = s > 0.0 ? day : vec3(0.085, 0.115, 0.22) * mix(0.55, 1.0, moonFull());
+    c = mix(c, vec3(0.88, 1.00, 1.20) * lum(c), skyRain * 0.9);
+    return c * smoothstep(0.0, 0.1, abs(s)) * (1.0 - 0.9 * skyRain);
 }
 
 vec3 skyRadiance(vec3 d) {
@@ -170,23 +185,27 @@ vec3 skyRadiance(vec3 d) {
         vec3 low = mix(mix(vec3(0.700, 0.240, 0.190), vec3(3.200, 0.600, 0.120), near), mix(vec3(0.300, 0.130, 0.170), vec3(2.200, 0.380, 0.070), near), late);
         c = mix(c, mix(mix(high, mid, exp(-3.0 * up)), low, exp(-7.0 * up)), dusk);
     }
-    return mix(c, vec3(0.81, 1.00, 1.38) * lum(c) * 0.80, rainStrength * 0.9);
+    return mix(c, vec3(0.81, 1.00, 1.38) * lum(c) * 0.80, skyRain * 0.9);
 }
 
 // Light from the sky on the ground: less blue than the sky looks, and more of it when the sun is low or it rains
 vec3 skyFill(vec3 d) {
     vec3 c = skyRadiance(d);
     float s = sunDir().y;
-    float low = smoothstep(0.40, 0.15, s) * smoothstep(-0.26, -0.06, s) * (1.0 - rainStrength);
-    return mix(vec3(lum(c)), c, 0.66 + 0.34 * rainStrength) * (1.1 + 0.35 * rainStrength) * mix(vec3(1.0), vec3(2.9, 2.3, 1.7), low);
+    float low = smoothstep(0.40, 0.15, s) * smoothstep(-0.26, -0.06, s) * (1.0 - skyRain);
+    return mix(vec3(lum(c)), c, 0.66 + 0.34 * skyRain) * (1.1 + 0.35 * skyRain) * mix(vec3(1.0), vec3(2.9, 2.3, 1.7), low);
 }
 
 vec3 applyFog(vec3 c, vec3 dir, float dist) {
-    return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)) * (1.0 - 0.45 * rainStrength), smoothstep(0.65, 1.0, dist / far));
+    return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)) * (1.0 - 0.45 * skyRain), smoothstep(0.65, 1.0, dist / far));
 }
 
 // Torches reach as far as LIGHT_RANGE, dim lights like glow lichen less
-float lightReach(uint l) { return LIGHT_RANGE * min(float(l >> 23) / 14.0, 1.0); }
+// Listed light: cell x8 y7 z8, level(4), moves(1). One that moves keeps its place inside the cell in the voxel's colour bits
+const uint MOVES = 1u << 27;
+const uint BURNING = 3u << 30; // its voxel word, no block has both bits and a level
+float lightLevel(uint l) { return float((l >> 23) & 15u); }
+float lightReach(uint l) { return LIGHT_RANGE * min(lightLevel(l) / 14.0, 1.0); }
 
 uint rngState;
 uint hash(uint v) { // PCG

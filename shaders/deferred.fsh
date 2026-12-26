@@ -2,6 +2,7 @@
 // Path traces indirect + block light, and one shadow ray towards the sun, at the ray render scale
 #include "/lib/common.glsl"
 #include "/lib/trace.glsl"
+#include "/lib/sky.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex1;
 uniform sampler2D colortex2;
@@ -26,9 +27,10 @@ const bool colortex9Clear = false;
 const bool colortex11Clear = false;
 const vec4 colortex0ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 /* RENDERTARGETS: 6 */
+uniform vec3 relativeEyePosition; // player to camera, not zero in third person
 layout(location = 0) out vec4 outLight;    // rgb light, a = 0 for sky, else 1 + sun visibility
 
-vec3 tracePath(vec3 o, vec3 n, float skyVis, bool hand) {
+vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
     vec3 total = sampleLights(o, n, 32u);
     vec3 through = vec3(1.0);
     for (int b = 0; b < RT_BOUNCES; b++) {
@@ -39,6 +41,7 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, bool hand) {
             through /= go;
         }
         Hit h = trace(o, dir, 64.0, ivec3(-1), hand && b == 0);
+        through *= tint;
         if (!h.hit) {
             total += through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis;
             break;
@@ -47,6 +50,8 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, bool hand) {
             total += through * emittedLight(h.data);
             break;
         }
+        // Corners in the open are not as dark as two bounces make them
+        if (b == 0 && open > 0.0) total += through * skyFill(vec3(dir.x, abs(dir.y), dir.z)) * 0.75 * open * open * smoothstep(6.0, 0.0, length(h.pos - o));
         vec3 albedo = hitAlbedo(h);
         through *= albedo;
         o = h.pos;
@@ -58,6 +63,12 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, bool hand) {
     return min(total, vec3(12.0));
 }
 
+
+// In first person nobody sees the own body, so the ground it stands on must not be pitch black. Light from around passes
+// through it there, its shadows from the sun and from lamps stay
+bool underOwnFeet(vec3 pos, vec3 n) {
+    return n.y > 0.5 && dot(relativeEyePosition, relativeEyePosition) < 0.25 && pos.y < -0.3 && pos.y > -2.2 && rand() < smoothstep(1.1, 0.5, length(pos.xz));
+}
 
 void main() {
     ivec2 px = rayPixel(ivec2(gl_FragCoord.xy));
@@ -80,20 +91,27 @@ void main() {
     vec3 light = vec3(0.0);
     vec3 o = toVoxel(pos) + n * (0.01 + dist * 0.0005);
     float sun = 0.0;
+    vec3 stained = vec3(0.0);
     bool leaf = isLeaf(texelFetch(colortex2, px, 0)), behind = dot(n, lightDir()) <= 0.0;
     if (hasSkylight && lm.y > 0.01 && (!behind || leaf)) { // deep in a cave there is no sun, a chunk that is not loaded yet must not let it in
         vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
         // Past the traced volume skylight is the only hint left
         sun = max(a.x, max(a.y, a.z)) > 0.97 ? smoothstep(0.85, 0.95, lm.y)
             : trace(behind ? toVoxel(pos) + l * 1.1 : o, l, 1e9, ivec3(-1), depth < 0.56).hit ? 0.0 : 1.0;
+        // Only one number per pixel is kept for the sun, so what glass adds in colour travels with the other light
+        float least = min(tint.r, min(tint.g, tint.b));
+        if (sun > 0.0 && least < 0.99) {
+            sun *= least;
+            stained = max(dyed(lightRadiance()) - lightRadiance() * least, vec3(0.0)) * max(dot(n, lightDir()), 0.0) * cloudShadow(pos);
+        }
     }
     if (edge < 1.0) {
-        for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis, depth < 0.56);
+        for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis, hasSkylight ? lm.y : 0.0, depth < 0.56 || underOwnFeet(pos, n));
         light /= float(RT_SPP);
     }
     vec3 vanilla = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y * 0.8 : 1.0)
         + vec3(1.0, 0.65, 0.35) * pow(lm.x, 4.0) * 1.5;
-    light = mix(light, vanilla, edge);
+    light = mix(light, vanilla, edge) + stained;
     if (any(isnan(light)) || any(isinf(light))) light = vec3(0.0);
     outLight = vec4(light, 1.0 + sun);
 }

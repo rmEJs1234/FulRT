@@ -3,6 +3,9 @@ uniform sampler2D gtexture;
 uniform float alphaTestRef;
 uniform vec4 entityColor;
 uniform int renderStage;
+#ifdef ENTITY
+uniform int entityId;
+#endif
 in vec2 uv;
 in vec2 lm;
 in vec4 color;
@@ -40,6 +43,9 @@ void main() {
 #endif
 #ifdef ENTITY
     c.rgb = mix(c.rgb, entityColor.rgb, entityColor.a);
+#endif
+#ifdef WATER
+    if (blockId == 2 && c.a < 0.12) c = vec4(0.62, 0.76, 0.74, 0.12); // the holes in plain glass
 #endif
 #ifdef SKY
 #ifdef UNTEXTURED
@@ -83,7 +89,24 @@ void main() {
         albedo = toLinear(color.rgb) * 0.25;
         // composite1 colours the water by its depth. Falling water has no depth to speak of, so it keeps some body here
         c.a = n.y > 0.5 ? 0.04 : 0.45;
-        if (n.y > 0.5) n = waterNormal(playerPos.xz + cameraPosition.xz, length(playerPos));
+        if (abs(n.y) > 0.5) n = waterNormal(playerPos.xz + cameraPosition.xz, length(playerPos)) * sign(n.y); // seen from below too
+        else { // ripples running down falling water
+            vec3 w = playerPos + cameraPosition;
+            bool x = abs(n.x) > abs(n.z);
+            vec2 m = vec2(x ? w.z : w.x, w.y * 0.5 + mod(frameTimeCounter, 1000.0) * 1.6) * 3.0, r = vec2(noise2(m), noise2(m + 37.0)) - 0.5;
+            n = normalize(n + (x ? vec3(0.0, r.y * 0.5, r.x) : vec3(r.x, r.y * 0.5, 0.0)) * 0.22 * smoothstep(40.0, 10.0, length(playerPos)));
+        }
+    } else if (blockId == 2 || blockId == 3) { // rounded towards the edges of the block, and never perfectly flat in between
+        vec2 q = (uv - tileMid) / max(tileHalf, vec2(1e-6)), rim = smoothstep(0.76, 1.0, abs(q));
+        vec3 w = playerPos + cameraPosition;
+        vec2 m = abs(n.y) > 0.5 ? w.xz : abs(n.x) > 0.5 ? w.zy : w.xy;
+        vec2 bend = sign(q) * rim * 0.28 + (vec2(noise2(m * 1.9), noise2(m * 1.9 + 37.0)) - 0.5) * 0.07;
+        float turn = ux.x * uy.y - ux.y * uy.x;
+        if (abs(turn) > 0.0) {
+            vec3 t = normalize((px * uy.y - py * ux.y) * sign(turn)), b = normalize((py * ux.x - px * uy.x) * sign(turn));
+            n = normalize(n + (t * bend.x + b * bend.y) * smoothstep(40.0, 10.0, length(playerPos)));
+        }
+        c.a = mix(c.a, min(c.a + 0.3, 0.9), max(rim.x, rim.y) * 0.6); // more glass to look through at the edge
     }
 #endif
 #ifdef WEATHER
@@ -92,7 +115,7 @@ void main() {
     vec3 so = toVoxel(playerPos) + n * 0.02;
     float sunVis = hasSkylight && c.a > 0.05 && !trace(so, lightDir(), 1e9, ivec3(-1), false).hit ? 1.0 : 0.0;
     vec3 light = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y : 1.0)
-        + lightRadiance() * max(dot(n, lightDir()), 0.0) * sunVis
+        + dyed(lightRadiance()) * max(dot(n, lightDir()), 0.0) * sunVis
         + vec3(1.0, 0.65, 0.35) * pow(lm.x, 4.0) * 1.5 + 0.02 + nightVision * 0.4;
     float dist = length(playerPos);
     outColor = vec4(applyFog(albedo * (light + emission * LIGHT_STRENGTH), playerPos / dist, dist), c.a);
@@ -121,15 +144,22 @@ void main() {
 
 #ifdef HAS_GBUFFER
     float glow = emission;
+#ifdef TERRAIN
+    if (blockId == 24 || blockId == 25) glow = min(sqrt(oreSpeck(blockId, albedo) * (0.045 + 0.25 * emission) / max(smoothstep(0.05, 0.6, lum(albedo)), 0.03)), 1.0); // evened out against what deferred8 does with dark colours
+#endif
 #ifdef GLOW
     glow = 1.0;
 #endif
+#ifdef ENTITY
+    if (entityId == 50) glow = 1.0; // flames on a burning body
+#endif
     float f0 = 0.0, rough = 0.0;
 #ifdef WATER
-    f0 = 0.04;
+    f0 = blockId == 2 || blockId == 3 ? GLASS_F0 : 0.04;
 #else
 #if defined TERRAIN && !defined FORWARD
     if (puddle > 0.5) f0 = 0.04;
+    else if (blockId == 2) f0 = GLASS_F0;
     else if (blockId != 10 && (blockId < 40 || blockId > 44) && emission < 0.5) {
         bool shiny = blockId >= 30;
         if (shiny) {

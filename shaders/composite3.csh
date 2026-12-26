@@ -74,10 +74,18 @@ void main() {
         }
     }
 
+    bool glass = depth < 1.0 && isGlass(material);
+    if (glass || (depth < 1.0 && seesGround(material, normalize(pos)))) { // follow what is seen through it
+        depth = texelFetch(depthtex1, px, 0).r;
+        view = viewFromDepth(uv, depth);
+        pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz;
+        z = depth < 1.0 ? -view.z : far * 4.0;
+    }
+
     vec2 motion = vec2(0.0);
     if (depth >= 0.56) { // the hand moves with the camera
         vec3 p = depth < 1.0 ? pos + cameraPosition - previousCameraPosition : pos;
-        if (depth < 1.0 && material.b > 0.5 && !water) p -= entityMovement(pos);
+        if (depth < 1.0 && (material.b > 0.5 || glass) && !water) p -= entityMovement(pos);
         if (depth < 1.0) p -= leafMovement(material);
         if (depth >= 1.0 && texelFetch(colortex10, low, 0).a < 0.9) p = previousCloud(normalize(pos));
         vec4 clip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(p, 1.0));

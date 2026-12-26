@@ -1,7 +1,7 @@
 // Wind in plants and leaves. Needs common.glsl and sky.glsl.
 // Gusts roll over the land: plants lie down one after another as the front passes, spring back a little too far behind
 // it and hardly move in between. Whoever walks through them pushes them aside.
-uniform vec3 relativeEyePosition; // camera to player, not zero in third person
+uniform vec3 relativeEyePosition; // player to camera, not zero in third person
 const vec2 WIND_DIR = vec2(0.953, 0.303);
 
 float gust(float along, float across, float t) {

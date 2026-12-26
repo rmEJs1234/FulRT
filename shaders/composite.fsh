@@ -43,23 +43,23 @@ vec3 shadeHit(Hit h, float skyVis) {
     return albedo * (light + (((h.data >> 24) & 15u) != 0u ? emittedLight(h.data) : vec3(0.0)));
 }
 
-// Sunlight scattered by water on the way to the camera
+// Sunlight scattered by water on the way to the camera: broad curtains of light that fill the whole sea.
+// shortcut: nothing in the water blocks them, only how little sky reaches the camera does, so a roof right next to open water throws no gap
 vec3 waterShafts(vec3 dir, float dist) {
-    const int N = 3;
-    float reach = min(dist, 36.0), jitter = dither(gl_FragCoord.xy), c = dot(dir, lightDir());
-    vec3 absorb = waterAbsorb(WATER_TINT), sum = vec3(0.0);
+    const int N = 14;
+    float reach = min(dist, 40.0), jitter = dither(gl_FragCoord.xy);
+    vec3 absorb = waterAbsorb(WATER_TINT), sum = vec3(0.0), l = lightInWater();
     float depth = (1.0 - eyeSkyLight()) * 15.0; // skylight drops one level per block of water
+    float along = smoothstep(0.80, 0.99, abs(dot(dir, l))); // looking along the beams they would all seem to come out of one point
     for (int i = 0; i < N; i++) {
-        vec3 p = dir * reach * (float(i) + jitter) / float(N);
-        if (trace(toVoxel(p), lightDir(), 1e9, ivec3(-1), true).hit) continue;
-        float sun = cloudShadow(p) / float(N);
-        for (int k = 0; k < 4; k++) { // beams are thin, look for them more often than for shadows
-            float t = reach * (float(i) + (float(k) + jitter) * 0.25) / float(N);
-            p = dir * t;
-            sum += 0.25 * sun * pow(caustic(alongLight(p + cameraPosition) * 0.45), 1.3) * exp(-absorb * (t + max(depth - p.y, 0.0)));
-        }
+        float t = reach * (float(i) + jitter) / float(N);
+        vec3 p = dir * t;
+        vec2 q = alongLight(p + cameraPosition);
+        float beam = pow(caustic(q * 0.30), 0.8) * (0.35 + 1.3 * noise2(q * 0.11 + frameTimeCounter * 0.03));
+        sum += mix(beam, 0.8, along) * exp(-absorb * (t + max(depth - p.y, 0.0)));
     }
-    return sum * reach * lightRadiance() * (min(phase(c, 0.6), 4.0) + 0.3) * waterBody(WATER_TINT) * 0.10;
+    return sum / float(N) * reach * lightRadiance() * cloudShadow(dir * reach * 0.3) * smoothstep(0.05, 0.45, eyeSkyLight())
+        * (min(phase(dot(dir, l), 0.25), 1.2) + 0.45) * waterBody(WATER_TINT) * 0.15;
 }
 
 // The same for air. A few samples a frame are far too noisy for a thin beam, so they are averaged over the last 48
@@ -83,15 +83,15 @@ vec4 airShafts(vec3 dir, float dist) {
             float z = u.x * 2.0 - 1.0, a = 6.2831853 * u.y;
             to = normalize(to + vec3(sqrt(1.0 - z * z) * vec2(cos(a), sin(a)), z) * 0.03);
         }
-        if (trace(o, to, 1e9, ivec3(-1), true).hit) continue;
-        float air = open;
+        if (trace(o, to, 1e9, ivec3(-1), dust <= 0.0).hit) continue; // players and mobs stand in the beams of a room
+        float air = open, left = lum(tint); // shortcut: glass makes beams in the air weaker but not coloured, that needs two more channels in colortex11
         if (dust > 0.0) {
             // Only air under a roof is dusty. Looking up away from the sun sees that roof even from right below the hole
             vec3 l = lightDir();
             Hit roof = trace(o, normalize(vec3(-l.x, max(abs(l.y), 0.5), -l.z)), 1e9, ivec3(-1), true);
             if (roof.hit && !isLeafBlock(roof)) air += closed * min(t * 0.25, 1.0) * exp(-t * 0.03 - length(roof.pos - o) * 0.10); // no glare from a beam right at the eye
         }
-        air *= cloudShadow(p) * w * reach;
+        air *= left * cloudShadow(p) * w * reach;
         sum += air;
         far += air * t;
     }
@@ -150,6 +150,7 @@ void main() {
     float skyVis = hasSkylight ? smoothstep(0.0, 0.2, g.w) : 1.0;
     vec3 o = toVoxel(pos) + n * 0.01;
     Hit h = trace(o, r, 1e9, ivec3(-1), depth < 0.56);
+    vec3 glass = tint; // the rays for its light set it again
     if (h.hit) outRefl = vec4(shadeHit(h, skyVis), length(h.pos - o) + 0.01);
     else if (fromBelow) outRefl = vec4(vec3(0.0), 60.0);
     else if (r.y < 0.0 && a > 0.0025) outRefl = vec4(skyRadiance(vec3(r.x, 0.0, r.z)) * 0.3 * skyVis, 500.0);
@@ -158,6 +159,7 @@ void main() {
         vec4 cloud = marchClouds(r, 1e9, rand(), 9);
         outRefl = vec4((skyView(r, a > 0.0025 ? 0.0 : 12.0) * cloud.a + cloud.rgb) * skyVis, 500.0);
     }
+    outRefl.rgb *= glass;
     if (a > 0.0025) outRefl.rgb = min(outRefl.rgb, vec3(5.0)); // one lucky ray must not make a spark
     if (fromBelow) {
         vec3 left = exp(-waterAbsorb(WATER_TINT) * outRefl.a);

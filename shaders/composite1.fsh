@@ -78,19 +78,45 @@ vec3 throughWater(ivec2 px, vec3 pos, vec3 n, vec4 material, float skyLight) {
     float near = texelFetch(depthtex0, px, 0).r, depth = texelFetch(depthtex1, px, 0).r;
     bool below = isEyeInWater == 1;
     float thick = depth >= 1.0 ? 40.0 : length(playerPos(px, depth) - pos);
-    vec2 bend = (mat3(gbufferModelView) * vec3(n.x, 0.0, n.z)).xy * min(thick * 0.25, 1.0) * (below ? 0.9 : 0.45) / (1.0 + length(pos) * 0.08);
-    ivec2 q = clamp(px + ivec2(bend * size.y), ivec2(0), ivec2(size) - 1);
+    vec3 flat_ = abs(n.y) > 0.5 ? vec3(0.0, n.y, 0.0) : abs(n.x) > abs(n.z) ? vec3(n.x, 0.0, 0.0) : vec3(0.0, 0.0, n.z);
+    vec2 bend = (mat3(gbufferModelView) * (n - flat_)).xy * thick / (thick + 3.0) * (below ? 0.9 : 0.24) / (1.0 + length(pos) * 0.08);
+    ivec2 q = px;
+    float bent = depth;
+    for (int i = 0; i < 4; i++) { // next to the shore bend less and less instead of tearing the picture there
+        ivec2 at = px + ivec2(bend * size.y);
+        if (at != clamp(at, ivec2(0), ivec2(size) - 1)) { bend *= 0.5; continue; } // nothing to see out there, and the last row would smear into stripes
 #ifdef VOXELRT_DLSS // only the traced pixels hold finished light
-    q = rayPixel(q / RT_STRIDE);
+        at = rayPixel(at / RT_STRIDE);
 #endif
-    float bent = texelFetch(depthtex1, q, 0).r;
-    if (bent < near || !isWater(texelFetch(colortex2, q, 0))) { q = px; bent = depth; }
+        float there = texelFetch(depthtex1, at, 0).r;
+        if (there >= near && isWater(texelFetch(colortex2, at, 0))) { q = at; bent = there; break; }
+        bend *= 0.5;
+    }
     vec3 color = texelFetch(colortex0, q, 0).rgb;
     if (below) return color;
     vec3 ground = playerPos(q, bent), tint = material.rab, absorb = waterAbsorb(tint);
     thick = bent >= 1.0 ? 40.0 : length(ground - pos);
     if (bent < 1.0) color = mix(color, withCaustics(color, ground, q), smoothstep(0.0, 2.5, thick) * 0.8) * exp(-absorb * max(pos.y - ground.y, 0.0));
     return color * exp(-absorb * thick) + 0.7 * waterScatter(tint, skyLight * skyLight * mix(0.4, 1.0, cloudShadow(pos))) * (1.0 - exp(-absorb * thick * 1.5));
+}
+
+// What is behind glass: bent where its surface is not flat, a little out of focus the further behind it is, and darker
+vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist) {
+    vec3 a = abs(n), side = a.x > max(a.y, a.z) ? vec3(sign(n.x), 0.0, 0.0) : a.y > a.z ? vec3(0.0, sign(n.y), 0.0) : vec3(0.0, 0.0, sign(n.z));
+    vec2 bend = (mat3(gbufferModelView) * (n - side * dot(n, side))).xy * -0.07 / (1.0 + dist * 0.15) * viewHeight;
+    float behind = texelFetch(depthtex1, px, 0).r, thick = behind >= 1.0 ? 40.0 : length(playerPos(px, behind) - pos);
+    bend *= thick / (thick + 0.7); // what touches the glass is not moved
+    float blur = viewHeight * 0.011 * thick / (thick + 3.0) / (1.0 + dist * 0.06), turn = dither(gl_FragCoord.xy) * 6.2831853;
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 12; i++) {
+        float at = turn + float(i) * 2.3999632;
+        ivec2 q = clamp(px + ivec2(bend + vec2(cos(at), sin(at)) * sqrt((float(i) + 0.5) / 12.0) * blur), ivec2(0), ivec2(viewWidth, viewHeight) - 1);
+#ifdef VOXELRT_DLSS // only the traced pixels hold finished light
+        q = rayPixel(q / RT_STRIDE);
+#endif
+        if (isGlass(texelFetch(colortex2, q, 0))) sum += vec4(min(texelFetch(colortex0, q, 0).rgb, vec3(20.0)), 1.0);
+    }
+    return (sum.a > 0.0 ? sum.rgb / sum.a : texelFetch(colortex0, px, 0).rgb) * exp(-0.46 / max(abs(dot(side, pos)) / dist, 0.35)); // more glass to pass at an angle
 }
 
 void main() {
@@ -114,7 +140,8 @@ void main() {
             color = color * cloud.a + cloud.rgb;
         }
         color = applyFog(color, pos / dist, dist);
-    } else if (isEyeInWater == 1 && depth >= 0.56 && depth < 1.0) color = withCaustics(color, pos, px);
+    } else if (depth < 1.0 && isGlass(material)) color = throughGlass(px, pos, n, dist);
+    else if (isEyeInWater == 1 && depth >= 0.56 && depth < 1.0) color = withCaustics(color, pos, px);
 #ifdef REFLECTIONS
     if (depth < 1.0 && f0 > 0.01 && (isEyeInWater == 0 || (water && isEyeInWater == 1))) {
 #ifdef VOXELRT_DLSS
@@ -130,6 +157,7 @@ void main() {
     }
 #endif
     if (isEyeInWater == 1) {
+        if (!water && depth >= 0.56 && depth < 1.0) color *= exp(-waterAbsorb(WATER_TINT) * (1.0 - g.w) * 10.0); // the light had to come down through the water first
         vec3 left = exp(-waterAbsorb(WATER_TINT) * min(dist, 200.0));
         color = color * left + waterScatter(WATER_TINT, eyeSkyLight()) * mix(0.45, 1.5, pos.y / dist * 0.5 + 0.5) * (1.0 - left);
     }

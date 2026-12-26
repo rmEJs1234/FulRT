@@ -2,7 +2,9 @@
 // Temporal anti-aliasing: accumulates the jittered frames into a supersampled image
 #include "/lib/common.glsl"
 #include "/lib/sky.glsl"
+#include "/lib/water.glsl"
 uniform sampler2D depthtex0;
+uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
 uniform sampler2D colortex2;
 uniform sampler2D colortex7;
@@ -54,6 +56,8 @@ void main() {
             if (z < depth) { depth = z; front = q; }
         }
     }
+    vec4 material = texelFetch(colortex2, px, 0);
+    if (isGlass(material) || (seesGround(material, rayDir(uv)))) { front = px; depth = texelFetch(depthtex1, px, 0).r; } // follow what is seen through it
     mean /= 9.0;
     vec3 dev = sqrt(max(sq / 9.0 - mean * mean, vec3(0.0))) * 1.25;
 

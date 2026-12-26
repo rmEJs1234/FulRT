@@ -2,6 +2,7 @@
 // Is the camera in a room? 64 rays into the upper half of the surroundings look for solid roof and walls.
 // Skylight cannot tell: it also drops under a tree.
 #include "/lib/common.glsl"
+#define NO_TINT
 #include "/lib/trace.glsl"
 layout(local_size_x = 64) in;
 const ivec3 workGroups = ivec3(1, 1, 1);

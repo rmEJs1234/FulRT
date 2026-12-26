@@ -1,6 +1,7 @@
 #version 430 compatibility
 // Combines albedo, traced light and direct sun
 #include "/lib/common.glsl"
+#include "/lib/trace.glsl"
 #include "/lib/sky.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex0;
@@ -10,8 +11,10 @@ uniform sampler2D colortex4;
 uniform sampler2D colortex5;
 uniform sampler2D colortex10;
 in vec2 uv;
-uniform int heldItemId, heldBlockLightValue, heldBlockLightValue2;
-uniform vec3 relativeEyePosition; // camera to player, not zero in third person
+uniform int heldItemId, heldItemId2, heldBlockLightValue, heldBlockLightValue2;
+uniform bool isRightHanded;
+uniform vec3 playerLookVector;
+uniform vec3 relativeEyePosition; // player to camera, not zero in third person
 #ifdef VOXELRT_DLSS
 // DLSS cleans up the raw rays itself: use them as they are and keep the albedo for it
 uniform sampler2D colortex6;
@@ -41,6 +44,18 @@ float sunVisibility(ivec2 px, vec3 n) {
     return sum / total;
 }
 
+// Where the light in the hand is, seen from the camera. In front of a wall the hand does not reach into it
+vec3 handLight(bool left) {
+    bool own = dot(relativeEyePosition, relativeEyePosition) < 0.25;
+    vec3 eye = own ? vec3(0.0) : -relativeEyePosition;
+    vec3 ahead = own ? -gbufferModelViewInverse[2].xyz : normalize(vec3(playerLookVector.x, 0.0, playerLookVector.z) + 1e-5);
+    vec3 right = own ? gbufferModelViewInverse[0].xyz : vec3(-ahead.z, 0.0, ahead.x);
+    vec3 d = ahead * 0.45 + right * (left ? -0.45 : 0.45) + (own ? gbufferModelViewInverse[1].xyz * -0.35 : vec3(0.0, -0.55, 0.0));
+    float len = length(d);
+    d /= len;
+    Hit h = trace(toVoxel(eye), d, len + 0.1, ivec3(-1), true);
+    return eye + d * (h.hit ? max(length(h.pos - toVoxel(eye)) - 0.1, 0.0) : len);
+}
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
 #ifdef VOXELRT_DLSS
@@ -80,12 +95,26 @@ void main() {
         if (leaf) seen += max(mix(vec3(1.0), base / max(lum(base), 0.01), 0.25), 0.0) * mix(vec3(2.2, 1.0, 0.45), vec3(1.15, 1.0, 0.75), smoothstep(0.05, 0.40, sunDir().y)) * (0.18 + 1.2 * pow(against, 4.0));
         light += lightRadiance() * seen * sunSeen * cloudShadow(pos);
     }
-    int held = max(heldBlockLightValue, heldBlockLightValue2);
-    if (held > 0) { // a torch in the hand. So close to the eye that its shadows are out of sight
-        vec3 d = relativeEyePosition + vec3(0.0, -0.3, 0.0) - pos;
-        float d2 = dot(d, d), level = float(held) / 15.0, window = max(1.0 - d2 / (LIGHT_RANGE * LIGHT_RANGE), 0.0);
-        light += (heldItemId == 21 ? vec3(0.11, 0.55, 0.62) : heldItemId == 22 ? vec3(1.30, 0.03, 0.01) : heldItemId == 23 ? vec3(0.22, 1.0, 0.27) : vec3(1.30, 0.42, 0.12))
-            * (depth < 0.56 ? 0.05 : max(dot(n, d) / sqrt(d2 + 1e-4), 0.0) * 0.7 + 0.3 * step(0.0, dot(n, d))) * level * level * window * window * LIGHT_STRENGTH / (d2 + 1.5);
+    bool second = heldBlockLightValue2 > heldBlockLightValue;
+    int held = second ? heldBlockLightValue2 : heldBlockLightValue, item = second ? heldItemId2 : heldItemId;
+    if (held > 0) { // shortcut: with a light in each hand only the brighter one shines, trace both if that is ever missed
+        vec3 d = handLight(second == isRightHanded) - pos;
+        float d2 = dot(d, d), level = float(held) / 15.0, window = max(1.0 - d2 / (LIGHT_RANGE * LIGHT_RANGE), 0.0), facing = dot(n, d) / sqrt(d2 + 1e-4);
+        if (window > 0.0 && (facing > 0.0 || depth < 0.56)) {
+            vec3 lamp = (item == 21 ? vec3(0.11, 0.55, 0.62) : item == 22 ? vec3(1.30, 0.03, 0.01) : item == 23 ? vec3(0.22, 1.0, 0.27) : vec3(1.30, 0.42, 0.12))
+                * (depth < 0.56 ? 0.05 : facing * 0.7 + 0.3) * level * level * window * window * LIGHT_STRENGTH / (d2 + 1.5)
+                * mix(0.25, 1.0, smoothstep(0.2, 1.4, d2)); // eyes would get used to what is right beside the flame
+            if (depth < 0.56) light += lamp; // the hand itself
+            else {
+#ifdef VOXELRT_DLSS
+                initRng(px); // DLSS smooths soft edges, without it they stay hard and need no smoothing
+                d += randomSphere() * 0.05;
+#endif
+                float len = length(d);
+                bool dark = blockedToBody(toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), d / len, len);
+                light += (dark ? vec3(0.0) : dyed(lamp) * 0.95) + lamp * 0.05; // a little comes back from what is around
+            }
+        }
     }
     light += emission * emission * LIGHT_STRENGTH * smoothstep(0.05, 0.6, lum(base));
     float dist = length(pos);

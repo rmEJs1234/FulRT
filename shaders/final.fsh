@@ -1,13 +1,17 @@
 #version 430 compatibility
 // Falling rain, bloom, exposure and film curve
 #include "/lib/common.glsl"
+#define NO_TINT
 #include "/lib/trace.glsl"
 #include "/lib/sky.glsl"
 #include "/lib/room.glsl"
+#include "/lib/stars.glsl"
 uniform sampler2D depthtex0;
+uniform sampler2D depthtex1;
+uniform sampler2D colortex10;
 uniform sampler2D colortex0;
 uniform sampler2D colortex2;
-uniform vec3 relativeEyePosition; // camera to player, not zero in third person
+uniform vec3 relativeEyePosition; // player to camera, not zero in third person
 in vec2 uv;
 const bool colortex0MipmapEnabled = true;
 layout(location = 0) out vec4 outColor;
@@ -67,7 +71,7 @@ float rainStreaks(vec3 dir, float dist) {
     return (1.0 - left) * smoothstep(0.10, 0.25, flatness);
 }
 
-layout(std430, binding = 4) buffer Eyes { vec4 eyes, eyesNext; };
+layout(std430, binding = 4) buffer Eyes { vec4 eyes, eyesNext; float inWater, splash; };
 // Average colour and brightness of the picture, slowly following it
 void lookAround() {
     vec4 sum = vec4(0.0);
@@ -131,20 +135,44 @@ vec3 motionBlur(vec3 sharp) {
     return sum.a > 0.0 ? mix(sharp, sum.rgb / sum.a, smoothstep(1.0, 2.5, len)) : sharp;
 }
 
+// The picture through water in front of the eye: colours split towards the edges, blurred right after going in or out
+vec3 throughWet(vec2 p) {
+    vec2 d = p - 0.5, split = d * dot(d, d) * (0.022 * float(isEyeInWater == 1) + 0.03 * splash);
+    vec3 c = vec3(textureLod(colortex0, p + split, 0.0).r, textureLod(colortex0, p, 0.0).g, textureLod(colortex0, p - split, 0.0).b);
+    float lod = splash * splash * 4.5;
+    if (lod < 0.05) return c;
+    vec3 soft = vec3(blurred(p + split, 1.0 + floor(lod)).r, blurred(p, 1.0 + floor(lod)).g, blurred(p - split, 1.0 + floor(lod)).b);
+    vec3 less = lod < 1.0 ? c : vec3(blurred(p + split, floor(lod)).r, blurred(p, floor(lod)).g, blurred(p - split, floor(lod)).b);
+    return mix(less, soft, fract(lod));
+}
+
 void main() {
     vec2 p = uv;
+    bool wet = isEyeInWater == 1 || splash > 0.02;
+    if (isEyeInWater != 1 && wet) { // water running down the view
+        vec2 q = p * vec2(viewWidth / viewHeight * 7.0, 2.6) + vec2(0.0, frameTimeCounter * 1.6);
+        p = clamp(p + (vec2(noise2(q), noise2(q + 19.0)) - 0.5) * vec2(0.05, 0.03) * splash, 0.0, 1.0);
+    }
     if (isEyeInWater == 1) p = (p - 0.5) * 0.994 + 0.5 + vec2(sin(p.y * 14.0 + frameTimeCounter * 1.4), cos(p.x * 12.0 + frameTimeCounter * 1.1)) * 0.0016;
-    vec3 c = isEyeInWater == 1 ? textureLod(colortex0, p, 0.0).rgb : texelFetch(colortex0, ivec2(gl_FragCoord.xy), 0).rgb;
+    vec3 c = wet ? throughWet(p) : texelFetch(colortex0, ivec2(gl_FragCoord.xy), 0).rgb;
 #if defined TAA && !defined VOXELRT_DLSS
-    if (SHARPNESS > 0.0 && isEyeInWater != 1) c = sharpened(ivec2(gl_FragCoord.xy), c);
+    if (SHARPNESS > 0.0 && !wet) c = sharpened(ivec2(gl_FragCoord.xy), c);
 #endif
-    if (MOTION_BLUR > 0.0 && isEyeInWater != 1) c = motionBlur(c);
+    if (MOTION_BLUR > 0.0 && !wet) c = motionBlur(c);
     if (BLOOM > 0.0) {
     float start = log2(viewHeight / 1080.0) + 2.0; // the same size on every screen
     vec3 glow = vec3(0.0);
     for (int i = 0; i < 5; i++) glow += blurred(p, max(floor(start + 0.5), 1.0) + float(i)) * 0.2;
     c = mix(c, glow, isEyeInWater == 1 ? min(BLOOM * 2.0, 0.4) : BLOOM * 0.7);
     c += max(glow - 0.7, 0.0) * BLOOM * 1.6; // bright things light up the air around them
+    }
+    if (isEyeInWater == 0) {
+        ivec2 px = ivec2(clamp(p, 0.0, 0.9999) * vec2(viewWidth, viewHeight));
+        bool glass = isGlass(texelFetch(colortex2, px, 0));
+        if ((glass ? texelFetch(depthtex1, px, 0) : texelFetch(depthtex0, px, 0)).r >= 1.0) {
+            vec3 stars = starView(rayDir(p + taaJitter(frameCounter) * 0.5)); // the picture does not shake any more
+            if (stars.r > 0.0) c += stars * readLow(colortex10, depthtex1, px, 1.0, 1, false).a * (glass ? 0.6 : 1.0);
+        }
     }
     if (rainStrength > 0.0 && biome_precipitation == 1 && isEyeInWater == 0 && hasSkylight) {
         float depth = texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r;
@@ -164,7 +192,7 @@ void main() {
     }
     c = clamp(c * (2.51 * c + 0.09) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); // ACES fit with lifted shadows
     c = pow(c, vec3(1.0 / 2.2));
-    c = clamp(mix(vec3(lum(c)), c, 1.10 - 0.20 * rainStrength), 0.0, 1.0);
+    c = clamp(mix(vec3(lum(c)), c, 1.10 - 0.20 * skyRain), 0.0, 1.0);
     initRng(ivec2(gl_FragCoord.xy));
     outColor = vec4(c + (rand() - 0.5) / 255.0, 1.0);
 }

@@ -9,6 +9,18 @@ layout(std430, binding = 1) readonly buffer LightGrid { uint grid[]; };
 layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
 layout(std430, binding = 3) readonly buffer Nodes { uint nodes[]; };
 
+#ifdef NO_TINT // where only hit or miss counts. In final.fsh the unused colour even crashes NVIDIA's shader compiler (621.24)
+#define DYE(c)
+#else
+#define DYE(c) tint *= c
+#endif
+vec3 tint = vec3(1.0); // what coloured glass left of the light, set by every trace()
+// Light behind that glass. A lamp has little blue to let through, so part of its other light counts too: blue glass has to shine blue
+vec3 dyed(vec3 light) {
+    float most = max(tint.r, max(tint.g, tint.b)), least = min(tint.r, min(tint.g, tint.b));
+    return mix(light, vec3(lum(light) + max(light.r, max(light.g, light.b))) * 0.5, 0.75 * (1.0 - least / max(most, 1e-4))) * tint;
+}
+
 struct Hit { bool hit; vec3 pos; vec3 normal; uint data; ivec2 texel; };
 
 // Atlas texel under a point on a full block face
@@ -43,6 +55,10 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
         if (b2 < -1e-4 || b1 + b2 > 1.0001) continue;
         float dist = dot(e2, qv) / det;
         if (dist < 1e-4 || dist > tMax) continue;
+        if (!entity && (word & GLASS) == GLASS) { // a pane: in through one side, out through the other
+            DYE(sqrt(voxelColor(word)));
+            continue;
+        }
         ivec2 texel = ivec2(-1);
         if (!entity) {
             vec2 uv = unpackUnorm2x16(tris[t + 6]) * (1.0 - b1 - b2) + unpackUnorm2x16(tris[t + 7]) * b1 + unpackUnorm2x16(tris[t + 8]) * b2;
@@ -62,6 +78,8 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
 // `stopCell` ends the ray early without a hit (used for shadow rays towards a light).
 Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
     Hit h = Hit(false, o, vec3(0.0), 0u, ivec2(-1));
+    tint = vec3(1.0);
+    uint glass = 0u;
     ivec3 cell = ivec3(floor(o));
     if (cell == stopCell || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VOL))) return h;
     ivec3 stepDir = ivec3(d.x < 0.0 ? -1 : 1, d.y < 0.0 ? -1 : 1, d.z < 0.0 ? -1 : 1);
@@ -91,6 +109,11 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
         cell[axis] += stepDir[axis];
         if (cell == stopCell || cell[axis] < 0 || cell[axis] >= VOL[axis]) return h;
         faces = texelFetch(faceTex, cell, 0).r;
+        if ((faces & TINTED) != 0u) { // blocks of one colour in a row dye only once, like one thick piece
+            uint word = texelFetch(voxelTex, cell, 0).r;
+            if (word != glass) { DYE(voxelColor(word)); }
+            glass = word;
+        } else glass = 0u;
         int face = axis * 2 + (stepDir[axis] < 0 ? 1 : 0);
         if ((faces & (257u << face)) != 0u) {
             ivec2 texel = cubeTexel(cell, o + d * t, axis);
@@ -117,13 +140,30 @@ vec3 randomSphere() {
 }
 vec3 cosineDir(vec3 n) { return normalize(n * 1.001 + randomSphere()); }
 
+// Something in the way of a light that a body carries: that body is all around it, so bodies only count from one block away
+bool blockedToBody(vec3 o, vec3 d, float len) {
+    float far = max(len - 1.0, 0.0);
+    vec3 dye = vec3(1.0);
+    if (far > 0.0) {
+        if (trace(o, d, far, ivec3(-1), false).hit) return true;
+        dye = tint;
+    }
+    bool hit = trace(o + d * far, d, len - far, ivec3(-1), true).hit;
+    tint *= dye;
+    return hit;
+}
+
+vec3 lightPlace(ivec3 cell, uint word) {
+    return vec3(cell) + (word >= BURNING ? vec3((word >> 16) & 255u, (word >> 8) & 255u, word & 255u) / 255.0 : vec3(0.5));
+}
 float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     cell = ivec3(l & 255u, (l >> 8) & 127u, (l >> 15) & 255u);
-    float level = float(l >> 23) / 15.0;
-    vec3 d = vec3(cell) + 0.5 - p;
+    bool moves = (l & MOVES) != 0u;
+    float level = lightLevel(l) / 15.0;
+    vec3 d = lightPlace(cell, moves ? texelFetch(voxelTex, cell, 0).r : 0u) - p;
     float d2 = dot(d, d);
     float reach = lightReach(l), window = max(1.0 - d2 / (reach * reach), 0.0);
-    return max(dot(n, d) / sqrt(d2 + 1e-4), 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6);
+    return max(dot(n, d) / sqrt(d2 + 1e-4), moves && d2 < 1.2 ? 0.25 : 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6);
 }
 
 int gridBase(vec3 p) {
@@ -149,10 +189,12 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
         if (w > 0.0 && rand() * sum <= w) chosen = cell;
     }
     if (chosen.x < 0) return vec3(0.0);
-    vec3 d = vec3(chosen) + 0.5 + (vec3(rand(), rand(), rand()) - 0.5) * 0.2 - p; // the size of a flame: a bigger light has softer shadows
+    uint word = texelFetch(voxelTex, chosen, 0).r;
+    bool burning = word >= BURNING;
+    vec3 d = lightPlace(chosen, word) + (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2) - p; // the size of a flame: a bigger light has softer shadows
     float len = length(d);
-    if (trace(p, d / len, len, chosen, false).hit) return vec3(0.0);
-    return lampColor(texelFetch(voxelTex, chosen, 0).r) * sum * float(count) / float(tries) * float(grid[base] >> 8) / 256.0;
+    if (burning ? blockedToBody(p, d / len, len) : trace(p, d / len, len, chosen, false).hit) return vec3(0.0);
+    return dyed(lampColor(word)) * sum * float(count) / float(tries) * float(grid[base] >> 8) / 256.0;
 }
 
 vec3 emittedLight(uint v) {
@@ -166,5 +208,5 @@ vec3 sampleSun(vec3 p, vec3 n) {
     vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
     float ndl = dot(n, l);
     if (ndl <= 0.0 || radiance.x <= 0.0) return vec3(0.0);
-    return trace(p, l, 1e9, ivec3(-1), false).hit ? vec3(0.0) : radiance * ndl;
+    return trace(p, l, 1e9, ivec3(-1), false).hit ? vec3(0.0) : dyed(radiance) * ndl;
 }

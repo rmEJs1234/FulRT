@@ -15,7 +15,7 @@ const uint KEEP = uint(GRID_STRIDE - 1);
 int rankOf(uint l, vec3 lo, out float strength) {
     ivec3 c = ivec3(l & 255u, (l >> 8) & 127u, (l >> 15) & 255u);
     vec3 p = vec3(c) + 0.5, d = p - clamp(p, lo, lo + 16.0);
-    float d2 = dot(d, d), reach = lightReach(l), level = float(l >> 23) / 15.0;
+    float d2 = dot(d, d), reach = lightReach(l), level = lightLevel(l) / 15.0;
     strength = level * level / (d2 + 16.0);
     if (d2 >= reach * reach) return 0;
     ivec3 world = c + ivec3(floor(cameraPosition));
