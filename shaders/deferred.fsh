@@ -3,6 +3,7 @@
 #include "/lib/common.glsl"
 #include "/lib/trace.glsl"
 #include "/lib/sky.glsl"
+#include "/lib/memory.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex1;
 uniform sampler2D colortex2;
@@ -30,36 +31,56 @@ const vec4 colortex0ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 uniform vec3 relativeEyePosition; // player to camera, not zero in third person
 layout(location = 0) out vec4 outLight;    // rgb light, a = 0 for sky, else 1 + sun visibility
 
-vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
-    vec3 total = sampleLights(o, n, 32u);
-    vec3 through = vec3(1.0);
-    for (int b = 0; b < RT_BOUNCES; b++) {
+// Sunlit things light up what is next to them, stronger and more colourful than real
+vec3 sunTint(vec3 albedo) { return min(max(mix(vec3(lum(albedo)), albedo, 1.35), 0.0) / max(albedo, vec3(0.004)), vec3(1.8)); }
+
+// Light that comes to a surface over one more bounce or several, through = what of it will reach the eye
+vec3 laterBounces(vec3 o, vec3 n, float skyVis, vec3 seen) {
+    vec3 total = vec3(0.0), through = vec3(1.0);
+    for (int b = 1; b < RT_BOUNCES; b++) {
+        // the darker the light has become, the fewer rays follow it, and those count for more
+        vec3 left = seen * through;
+        float go = clamp(max(left.r, max(left.g, left.b)), 0.12, 0.6);
+        if (rand() > go) break;
+        through /= go;
         vec3 dir = cosineDir(n);
-        if (b > 0) { // the darker the light has become, the fewer rays follow it, and those count for more
-            float go = clamp(max(through.r, max(through.g, through.b)), 0.12, 0.6);
-            if (rand() > go) break;
-            through /= go;
-        }
-        Hit h = trace(o, dir, 64.0, ivec3(-1), hand && b == 0);
+        Hit h = trace(o, dir, 64.0, ivec3(-1), false);
         through *= tint;
-        if (!h.hit) {
-            total += through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis;
-            break;
-        }
-        if (isLava(h.data)) {
-            total += through * emittedLight(h.data);
-            break;
-        }
-        // Corners in the open are not as dark as two bounces make them
-        if (b == 0 && open > 0.0) total += through * skyFill(vec3(dir.x, abs(dir.y), dir.z)) * 0.75 * open * open * smoothstep(6.0, 0.0, length(h.pos - o));
+        if (!h.hit) return total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis;
+        if (isLava(h.data)) return total + through * emittedLight(h.data);
         vec3 albedo = hitAlbedo(h);
         through *= albedo;
         o = h.pos;
         n = h.normal;
-        // Sunlit things light up what is next to them, stronger and more colourful than real
-        vec3 tint = max(mix(vec3(lum(albedo)), albedo, 1.35), 0.0) / max(albedo, vec3(0.004));
-        total += through * ((skyVis > 0.0 ? sampleSun(o, n) * skyVis * BOUNCE_LIGHT * min(tint, vec3(1.8)) : vec3(0.0)) + sampleLights(o, n, 12u));
+        total += through * ((skyVis > 0.0 ? sampleSun(o, n) * skyVis * BOUNCE_LIGHT * sunTint(albedo) : vec3(0.0)) + sampleLights(o, n, 12u));
     }
+    return total;
+}
+
+vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
+    vec3 total = sampleLights(o, n, 32u), dir = cosineDir(n);
+    Hit h = trace(o, dir, 64.0, ivec3(-1), hand);
+    vec3 through = tint;
+    if (!h.hit) return min(total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis, vec3(12.0));
+    if (isLava(h.data)) return min(total + through * emittedLight(h.data), vec3(12.0));
+    // Corners in the open are not as dark as two bounces make them
+    if (open > 0.0) total += through * skyFill(vec3(dir.x, abs(dir.y), dir.z)) * 0.75 * open * open * smoothstep(6.0, 0.0, length(h.pos - o));
+    vec3 albedo = hitAlbedo(h), radiance = lightRadiance();
+    through *= albedo;
+    vec4 light; // rgb from everywhere else, a = share of the sun
+    int slot = h.texel.x >= 0 ? recall(h.pos, h.normal, skyVis > 0.5) : -1; // mobs move on
+    if (slot >= 0 && memory[slot].count >= TRUSTED && rand() > 0.2) light = vec4(unpackHalf2x16(memory[slot].rg), unpackHalf2x16(memory[slot].bs));
+    else {
+        light = vec4(0.0);
+        if (skyVis > 0.0 && radiance.x > 0.0) {
+            vec3 sun = sampleSun(h.pos, h.normal), share = sun / max(radiance, vec3(1e-6));
+            light.a = min(share.r, min(share.g, share.b));
+            light.rgb = (sun - radiance * light.a) * skyVis * BOUNCE_LIGHT; // what coloured glass added
+        }
+        light.rgb += sampleLights(h.pos, h.normal, 12u) + laterBounces(h.pos, h.normal, skyVis, through);
+        if (slot >= 0 && !any(isnan(light))) remember(slot, light);
+    }
+    total += through * (radiance * light.a * skyVis * BOUNCE_LIGHT * sunTint(albedo) + light.rgb);
     return min(total, vec3(12.0));
 }
 

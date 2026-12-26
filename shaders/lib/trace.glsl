@@ -4,6 +4,7 @@ uniform usampler3D headTex;
 uniform usampler3D uvSideTex;
 uniform usampler3D uvTopTex;
 uniform usampler3D brickTex;
+uniform usampler3D maskTex;
 uniform sampler2D atlasTex;
 layout(std430, binding = 1) readonly buffer LightGrid { uint grid[]; };
 layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
@@ -89,27 +90,39 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
     int top = d.y > 0.0 ? int(texelFetch(brickTex, ivec3(0, 16, 0), 0).r) : 99;
     ivec3 brick = cell >> 3;
     if (brick.y >= top) return h;
-    bool air = texelFetch(brickTex, brick, 0).r == 0u;
+    ivec3 small = cell >> ivec3(2, 1, 2), room = ivec3(3); // room = size of the empty box around the ray, as powers of two
+    uint mask = 0u;
+    if (texelFetch(brickTex, brick, 0).r != 0u) {
+        mask = texelFetch(maskTex, small, 0).r;
+        room = mask == 0u ? ivec3(2, 1, 2) : ivec3(0);
+    }
     for (int i = 0; i < 384; i++) {
-        vec3 side = (vec3(air ? (brick + ahead) * 8 : cell + ahead) - o) * inv;
+        vec3 side = (vec3(((cell >> room) + ahead) << room) - o) * inv;
         float t = min(side.x, min(side.y, side.z));
         if ((faces & HAS_TRIS) != 0u && hitTriangles(cell, o, d, min(t + 0.001, tMax), skipEntities, h)) return h;
         if (t > tMax) return h;
         int axis = side.x < side.y && side.x < side.z ? 0 : side.y < side.z ? 1 : 2;
-        if (air) {
-            ivec3 next = clamp(ivec3(floor(o + d * t)), brick * 8, brick * 8 + 7);
-            next[axis] = stepDir[axis] > 0 ? brick[axis] * 8 + 7 : brick[axis] * 8;
-            // The light's own voxel is never in an air brick, so the jump cannot miss stopCell
+        if (room.x != 0) {
+            ivec3 low = (cell >> room) << room, high = low + (ivec3(1) << room) - 1, next = clamp(ivec3(floor(o + d * t)), low, high);
+            next[axis] = stepDir[axis] > 0 ? high[axis] : low[axis];
+            // The light's own voxel is never in an empty box, so the jump cannot miss stopCell
             cell = next;
         }
         cell[axis] += stepDir[axis];
         if (cell == stopCell || cell[axis] < 0 || cell[axis] >= VOL[axis]) return h;
-        if (brick != cell >> 3) {
-            brick = cell >> 3;
-            if (brick.y >= top) return h;
-            air = texelFetch(brickTex, brick, 0).r == 0u;
+        if (small != cell >> ivec3(2, 1, 2)) {
+            small = cell >> ivec3(2, 1, 2);
+            if (brick != cell >> 3) {
+                brick = cell >> 3;
+                if (brick.y >= top) return h;
+                room = texelFetch(brickTex, brick, 0).r == 0u ? ivec3(3) : ivec3(0);
+            }
+            if (room.x != 3) {
+                mask = texelFetch(maskTex, small, 0).r;
+                room = mask == 0u ? ivec3(2, 1, 2) : ivec3(0);
+            }
         }
-        if (air) { // nothing in there to look at
+        if (room.x != 0 || (mask >> ((cell.x & 3) | ((cell.z & 3) << 2) | ((cell.y & 1) << 4)) & 1u) == 0u) { // nothing in there to look at
             faces = glass = 0u;
             continue;
         }

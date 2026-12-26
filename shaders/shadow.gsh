@@ -3,7 +3,7 @@
 // triangle (plants, stairs, fences, mobs, players) into per-voxel triangle lists.
 #include "/lib/common.glsl"
 layout(triangles) in;
-layout(triangle_strip, max_vertices = 3) out;
+layout(points, max_vertices = 1) out; // never emits any
 layout(r32ui) uniform uimage3D voxelImg;
 layout(r32ui) uniform uimage3D faceImg;
 layout(r32ui) uniform uimage3D headImg;
@@ -11,21 +11,28 @@ layout(r32ui) uniform uimage3D uvSideImg;
 layout(r32ui) uniform uimage3D uvTopImg;
 layout(r32ui) writeonly uniform uimage3D brickImg;
 layout(r8) writeonly uniform image3D heatImg;
+layout(r32ui) uniform uimage3D maskImg;
 layout(std430, binding = 0) buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
 layout(std430, binding = 2) writeonly buffer Triangles { uint tris[]; };
 layout(std430, binding = 3) writeonly buffer Nodes { uint nodes[]; };
 uniform sampler2D gtexture;
 uniform int renderStage;
 uniform int entityId;
-in vec2 vUv[];
-in vec2 vMidUv[];
-in vec4 vColor[];
-in vec4 vMidBlock[];
-in vec3 vPos[];
-in vec3 vRest[];
-flat in int vId[];
+in vec3 place[];
+flat in uvec3 marks[];
+flat in uvec4 details[];
+vec2 vUv[3], vMidUv[1];
+vec4 vColor[1], vMidBlock[3];
+vec3 vPos[3], vRest[3]; // rest = before the wind
+int vId[1];
 
 bool inVolume(ivec3 c) { return all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, VOL)); }
+
+// Tells the rays that this block has something in it
+void mark(ivec3 c) {
+    imageAtomicOr(maskImg, c >> ivec3(2, 1, 2), 1u << ((c.x & 3) | ((c.z & 3) << 2) | ((c.y & 1) << 4)));
+    imageStore(brickImg, c >> 3, uvec4(1u));
+}
 
 void addTriangle(uint word) {
     vec3 a = toVoxel(vPos[0]), b = toVoxel(vPos[1]), c = toVoxel(vPos[2]);
@@ -56,8 +63,7 @@ void addTriangle(uint word) {
                 if (node >= MAX_NODES) return;
                 nodes[node * 2u] = slot;
                 nodes[node * 2u + 1u] = imageAtomicExchange(headImg, ivec3(x, y, z), node + 1u);
-                imageAtomicOr(faceImg, ivec3(x, y, z), HAS_TRIS);
-                imageStore(brickImg, ivec3(x, y, z) >> 3, uvec4(1u));
+                if (imageAtomicOr(faceImg, ivec3(x, y, z), HAS_TRIS) == 0u) mark(ivec3(x, y, z)); // the first one here says so
             }
         }
     }
@@ -78,6 +84,16 @@ uint packWord(vec3 c) {
 }
 
 void main() {
+    for (int i = 0; i < 3; i++) {
+        vUv[i] = unpackUnorm2x16(marks[i].x);
+        uint m = details[i].x;
+        vMidBlock[i] = vec4(vec3(ivec3(int(m << 24), int(m << 16), int(m << 8)) >> 24) / 64.0, float(m >> 24));
+        vRest[i] = place[i];
+        vPos[i] = place[i] + vec3(unpackHalf2x16(details[i].z), unpackHalf2x16(details[i].w).x);
+    }
+    vMidUv[0] = unpackUnorm2x16(marks[0].y);
+    vColor[0] = unpackUnorm4x8(marks[0].z);
+    vId[0] = int(details[0].y);
     if (abs(vPos[0].y) > float(VOL.y / 2 + 4)) return;
     if (vId[0] > 40 && dot(vPos[0], vPos[0]) > 72.0 * 72.0) return; // grass that far away has no shadow worth the space
     bool terrain = renderStage == MC_RENDER_STAGE_TERRAIN_SOLID || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT
@@ -139,14 +155,13 @@ void main() {
         if (!full) addTriangle(word);
         else if (inVolume(cell)) {
             imageAtomicMax(voxelImg, cell, word);
-            imageAtomicOr(faceImg, cell, TINTED);
-            imageStore(brickImg, cell >> 3, uvec4(1u));
+            if (imageAtomicOr(faceImg, cell, TINTED) == 0u) mark(cell);
         }
         return;
     }
 
     vec4 tex = vec4(0.0);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 3 && (full || level > 0.5); i++) {
         vec4 s = textureLod(gtexture, mix(vMidUv[0], vUv[i], 0.5), 2.0);
         tex += vec4(s.rgb * s.a, s.a);
     }
@@ -180,8 +195,7 @@ void main() {
         int axis = an.x > 0.99 ? 0 : an.y > 0.99 ? 1 : 2;
         int face = axis * 2 + (n[axis] > 0.0 ? 1 : 0);
         bool opaque = tex.a > 2.92;
-        imageAtomicOr(faceImg, cell, 1u << (opaque ? face : face + 8));
-        imageStore(brickImg, cell >> 3, uvec4(1u));
+        if (imageAtomicOr(faceImg, cell, 1u << (opaque ? face : face + 8)) == 0u) mark(cell);
         vec2 size = vec2(textureSize(gtexture, 0));
         vec2 ext = max(abs(vUv[0] - vMidUv[0]), max(abs(vUv[1] - vMidUv[0]), abs(vUv[2] - vMidUv[0]))) * size * 2.0;
         uvec2 m = uvec2(vMidUv[0] * size * 0.5 + 0.5);
@@ -195,6 +209,7 @@ void main() {
     if (!inVolume(cell)) return;
     // Max keeps the result independent of draw order
     uint prev = imageAtomicMax(voxelImg, cell, word | (id == 40 ? 1u << 31 : 0u)); // leaves are marked, see isLeafBlock
+    if (prev == 0u) imageStore(brickImg, cell >> 3, uvec4(1u)); // or begin1.csh would not clear it
     if (listed && ((prev >> 30) & 1u) == 0u) {
         uint slot = atomicAdd(lightCount, 1u);
         if (slot < MAX_LIGHTS) {
