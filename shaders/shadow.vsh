@@ -17,7 +17,7 @@ void main() {
     ivec4 middle = ivec4(round(at_midBlock));
     int id = int(mc_Entity.x + 0.5);
     // Leaf blocks stay full cubes here, their small movement is not worth thousands of triangles
-    if (id > 40) moved = sway(id, rest + cameraPosition, rest, at_midBlock.xyz / 64.0, clamp(((gl_TextureMatrix[1] * gl_MultiTexCoord1).y - 1.0 / 32.0) * 16.0 / 15.0, 0.0, 1.0), frameTimeCounter);
+    if (id > 40) moved = sway(id, rest + cameraPosition, rest, at_midBlock.xyz / 64.0, clamp(((gl_TextureMatrix[1] * gl_MultiTexCoord1).y - 1.0 / 32.0) * 16.0 / 15.0, 0.0, 1.0), 0.0);
     place = rest;
     details = uvec4(uint(middle.x & 255) | (uint(middle.y & 255) << 8) | (uint(middle.z & 255) << 16) | (uint(middle.w & 255) << 24), uint(id), packHalf2x16(moved.xy), packHalf2x16(vec2(moved.z, 0.0)));
 }
