@@ -10,6 +10,7 @@ Look lookNow() {
         vec3 air = fogColor / max(lum(fogColor), 0.02);
         return Look(pow(clamp(air, 0.3, 2.5), vec3(0.22)), vec3(1.05, 1.00, 0.93), 0.30, 1.10);
     }
+    if (inEnd) return Look(vec3(0.97, 0.92, 1.14), vec3(1.03, 1.00, 0.98), 0.30, 1.10);
     float s = sunDir().y;
     Look l = Look(vec3(0.95, 0.99, 1.07), vec3(1.03, 1.00, 0.95), 0.22, 1.12); // day
     l = blend(l, Look(vec3(0.93, 0.96, 1.08), vec3(1.11, 0.98, 0.79), 0.44, 1.12), smoothstep(0.42, 0.20, s) * smoothstep(-0.10, 0.00, s)); // golden hour

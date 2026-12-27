@@ -1,5 +1,5 @@
 // Vulkan, for the RT cores: what water, glass, metal and polished blocks mirror, mirrors in mirrors included, and what lies below water.
-// The sky is left to composite.fsh, and so is everything that is on the screen anyway. dlss-bridge/rtcore/build.py makes rt/mirror.glsl of it, the mod compiles that
+// The sky is left to composite.fsh. dlss-bridge/rtcore/build.py makes rt/mirror.glsl of it, the mod compiles that
 #include "/lib/common.glsl"
 #include "/lib/trace.glsl"
 #include "/lib/sky.glsl"
@@ -11,7 +11,7 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, binding = 10) writeonly buffer Mirrored { uvec4 mirrored[]; }; // see lib/mirrored.glsl
 layout(push_constant) uniform Push { uint width, height, room, pad; };
-const uint EMPTY = 0u, SCREEN = 1u, SKY = 2u, DONE = 3u;
+const uint EMPTY = 0u, SKY = 2u, DONE = 3u;
 const int MIRRORS = 8; // one after the other. Metal and polished blocks stop at the third
 const int LOOKS = 4;   // rays for the light of what they show. Nothing averages it later, one is far too noisy
 
@@ -112,12 +112,7 @@ void main() {
             r.y = abs(r.y);
         } else {
             bool mirror = shiny == 7u, metal = !mirror && SHINE[shiny].x > 0.5, last = k == MIRRORS - 1 || (k >= 2 && !mirror);
-            if (shiny == 0u) { // when it is on the screen, that picture of it is the best there is
-                if (k == 0 && h.texel.x >= 0) { // not a mob, the screen shows it from the other side
-                    vec3 p = fromVoxel(h.pos);
-                    float direct = dot(p, p) / max(abs(dot(h.normal, p)), 1e-3), here = (length(pos) + first) / max(abs(dot(h.normal, r)), 1e-3); // how much of the wall one pixel covers
-                    if (rand() >= smoothstep(1.0, 1.6, direct / here)) left = SCREEN; // else it would be enlarged there, and the noise with it
-                }
+            if (shiny == 0u) {
                 sum += through * shade(h, skyVis, through, 1.0);
                 break;
             }

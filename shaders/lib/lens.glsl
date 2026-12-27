@@ -8,7 +8,7 @@ void measureLens() {
     focusNear = focusNear >= 0.0 && focusNear < 2.0 ? mix(focusNear, want, 1.0 - exp(-frameTime * 3.0)) : want;
     float seen = 0.0;
     vec4 at = gbufferProjection * vec4(normalize(sunPosition), 1.0);
-    if (at.w > 0.0 && hasSkylight && isEyeInWater == 0) for (int i = 0; i < 24; i++) {
+    if (at.w > 0.0 && hasSkylight && !inEnd && isEyeInWater == 0) for (int i = 0; i < 24; i++) {
         float a = float(i) * 2.3999632, r = 0.022 * sqrt((float(i) + 0.5) / 24.0);
         vec2 q = at.xy / at.w * 0.5 + 0.5 + vec2(cos(a) * viewHeight / viewWidth, sin(a)) * r;
         if (all(equal(q, clamp(q, 0.0, 0.9999))) && texelFetch(depthtex0, ivec2(q * vec2(viewWidth, viewHeight)), 0).r >= 1.0) seen += textureLod(colortex10, q, 0.0).a / 24.0;

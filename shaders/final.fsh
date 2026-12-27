@@ -263,15 +263,16 @@ void main() {
     if (CAMERA > 0.0) c = (c + lensFlare(uv)) * cornerShade(uv);
     c *= localExposure(c, p, texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r >= 1.0) * EXPOSURE * 0.62;
     // At night the same goes for lamps in the open, under a roof on posts for example
-    float room = closedIn * (1.0 - inWater), lamps = max(closedIn, smoothstep(0.05, -0.08, sunDir().y) * smoothstep(1.0, 2.0, eyes.r / max(eyes.b, 1e-4))) * (1.0 - inWater);
-    if (hasSkylight && isEyeInWater < 2 && lamps > 0.0 && eyes.a > 0.0) {
+    float room = closedIn * (1.0 - inWater), lamps = !hasSkylight ? 1.0 - inWater : max(closedIn, smoothstep(0.05, -0.08, sunDir().y) * smoothstep(1.0, 2.0, eyes.r / max(eyes.b, 1e-4))) * (1.0 - inWater);
+    if (isEyeInWater < 2 && lamps > 0.0 && eyes.a > 0.0) {
         float used = min(0.20 / eyes.a, 8.0);
         if (used < 0.4) used = 0.4 * pow(used / 0.4, 0.6); // a white room full of lamps stays bright, but must not dazzle
         c *= used > 1.0 ? mix(1.0, pow(used, mix(0.28, 0.75, smoothstep(0.0, 160.0, float(eyeBrightnessSmooth.y)))), room) : mix(1.0, used, lamps); // only a little of that where no daylight gets to: caves are dark
         vec3 tint = pow(clamp(lum(eyes.rgb) / max(eyes.rgb, vec3(1e-4)), 0.4, 3.0), vec3(0.35));
         float warm = smoothstep(0.3, 0.8, 1.0 - c.b / max(c.r, 1e-4)) * (1.0 - smoothstep(2.8, 4.5, lum(c))); // the flame itself keeps its colour
-        c *= mix(vec3(1.0), tint, lamps * (1.0 - smoothstep(0.25, 1.0, lum(c)) * (1.0 - warm))); // what is nearly white already would turn blue
-        c = mix(c, vec3(lum(c)), 0.14 * warm * lamps) / (1.0 + 1.8 * lum(c) * warm * lamps); // wood beside a torch is the brightest and the most orange thing there is
+        float red = hasSkylight ? 1.0 : 1.0 - smoothstep(0.06, 0.25, lum(c)); // rock, not the lava itself
+        c *= mix(vec3(1.0), tint, lamps * red * (1.0 - smoothstep(0.25, 1.0, lum(c)) * (1.0 - warm))); // what is nearly white already would turn blue
+        c = mix(c, vec3(lum(c)), (hasSkylight ? 0.14 : 0.48 * red) * warm * lamps) / (1.0 + 1.8 * lum(c) * warm * lamps); // wood beside a torch is the brightest and the most orange thing there is
     }
     c = clamp(c * (2.51 * c + 0.09) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); // ACES fit with lifted shadows
     c = pow(c, vec3(1.0 / 2.2));

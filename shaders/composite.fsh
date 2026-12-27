@@ -197,8 +197,7 @@ void main() {
         if (b.w == 0u) return;
         outRefl = uintBitsToFloat(mirrorWord(low, 0));
         vec2 last = unpackHalf2x16(b.y);
-        vec3 through = vec3(unpackHalf2x16(b.x), last.x), way = decodeNormal(unpackUnorm2x16(b.z)), shown;
-        if (b.w == 1u && onScreen(fromVoxel(o + way * outRefl.a), shown)) outRefl.rgb = shown * through;
+        vec3 through = vec3(unpackHalf2x16(b.x), last.x), way = decodeNormal(unpackUnorm2x16(b.z));
         if (b.w == 2u) {
             vec4 sky = beyond(way, pos, skyVis, last.y > 0.5 ? 1.0 : 0.0, fromBelow);
             outRefl = vec4(outRefl.rgb + sky.rgb * through, outRefl.a > 0.0 ? outRefl.a : sky.a);

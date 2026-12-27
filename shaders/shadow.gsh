@@ -18,7 +18,7 @@ layout(std430, binding = 3) writeonly buffer Nodes { uint nodes[]; };
 #include "/lib/stare.glsl"
 uniform sampler2D gtexture;
 uniform int renderStage;
-uniform int entityId;
+uniform int entityId, blockEntityId;
 in vec3 place[];
 flat in uvec3 marks[];
 flat in uvec4 details[];
@@ -44,7 +44,7 @@ void addTriangle(uint word) {
     ivec3 to = min(ivec3(floor(max(hi - 0.001, mid))), VOL - 1);
     if (any(greaterThan(from, to))) return;
     to = min(to, from + 5);
-    uint slot = (word >> 31) != 0u ? atomicAdd(lights[MAX_LIGHTS], 1u) : MOB_TRIS;
+    uint slot = (word >> 31) != 0u ? atomicAdd(lights[4091], 1u) : MOB_TRIS;
     if (slot >= MOB_TRIS) slot = atomicAdd(triCount, 1u);
     if (slot >= MAX_TRIS) return;
     int t = int(slot) * 10;
@@ -56,7 +56,8 @@ void addTriangle(uint word) {
     tris[t + 4] = packHalf2x16(vec2(e1.z, e2.x));
     tris[t + 5] = packHalf2x16(e2.yz);
     bool mob = (word >> 31) != 0u;
-    for (int i = 0; i < 3; i++) tris[t + 6 + i] = mob ? skin[i] : packUnorm2x16(vUv[i]);
+    for (int i = 0; i < 3; i++) tris[t + 6 + i] = mob ? (i == 0 && skin[0] == 0u ? uint(t + 9) : skin[i]) : // no room left: one pixel, its mean colour
+         packUnorm2x16(vUv[i]);
     tris[t + 9] = word;
     for (int z = from.z; z <= to.z; z++) {
         for (int y = from.y; y <= to.y; y++) {
@@ -99,10 +100,7 @@ uint eyeTone(vec3 c) {
 
 // Eyes are a layer of their own over the body, a texture with next to nothing in it. The side of the head with most of them becomes a light.
 // inSkin: a creaking, whose skin has them as well. There they are what is orange
-void addEyes(bool inSkin) {
-    int filled = 0;
-    for (int i = 0; i < 64; i++) if (textureLod(gtexture, (vec2(i & 7, i >> 3) + 0.5) / 8.0, 0.0).a > 0.5) filled++;
-    if ((filled > 6) != inSkin) return; // the body itself, the emptiest one has 13
+void glow(bool inSkin) {
     vec2 lo = min(vUv[0], min(vUv[1], vUv[2])), hi = max(vUv[0], max(vUv[1], vUv[2]));
     ivec2 n = clamp(ivec2(round((hi - lo) * vec2(textureSize(gtexture, 0)))), ivec2(1), ivec2(8, 12)), rows = ivec2(99, -1);
     vec4 dye[2] = vec4[2](vec4(0.0), vec4(0.0)); // of the left and the right eye: colour and number of its pixels
@@ -151,33 +149,39 @@ void addEyes(bool inSkin) {
         if (slot < MAX_STARES) stares[slot] = Stare(vec4(corner + across * mid[i].x / dye[i].a + down * mid[i].y / dye[i].a, BEAM), vec4(way, packStare(eyeTone(dye[i].rgb), length(across) * (ends[i].y - ends[i].x) * 0.5)));
     }
 }
+bool addEyes(bool inSkin) {
+    int filled = 0;
+    for (int i = 0; i < 64; i++) if (textureLod(gtexture, (vec2(i & 7, i >> 3) + 0.5) / 8.0, 0.0).a > 0.5) filled++;
+    if ((filled > 6) != inSkin) return false; // the body itself, the emptiest one has 13
+    glow(inSkin);
+    return !inSkin;
+}
 
 uint packWord(vec3 c) {
     uvec3 q = uvec3(clamp(c, 0.0, 1.0) * 255.0 + 0.5);
     return (q.r << 16) | (q.g << 8) | q.b;
 }
 
-// The texture on a triangle in 36 pixels, half of 8x8, for mirrors: returns one colour, `skin` gets another one and two bits per pixel in between
-uint bakeSkin(vec3 mean) {
-    vec3 c[36], a = mean, b = mean;
-    for (int x = 0, i = 0; x < 8; x++) for (int y = 0; y <= x; y++, i++) {
-        vec2 p = (vec2(x, y) + 0.5) / 8.0;
-        vec4 s = textureLod(gtexture, vUv[0] * (1.0 - p.x) + vUv[1] * (p.x - p.y) + vUv[2] * p.y, 0.0);
-        c[i] = s.a > 0.1 ? s.rgb * vColor[0].rgb : mean;
-        if (distance(c[i], mean) > distance(a, mean)) a = c[i];
+// The texture around a triangle, pixel by pixel, see skinPixel in lib/trace.glsl. Hats, sleeves and swords are mostly holes. False: nothing but holes
+// shortcut: 32 pixels a side at most, finer textures lose some of theirs. A layer that light shines through (slime) counts as solid
+bool bakeSkin(out vec3 mean) {
+    vec2 lo = min(vUv[0], min(vUv[1], vUv[2])), size = max(max(vUv[0], max(vUv[1], vUv[2])) - lo, 1e-6);
+    ivec2 n = clamp(ivec2(round(size * vec2(textureSize(gtexture, 0)))), ivec2(1), ivec2(32));
+    uint all = uint(n.x * n.y), at = atomicAdd(lights[MAX_LIGHTS], all), holes = 0u;
+    bool room = at + all <= SKIN_ROOM;
+    vec4 sum = vec4(0.0);
+    for (int y = 0; y < n.y; y++) for (int x = 0; x < n.x; x++) {
+        vec4 s = textureLod(gtexture, lo + size * (vec2(x, y) + 0.5) / vec2(n), 0.0) * vColor[0];
+        bool there = s.a > 0.25;
+        if (there) sum += vec4(s.rgb, 1.0);
+        else holes = 1u;
+        if (room) tris[SKINS + at + uint(y * n.x + x)] = there ? (1u << 31) | packWord(s.rgb) : 0u;
     }
-    for (int i = 0; i < 36; i++) if (distance(c[i], a) > distance(b, a)) b = c[i];
-    vec3 way = b - a;
-    skin[0] = packWord(b);
-    skin[1] = skin[2] = 0u;
-    for (int i = 0; i < 36; i++) {
-        uint k = uint(clamp(dot(c[i] - a, way) / max(dot(way, way), 1e-5), 0.0, 1.0) * 3.0 + 0.5);
-        int at = i * 2;
-        if (at < 8) skin[0] |= k << (24 + at);
-        else if (at < 40) skin[1] |= k << (at - 8);
-        else skin[2] |= k << (at - 40);
-    }
-    return packWord(a);
+    mean = sum.rgb / max(sum.a, 1.0);
+    vec2 a = (vUv[0] - lo) / size, b = (vUv[1] - lo) / size, c = (vUv[2] - lo) / size;
+    skin = uint[3](SKINS + at, packUnorm4x8(vec4(a, b)), packUnorm4x8(vec4(c, 0.0, 0.0)) | (uint(n.x - 1) << 16) | (uint(n.y - 1) << 21) | (holes << 31));
+    if (!room) { skin[0] = 0u; skin[2] = 0u; }
+    return sum.a > 0.0;
 }
 
 void main() {
@@ -209,19 +213,26 @@ void main() {
         addCarried(at, AFLAME | packWord(fract(at)), 14u, flameNow(0.0));
         return;
     }
-    if (!terrain && (entityId == 51 || entityId == 53)) addEyes(entityId == 53);
+    if (!terrain && (entityId == 51 || entityId == 53) && addEyes(entityId == 53)) return; // that layer lies right on the skin, which shows the eyes as well
+    if (!terrain && blockEntityId == 60 && renderStage == MC_RENDER_STAGE_BLOCK_ENTITIES) { // shortcut: in a mirror it has no stars
+        ivec3 cell = ivec3(floor(toVoxel((vRest[0] + vRest[1] + vRest[2]) / 3.0 - vec3(0.0, 0.05, 0.0))));
+        uint word = packWord(vec3(0.62, 0.60, 1.00));
+        skin = uint[3](0u, 0u, 0u);
+        addTriangle((1u << 31) | (2u << 24) | word);
+        if (!inVolume(cell)) return;
+        uint prev = imageAtomicMax(voxelImg, cell, (1u << 30) | (6u << 24) | word);
+        imageStore(brickImg, cell >> 3, uvec4(1u));
+        if (((prev >> 30) & 1u) == 0u) {
+            uint slot = atomicAdd(lightCount, 1u);
+            if (slot < MAX_LIGHTS) lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | (6u << 23);
+        }
+        return;
+    }
     if (!terrain && area < 0.0042) return; // mods build skins out of thousands of single pixels, every ray close by would have to test them all. The body below them stays
     if (!terrain) {
-        // Every mob has its own texture, so its colour is baked per triangle
-        vec2 mid = (vUv[0] + vUv[1] + vUv[2]) / 3.0;
-        vec4 sum = textureLod(gtexture, mid, 0.0);
-        sum = vec4(sum.rgb * sum.a, sum.a);
-        for (int i = 0; i < 3; i++) {
-            vec4 s = textureLod(gtexture, mix(mid, vUv[i], 0.6), 0.0);
-            sum += vec4(s.rgb * s.a, s.a);
-        }
-        if (sum.a * vColor[0].a < 1.0) return; // mostly transparent overlay layers
-        addTriangle((1u << 31) | (entityId == 52 ? OWN : 0u) | bakeSkin(sum.rgb / sum.a * vColor[0].rgb));
+        vec3 mean;
+        if (!bakeSkin(mean)) return;
+        addTriangle((1u << 31) | (entityId == 52 ? OWN : 0u) | packWord(mean));
         return;
     }
 

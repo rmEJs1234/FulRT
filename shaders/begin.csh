@@ -29,6 +29,6 @@ void main() {
     stareCount = 0u;
     lightCount = 0u;
     triCount = 8192u; // MOB_TRIS
-    lights[4091] = 0u;
+    lights[4090] = lights[4091] = 0u;
     nodeCount = 0u;
 }

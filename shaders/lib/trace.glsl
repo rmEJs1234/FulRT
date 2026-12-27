@@ -1,3 +1,4 @@
+layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
 #ifndef RT_CORES
 uniform usampler3D voxelTex;
 uniform usampler3D faceTex;
@@ -8,7 +9,6 @@ uniform usampler3D brickTex;
 uniform usampler3D maskTex;
 uniform sampler2D atlasTex;
 layout(std430, binding = 1) readonly buffer LightGrid { uint grid[]; };
-layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
 layout(std430, binding = 3) readonly buffer Nodes { uint nodes[]; };
 #endif
 
@@ -24,13 +24,16 @@ vec3 dyed(vec3 light) {
     return mix(light, vec3(lum(light) + max(light.r, max(light.g, light.b))) * 0.5, 0.75 * (1.0 - least / max(most, 1e-4))) * tint;
 }
 
-// What a mob's texture shows at a place on one of its triangles, see bakeSkin in shadow.gsh
-uint skinAt(uint word, uvec3 more, vec2 b) {
-    int x = int(clamp(b.x + b.y, 0.0, 0.9999) * 8.0), y = min(int(clamp(b.y, 0.0, 0.9999) * 8.0), x), i = (x * (x + 1) / 2 + y) * 2;
-    float k = float((i < 8 ? more.x >> (24 + i) : i < 40 ? more.y >> (i - 8) : more.z >> (i - 40)) & 3u) / 3.0;
-    uvec3 c = uvec3(mix(vec3((word >> 16) & 255u, (word >> 8) & 255u, word & 255u), vec3((more.x >> 16) & 255u, (more.x >> 8) & 255u, more.x & 255u), k) + 0.5);
-    return (word & 0xff000000u) | (c.r << 16) | (c.g << 8) | c.b;
+// Pixel of a mob's texture at a place on one of its triangles, see bakeSkin in shadow.gsh. 0 = a hole
+uint skinPixel(int t, vec2 b) {
+    uint more = tris[t + 8];
+    vec4 c = unpackUnorm4x8(tris[t + 7]);
+    vec2 st = c.xy * (1.0 - b.x - b.y) + c.zw * b.x + unpackUnorm4x8(more).xy * b.y;
+    ivec2 n = ivec2(more >> 16, more >> 21) & 31;
+    ivec2 p = clamp(ivec2(st * vec2(n + 1)), ivec2(0), n);
+    return tris[tris[t + 6] + uint(p.y * (n.x + 1) + p.x)];
 }
+uint skinned(uint word, uint pixel) { return (word & 0xff000000u) | (pixel & 0xffffffu); }
 
 struct Hit { bool hit; vec3 pos; vec3 normal; uint data; ivec2 texel; };
 
@@ -74,7 +77,11 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
             continue;
         }
         ivec2 texel = ivec2(-1);
-        if (!entity) {
+        if (entity) {
+            uint pixel = skinPixel(t, vec2(b1, b2));
+            if (pixel == 0u) continue;
+            word = skinned(word, pixel);
+        } else {
             vec2 uv = unpackUnorm2x16(tris[t + 6]) * (1.0 - b1 - b2) + unpackUnorm2x16(tris[t + 7]) * b1 + unpackUnorm2x16(tris[t + 8]) * b2;
             texel = ivec2(uv * vec2(textureSize(atlasTex, 0)));
             if (texelFetch(atlasTex, texel, 0).a < 0.1) continue;
@@ -83,7 +90,7 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
         found = true;
         vec3 n = normalize(cross(e1, e2));
         if (dot(n, d) > 0.0) n = -n;
-        h = Hit(true, o + d * dist + n * 0.002, n, entity ? skinAt(word, uvec3(tris[t + 6], tris[t + 7], tris[t + 8]), vec2(b1, b2)) : word, texel);
+        h = Hit(true, o + d * dist + n * 0.002, n, word, texel);
     }
     return found;
 }

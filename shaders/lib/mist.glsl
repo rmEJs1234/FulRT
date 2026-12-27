@@ -5,7 +5,7 @@ uniform float moist; // little in dry biomes, see shaders.properties
 const float MIST_LOW = 63.0, MIST_HIGH = 8.0;
 // How much of it there is right now. Every morning has its own share
 float morningMist() {
-    if (MORNING_FOG <= 0.0 || !hasSkylight) return 0.0;
+    if (MORNING_FOG <= 0.0 || !hasSkylight || inEnd) return 0.0;
     vec3 s = sunDir();
     float share = hashCell(ivec3(worldDay + (worldTime > 12000 ? 1 : 0), 5, 77));
     return MORNING_FOG * mix(0.45, 1.0, share) * smoothstep(-0.30, 0.0, s.y) * smoothstep(0.55, 0.12, s.y) * smoothstep(0.0, 0.3, s.x) * moist * (1.0 - skyRain)

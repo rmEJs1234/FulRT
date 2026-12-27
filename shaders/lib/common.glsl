@@ -23,9 +23,10 @@ const ivec3 VOL = ivec3(256, 128, 256);
 const ivec3 GRID = ivec3(16, 8, 16);
 const float LIGHT_RANGE = 24.0;
 const int GRID_STRIDE = 256; // one word for the count, the rest lights
-const uint MAX_LIGHTS = 4091u; // lights[4091] counts the triangles of mobs
+const uint MAX_LIGHTS = 4090u; // lights[4090] counts the pixels of skins, lights[4091] the triangles of mobs
 const uint MOB_TRIS = 8192u; // the first places in the list of triangles are kept for them
-const uint MAX_TRIS = 1000000u;
+const uint MAX_TRIS = 900000u;
+const uint SKINS = MAX_TRIS * 10u, SKIN_ROOM = 1000000u; // the pixels of skins lie behind the triangles, in the same buffer
 const uint MAX_NODES = 2000000u;
 const uint HAS_TRIS = 1u << 16; // faceTex: bits 0-5 opaque faces, 8-13 cutout faces
 const uint TINTED = 1u << 17; // a full block of coloured glass, its voxel holds the colour
@@ -68,6 +69,7 @@ uniform int frameCounter;
 uniform int isEyeInWater;
 uniform ivec2 eyeBrightnessSmooth;
 uniform bool hasSkylight;
+uniform bool inEnd; // The End, see shaders.properties
 uniform int worldDay;
 uniform int moonPhase; // 0 full, 4 new, 6 half and growing
 
@@ -133,6 +135,7 @@ const uint AFLAME = 1u << 28; // in the voxel word of a light that a body carrie
 vec3 lampColor(uint v) {
     if (v >= 3u << 30) return (v & AFLAME) != 0u ? vec3(1.30, 0.42, 0.12) : toLinear(vec3((v >> 6) & 7u, (v >> 3) & 7u, v & 7u) / 7.0); // someone on fire, or eyes
     vec3 c = voxelColor(v);
+    if (!hasSkylight) return mix(c, lum(c) * vec3(1.28, 0.94, 0.72), 0.65);
     return c * mix(vec3(1.0), vec3(1.30, 0.82, 0.62), clamp((c.r - c.b) / max(c.r, 0.01), 0.0, 1.0));
 }
 
@@ -189,12 +192,14 @@ vec3 rayDir(vec2 uv) {
     return mat3(gbufferModelViewInverse) * normalize(p.xyz / p.w);
 }
 
-vec3 sunDir() { return normalize(mat3(gbufferModelViewInverse) * sunPosition); }
+const vec3 GALAXY = vec3(0.6276, 0.5000, -0.5968); // the light of the End comes from there, see endSky in lib/sky.glsl
+vec3 sunDir() { if (inEnd) return GALAXY; return normalize(mat3(gbufferModelViewInverse) * sunPosition); }
 float moonFull() { return 0.5 + 0.5 * cos(float(moonPhase) * 0.7853982); }
-vec3 lightDir() { return normalize(mat3(gbufferModelViewInverse) * shadowLightPosition); }
+vec3 lightDir() { if (inEnd) return GALAXY; return normalize(mat3(gbufferModelViewInverse) * shadowLightPosition); }
 
 vec3 lightRadiance() {
     if (!hasSkylight) return vec3(0.0);
+    if (inEnd) return vec3(0.86, 0.66, 1.12);
     float s = sunDir().y;
     vec3 day = mix(vec3(2.5, 1.05, 0.32), vec3(2.9, 2.38, 1.80), smoothstep(0.0, 0.42, s));
     vec3 c = s > 0.0 ? day : vec3(0.085, 0.115, 0.22) * mix(0.55, 1.0, moonFull());
@@ -203,7 +208,8 @@ vec3 lightRadiance() {
 }
 
 vec3 skyRadiance(vec3 d) {
-    if (!hasSkylight) return toLinear(fogColor) * 0.6 + 0.03;
+    if (!hasSkylight) return toLinear(fogColor) * 0.6 + vec3(0.034, 0.026, 0.023);
+    if (inEnd) return mix(vec3(0.020, 0.012, 0.052), vec3(0.092, 0.042, 0.165), exp(-3.2 * abs(d.y)));
     vec3 sun = sunDir();
     float day = smoothstep(-0.12, 0.25, sun.y);
     vec3 zenith = mix(vec3(0.002, 0.006, 0.028), vec3(0.070, 0.19, 0.66), day);

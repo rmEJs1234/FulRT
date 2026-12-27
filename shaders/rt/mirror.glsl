@@ -22,6 +22,7 @@ struct Frame {
     float frameTime_;
     float frameTimeCounter_;
     int hasSkylight_;
+    int inEnd_;
     int isEyeInWater_;
     int moonPhase_;
     float nightVision_;
@@ -56,12 +57,13 @@ int frameCounter = frame.frameCounter_;
 int isEyeInWater = frame.isEyeInWater_;
 ivec2 eyeBrightnessSmooth = frame.eyeBrightnessSmooth_;
 bool hasSkylight = (frame.hasSkylight_ != 0);
+bool inEnd = (frame.inEnd_ != 0);
 int moonPhase = frame.moonPhase_;
 float cold = frame.cold_;
 float thunderStrength = frame.thunderStrength_;
 vec3 relativeEyePosition = frame.relativeEyePosition_.xyz;
 // Vulkan, for the RT cores: what water, glass, metal and polished blocks mirror, mirrors in mirrors included, and what lies below water.
-// The sky is left to composite.fsh, and so is everything that is on the screen anyway. dlss-bridge/rtcore/build.py makes rt/mirror.glsl of it, the mod compiles that
+// The sky is left to composite.fsh. dlss-bridge/rtcore/build.py makes rt/mirror.glsl of it, the mod compiles that
 #define RT_RENDER_SCALE 33 // [25 33 50 100]
 #define TAA
 #define RT_SPP 1 // [1 2 4 8]
@@ -87,9 +89,10 @@ const ivec3 VOL = ivec3(256, 128, 256);
 const ivec3 GRID = ivec3(16, 8, 16);
 const float LIGHT_RANGE = 24.0;
 const int GRID_STRIDE = 256; // one word for the count, the rest lights
-const uint MAX_LIGHTS = 4091u; // lights[4091] counts the triangles of mobs
+const uint MAX_LIGHTS = 4090u; // lights[4090] counts the pixels of skins, lights[4091] the triangles of mobs
 const uint MOB_TRIS = 8192u; // the first places in the list of triangles are kept for them
-const uint MAX_TRIS = 1000000u;
+const uint MAX_TRIS = 900000u;
+const uint SKINS = MAX_TRIS * 10u, SKIN_ROOM = 1000000u; // the pixels of skins lie behind the triangles, in the same buffer
 const uint MAX_NODES = 2000000u;
 const uint HAS_TRIS = 1u << 16; // faceTex: bits 0-5 opaque faces, 8-13 cutout faces
 const uint TINTED = 1u << 17; // a full block of coloured glass, its voxel holds the colour
@@ -103,6 +106,7 @@ const float shadowDistance = 128.0;
 const float shadowDistanceRenderMul = 1.0;
 const int shadowMapResolution = 128; // the shadow pass only collects geometry, nothing is rasterised
 const float sunPathRotation = -30.0;
+
 
 
 
@@ -197,6 +201,7 @@ const uint AFLAME = 1u << 28; // in the voxel word of a light that a body carrie
 vec3 lampColor(uint v) {
     if (v >= 3u << 30) return (v & AFLAME) != 0u ? vec3(1.30, 0.42, 0.12) : toLinear(vec3((v >> 6) & 7u, (v >> 3) & 7u, v & 7u) / 7.0); // someone on fire, or eyes
     vec3 c = voxelColor(v);
+    if (!hasSkylight) return mix(c, lum(c) * vec3(1.28, 0.94, 0.72), 0.65);
     return c * mix(vec3(1.0), vec3(1.30, 0.82, 0.62), clamp((c.r - c.b) / max(c.r, 0.01), 0.0, 1.0));
 }
 
@@ -253,12 +258,14 @@ vec3 rayDir(vec2 uv) {
     return mat3(gbufferModelViewInverse) * normalize(p.xyz / p.w);
 }
 
-vec3 sunDir() { return normalize(mat3(gbufferModelViewInverse) * sunPosition); }
+const vec3 GALAXY = vec3(0.6276, 0.5000, -0.5968); // the light of the End comes from there, see endSky in lib/sky.glsl
+vec3 sunDir() { if (inEnd) return GALAXY; return normalize(mat3(gbufferModelViewInverse) * sunPosition); }
 float moonFull() { return 0.5 + 0.5 * cos(float(moonPhase) * 0.7853982); }
-vec3 lightDir() { return normalize(mat3(gbufferModelViewInverse) * shadowLightPosition); }
+vec3 lightDir() { if (inEnd) return GALAXY; return normalize(mat3(gbufferModelViewInverse) * shadowLightPosition); }
 
 vec3 lightRadiance() {
     if (!hasSkylight) return vec3(0.0);
+    if (inEnd) return vec3(0.86, 0.66, 1.12);
     float s = sunDir().y;
     vec3 day = mix(vec3(2.5, 1.05, 0.32), vec3(2.9, 2.38, 1.80), smoothstep(0.0, 0.42, s));
     vec3 c = s > 0.0 ? day : vec3(0.085, 0.115, 0.22) * mix(0.55, 1.0, moonFull());
@@ -267,7 +274,8 @@ vec3 lightRadiance() {
 }
 
 vec3 skyRadiance(vec3 d) {
-    if (!hasSkylight) return toLinear(fogColor) * 0.6 + 0.03;
+    if (!hasSkylight) return toLinear(fogColor) * 0.6 + vec3(0.034, 0.026, 0.023);
+    if (inEnd) return mix(vec3(0.020, 0.012, 0.052), vec3(0.092, 0.042, 0.165), exp(-3.2 * abs(d.y)));
     vec3 sun = sunDir();
     float day = smoothstep(-0.12, 0.25, sun.y);
     vec3 zenith = mix(vec3(0.002, 0.006, 0.028), vec3(0.070, 0.19, 0.66), day);
@@ -343,6 +351,7 @@ float rand() {
     return float((w >> 22) ^ w) * (1.0 / 4294967296.0);
 }
 
+layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
 #ifndef RT_CORES
 
 
@@ -353,7 +362,6 @@ float rand() {
 
 
 layout(std430, binding = 1) readonly buffer LightGrid { uint grid[]; };
-layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
 layout(std430, binding = 3) readonly buffer Nodes { uint nodes[]; };
 #endif
 
@@ -369,13 +377,16 @@ vec3 dyed(vec3 light) {
     return mix(light, vec3(lum(light) + max(light.r, max(light.g, light.b))) * 0.5, 0.75 * (1.0 - least / max(most, 1e-4))) * tint;
 }
 
-// What a mob's texture shows at a place on one of its triangles, see bakeSkin in shadow.gsh
-uint skinAt(uint word, uvec3 more, vec2 b) {
-    int x = int(clamp(b.x + b.y, 0.0, 0.9999) * 8.0), y = min(int(clamp(b.y, 0.0, 0.9999) * 8.0), x), i = (x * (x + 1) / 2 + y) * 2;
-    float k = float((i < 8 ? more.x >> (24 + i) : i < 40 ? more.y >> (i - 8) : more.z >> (i - 40)) & 3u) / 3.0;
-    uvec3 c = uvec3(mix(vec3((word >> 16) & 255u, (word >> 8) & 255u, word & 255u), vec3((more.x >> 16) & 255u, (more.x >> 8) & 255u, more.x & 255u), k) + 0.5);
-    return (word & 0xff000000u) | (c.r << 16) | (c.g << 8) | c.b;
+// Pixel of a mob's texture at a place on one of its triangles, see bakeSkin in shadow.gsh. 0 = a hole
+uint skinPixel(int t, vec2 b) {
+    uint more = tris[t + 8];
+    vec4 c = unpackUnorm4x8(tris[t + 7]);
+    vec2 st = c.xy * (1.0 - b.x - b.y) + c.zw * b.x + unpackUnorm4x8(more).xy * b.y;
+    ivec2 n = ivec2(more >> 16, more >> 21) & 31;
+    ivec2 p = clamp(ivec2(st * vec2(n + 1)), ivec2(0), n);
+    return tris[tris[t + 6] + uint(p.y * (n.x + 1) + p.x)];
 }
+uint skinned(uint word, uint pixel) { return (word & 0xff000000u) | (pixel & 0xffffffu); }
 
 struct Hit { bool hit; vec3 pos; vec3 normal; uint data; ivec2 texel; };
 
@@ -383,7 +394,6 @@ struct Hit { bool hit; vec3 pos; vec3 normal; uint data; ivec2 texel; };
 // trace() answered by the RT cores (Vulkan only), the same as the walk through the volume in trace.glsl
 layout(binding = 20) uniform accelerationStructureEXT world;
 layout(std430, binding = 1) readonly buffer LightGrid { uint grid[]; };
-layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
 layout(std430, binding = 9) readonly buffer Sides { uint lamps[65536]; uint sides[]; };
 layout(std430, binding = 14) readonly buffer Atlas { uint atlas[]; };
 
@@ -443,6 +453,10 @@ Hit ask(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities, uint flag
         ivec2 texel;
         if (index == LOOSE) {
             word = tris[k * 10 + 9];
+            if ((word >> 31) != 0u) { // convert.comp puts what has holes of a mob next to the plants
+                if (!skipEntities && skinPixel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, false)) != 0u) rayQueryConfirmIntersectionEXT(q);
+                continue;
+            }
             texel = looseTexel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, false));
         } else {
             int s = (int(index + rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(q, false)) + (k >> 1)) * 3;
@@ -468,7 +482,7 @@ Hit ask(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities, uint flag
         h.hit = true;
         if (index == LOOSE) {
             h.data = tris[k * 10 + 9];
-            if ((h.data >> 31) != 0u) h.data = skinAt(h.data, uvec3(tris[k * 10 + 6], tris[k * 10 + 7], tris[k * 10 + 8]), rayQueryGetIntersectionBarycentricsEXT(q, true));
+            if ((h.data >> 31) != 0u) h.data = skinned(h.data, skinPixel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, true)));
             else h.texel = looseTexel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, true));
             vec2 h0 = unpackHalf2x16(tris[k * 10 + 3]), h1 = unpackHalf2x16(tris[k * 10 + 4]), h2 = unpackHalf2x16(tris[k * 10 + 5]);
             h.normal = normalize(cross(vec3(h0, h1.x), vec3(h1.y, h2)));
@@ -527,7 +541,11 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
             continue;
         }
         ivec2 texel = ivec2(-1);
-        if (!entity) {
+        if (entity) {
+            uint pixel = skinPixel(t, vec2(b1, b2));
+            if (pixel == 0u) continue;
+            word = skinned(word, pixel);
+        } else {
             vec2 uv = unpackUnorm2x16(tris[t + 6]) * (1.0 - b1 - b2) + unpackUnorm2x16(tris[t + 7]) * b1 + unpackUnorm2x16(tris[t + 8]) * b2;
             texel = ivec2(uv * vec2(textureSize(atlasTex, 0)));
             if (texelFetch(atlasTex, texel, 0).a < 0.1) continue;
@@ -536,7 +554,7 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
         found = true;
         vec3 n = normalize(cross(e1, e2));
         if (dot(n, d) > 0.0) n = -n;
-        h = Hit(true, o + d * dist + n * 0.002, n, entity ? skinAt(word, uvec3(tris[t + 6], tris[t + 7], tris[t + 8]), vec2(b1, b2)) : word, texel);
+        h = Hit(true, o + d * dist + n * 0.002, n, word, texel);
     }
     return found;
 }
@@ -802,7 +820,7 @@ float cloudDensity(vec3 p, bool fine) {
 // rgb light scattered towards the camera, a = how much of the background is left
 vec4 marchClouds(vec3 dir, float maxDist, float jitter, int steps) {
 #ifdef CLOUDS
-    if (!hasSkylight) return vec4(0.0, 0.0, 0.0, 1.0);
+    if (!hasSkylight || inEnd) return vec4(0.0, 0.0, 0.0, 1.0);
     float inv = 1.0 / (abs(dir.y) < 1e-4 ? 1e-4 : dir.y);
     float ta = (CLOUD_LOW - cameraPosition.y) * inv, tb = (CLOUD_HIGH - cameraPosition.y) * inv;
     float t0 = max(min(ta, tb), 0.0), t1 = min(max(ta, tb), maxDist);
@@ -854,7 +872,7 @@ float cloudShadow(vec3 p) {
 #ifdef CLOUDS
     vec3 l = lightDir(), w = p + cameraPosition;
     float up = CLOUD_LOW + 25.0 - w.y;
-    if (up <= 0.0 || l.y < 0.02) return 1.0;
+    if (up <= 0.0 || l.y < 0.02 || inEnd) return 1.0;
     w += l * up / l.y;
     float d = cloudCover(w.xz + cloudTime() * CLOUD_WIND) * 5.0 - 0.25;
     return mix(1.0, 0.25, smoothstep(0.0, 0.8, d));
@@ -941,10 +959,32 @@ vec4 cirrus(vec3 d) {
 #endif
 }
 
+// The End: clouds of glowing gas all around, and a galaxy seen from the side
+vec3 endSky(vec3 d) {
+    vec3 q = d * 2.1, w = vec3(noise3(q * 1.3 + 7.0), noise3(q * 1.3 + 31.0), noise3(q * 1.3 + 57.0)) - 0.5;
+    q += w * 1.7;
+    float gas = noise3(q) * 0.50 + noise3(q * 2.3 + 11.0) * 0.27 + noise3(q * 5.1 + 3.0) * 0.15 + noise3(q * 11.0 + 5.0) * 0.08;
+    float dust = noise3(q * 1.7 + 40.0) * 0.6 + noise3(q * 4.6 + 21.0) * 0.4, hue = noise3(d * 1.6 + 70.0);
+    vec3 glow = mix(mix(vec3(0.20, 0.06, 0.52), vec3(0.62, 0.10, 0.48), smoothstep(0.40, 0.70, hue)), vec3(0.05, 0.30, 0.42), smoothstep(0.42, 0.22, hue));
+    vec3 c = skyRadiance(d) * 0.55 + glow * pow(smoothstep(0.42, 0.82, gas), 1.6) * (1.0 - 0.75 * smoothstep(0.45, 0.70, dust)) * 0.75;
+    float ahead = dot(d, GALAXY);
+    if (ahead > 0.3) {
+        const vec3 LONG = normalize(cross(GALAXY, vec3(0.45, 0.85, 0.20))), WIDE = cross(LONG, GALAXY);
+        vec2 p = vec2(dot(d, LONG), dot(d, WIDE) * 2.7) / ahead;
+        float r = length(p), a = atan(p.y, p.x) + log(r + 0.03) * 2.6 - cloudTime() * 0.0015; // arms wound around the middle, turning very slowly
+        float arms = 0.5 + 0.5 * cos(a * 2.0), grain = noise3(vec3(p * 9.0, 3.0)) * 0.55 + noise3(vec3(p * 23.0, 9.0)) * 0.30 + noise3(vec3(p * 55.0, 5.0)) * 0.15;
+        float disc = exp(-r * 4.6) * mix(0.25, 1.0, arms * arms) * smoothstep(0.15, 0.75, grain + 0.28 * arms);
+        c += mix(vec3(1.0, 0.78, 0.95), mix(vec3(0.62, 0.30, 1.05), vec3(0.95, 0.25, 0.70), smoothstep(0.45, 0.65, noise3(vec3(p * 5.0, 12.0)))), smoothstep(0.02, 0.28, r)) * disc * 2.1;
+        c += vec3(1.0, 0.86, 1.0) * (2.6 * exp(-r * r * 260.0) + 0.55 * exp(-r * 15.0)) + vec3(0.40, 0.20, 0.72) * 0.16 * exp(-acos(min(ahead, 1.0)) * 4.0);
+    }
+    return c;
+}
+
 // Everything behind the clouds
 vec3 skyView(vec3 d, float sunDisc) {
     vec3 c = skyRadiance(d);
     if (!hasSkylight) return c;
+    if (inEnd) return endSky(d);
     vec3 sun = sunDir();
     float s = max(dot(d, sun), 0.0), up = smoothstep(-0.02, 0.02, d.y) * smoothstep(-0.06, 0.02, sun.y) * (1.0 - skyRain);
     float high = smoothstep(0.0, 0.35, sun.y);
@@ -1282,7 +1322,7 @@ Hit look(vec3 o, vec3 d, float tMax, bool skipEntities, bool mirrored) {
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, binding = 10) writeonly buffer Mirrored { uvec4 mirrored[]; }; // see lib/mirrored.glsl
 layout(push_constant) uniform Push { uint width, height, room, pad; };
-const uint EMPTY = 0u, SCREEN = 1u, SKY = 2u, DONE = 3u;
+const uint EMPTY = 0u, SKY = 2u, DONE = 3u;
 const int MIRRORS = 8; // one after the other. Metal and polished blocks stop at the third
 const int LOOKS = 4;   // rays for the light of what they show. Nothing averages it later, one is far too noisy
 
@@ -1383,12 +1423,7 @@ void main() {
             r.y = abs(r.y);
         } else {
             bool mirror = shiny == 7u, metal = !mirror && SHINE[shiny].x > 0.5, last = k == MIRRORS - 1 || (k >= 2 && !mirror);
-            if (shiny == 0u) { // when it is on the screen, that picture of it is the best there is
-                if (k == 0 && h.texel.x >= 0) { // not a mob, the screen shows it from the other side
-                    vec3 p = fromVoxel(h.pos);
-                    float direct = dot(p, p) / max(abs(dot(h.normal, p)), 1e-3), here = (length(pos) + first) / max(abs(dot(h.normal, r)), 1e-3); // how much of the wall one pixel covers
-                    if (rand() >= smoothstep(1.0, 1.6, direct / here)) left = SCREEN; // else it would be enlarged there, and the noise with it
-                }
+            if (shiny == 0u) {
                 sum += through * shade(h, skyVis, through, 1.0);
                 break;
             }

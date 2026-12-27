@@ -20,6 +20,11 @@ flat in float emission;
 #ifdef FORWARD
 #include "/lib/trace.glsl"
 #endif
+#ifdef BLOCK_ENTITY
+uniform int blockEntityId;
+#include "/lib/sky.glsl"
+#include "/lib/portal.glsl"
+#endif
 #ifdef TERRAIN
 flat in vec2 tileMid;
 flat in vec2 tileHalf;
@@ -63,6 +68,7 @@ void main() {
 #ifdef UNTEXTURED
     if (renderStage != MC_RENDER_STAGE_STARS) discard;
 #endif
+    if (inEnd) discard; // lib/sky.glsl draws all of it
     outColor = vec4(toLinear(c.rgb) * 3.5, c.a);
     return;
 #else
@@ -94,6 +100,16 @@ void main() {
 #endif
 #endif
 
+#ifdef BLOCK_ENTITY
+    if (blockEntityId == 60) {
+        n = normalize(cross(px, py)); // the game gives it none
+        if (dot(n, playerPos) > 0.0) n = -n;
+        outColor = vec4(insidePortal(playerPos + cameraPosition, normalize(playerPos), n) / LIGHT_STRENGTH, 1.0);
+        outNormal = vec4(encodeNormal(n), lm);
+        outMaterial = vec4(1.0, 0.0, 1.0, 0.5); // see isEyes
+        return;
+    }
+#endif
 #ifdef COLOR_ONLY
     outColor = c;
 #endif

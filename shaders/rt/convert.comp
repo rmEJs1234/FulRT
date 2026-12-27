@@ -1,5 +1,5 @@
 #version 460
-// Vulkan: the loose triangles of this frame as corners, plants and fences in the first half, mobs in the second
+// Vulkan: the loose triangles of this frame as corners, plants, fences and what has holes of mobs in the first half, the rest of the mobs in the second
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
 layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
@@ -9,7 +9,7 @@ layout(push_constant) uniform Push { uint width, height, room, pad; };
 void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= room) return;
-    bool there = i < triCount && (i >= 8192u || i < lights[4091]), mob = there && (tris[i * 10u + 9u] >> 31) != 0u;
+    bool there = i < triCount && (i >= 8192u || i < lights[4091]), mob = there && (tris[i * 10u + 9u] >> 31) != 0u && (tris[i * 10u + 8u] >> 31) == 0u;
     vec3 a = vec3(0.0), e[3] = vec3[3](vec3(0.0), vec3(0.0), vec3(0.0));
     if (there) {
         uint t = i * 10u;

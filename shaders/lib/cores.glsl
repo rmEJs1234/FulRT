@@ -1,7 +1,6 @@
 // trace() answered by the RT cores (Vulkan only), the same as the walk through the volume in trace.glsl
 layout(binding = 20) uniform accelerationStructureEXT world;
 layout(std430, binding = 1) readonly buffer LightGrid { uint grid[]; };
-layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
 layout(std430, binding = 9) readonly buffer Sides { uint lamps[65536]; uint sides[]; };
 layout(std430, binding = 14) readonly buffer Atlas { uint atlas[]; };
 
@@ -61,6 +60,10 @@ Hit ask(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities, uint flag
         ivec2 texel;
         if (index == LOOSE) {
             word = tris[k * 10 + 9];
+            if ((word >> 31) != 0u) { // convert.comp puts what has holes of a mob next to the plants
+                if (!skipEntities && skinPixel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, false)) != 0u) rayQueryConfirmIntersectionEXT(q);
+                continue;
+            }
             texel = looseTexel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, false));
         } else {
             int s = (int(index + rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(q, false)) + (k >> 1)) * 3;
@@ -86,7 +89,7 @@ Hit ask(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities, uint flag
         h.hit = true;
         if (index == LOOSE) {
             h.data = tris[k * 10 + 9];
-            if ((h.data >> 31) != 0u) h.data = skinAt(h.data, uvec3(tris[k * 10 + 6], tris[k * 10 + 7], tris[k * 10 + 8]), rayQueryGetIntersectionBarycentricsEXT(q, true));
+            if ((h.data >> 31) != 0u) h.data = skinned(h.data, skinPixel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, true)));
             else h.texel = looseTexel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, true));
             vec2 h0 = unpackHalf2x16(tris[k * 10 + 3]), h1 = unpackHalf2x16(tris[k * 10 + 4]), h2 = unpackHalf2x16(tris[k * 10 + 5]);
             h.normal = normalize(cross(vec3(h0, h1.x), vec3(h1.y, h2)));

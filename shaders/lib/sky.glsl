@@ -56,7 +56,7 @@ float cloudDensity(vec3 p, bool fine) {
 // rgb light scattered towards the camera, a = how much of the background is left
 vec4 marchClouds(vec3 dir, float maxDist, float jitter, int steps) {
 #ifdef CLOUDS
-    if (!hasSkylight) return vec4(0.0, 0.0, 0.0, 1.0);
+    if (!hasSkylight || inEnd) return vec4(0.0, 0.0, 0.0, 1.0);
     float inv = 1.0 / (abs(dir.y) < 1e-4 ? 1e-4 : dir.y);
     float ta = (CLOUD_LOW - cameraPosition.y) * inv, tb = (CLOUD_HIGH - cameraPosition.y) * inv;
     float t0 = max(min(ta, tb), 0.0), t1 = min(max(ta, tb), maxDist);
@@ -108,7 +108,7 @@ float cloudShadow(vec3 p) {
 #ifdef CLOUDS
     vec3 l = lightDir(), w = p + cameraPosition;
     float up = CLOUD_LOW + 25.0 - w.y;
-    if (up <= 0.0 || l.y < 0.02) return 1.0;
+    if (up <= 0.0 || l.y < 0.02 || inEnd) return 1.0;
     w += l * up / l.y;
     float d = cloudCover(w.xz + cloudTime() * CLOUD_WIND) * 5.0 - 0.25;
     return mix(1.0, 0.25, smoothstep(0.0, 0.8, d));
@@ -155,10 +155,32 @@ vec4 cirrus(vec3 d) {
 #endif
 }
 
+// The End: clouds of glowing gas all around, and a galaxy seen from the side
+vec3 endSky(vec3 d) {
+    vec3 q = d * 2.1, w = vec3(noise3(q * 1.3 + 7.0), noise3(q * 1.3 + 31.0), noise3(q * 1.3 + 57.0)) - 0.5;
+    q += w * 1.7;
+    float gas = noise3(q) * 0.50 + noise3(q * 2.3 + 11.0) * 0.27 + noise3(q * 5.1 + 3.0) * 0.15 + noise3(q * 11.0 + 5.0) * 0.08;
+    float dust = noise3(q * 1.7 + 40.0) * 0.6 + noise3(q * 4.6 + 21.0) * 0.4, hue = noise3(d * 1.6 + 70.0);
+    vec3 glow = mix(mix(vec3(0.20, 0.06, 0.52), vec3(0.62, 0.10, 0.48), smoothstep(0.40, 0.70, hue)), vec3(0.05, 0.30, 0.42), smoothstep(0.42, 0.22, hue));
+    vec3 c = skyRadiance(d) * 0.55 + glow * pow(smoothstep(0.42, 0.82, gas), 1.6) * (1.0 - 0.75 * smoothstep(0.45, 0.70, dust)) * 0.75;
+    float ahead = dot(d, GALAXY);
+    if (ahead > 0.3) {
+        const vec3 LONG = normalize(cross(GALAXY, vec3(0.45, 0.85, 0.20))), WIDE = cross(LONG, GALAXY);
+        vec2 p = vec2(dot(d, LONG), dot(d, WIDE) * 2.7) / ahead;
+        float r = length(p), a = atan(p.y, p.x) + log(r + 0.03) * 2.6 - cloudTime() * 0.0015; // arms wound around the middle, turning very slowly
+        float arms = 0.5 + 0.5 * cos(a * 2.0), grain = noise3(vec3(p * 9.0, 3.0)) * 0.55 + noise3(vec3(p * 23.0, 9.0)) * 0.30 + noise3(vec3(p * 55.0, 5.0)) * 0.15;
+        float disc = exp(-r * 4.6) * mix(0.25, 1.0, arms * arms) * smoothstep(0.15, 0.75, grain + 0.28 * arms);
+        c += mix(vec3(1.0, 0.78, 0.95), mix(vec3(0.62, 0.30, 1.05), vec3(0.95, 0.25, 0.70), smoothstep(0.45, 0.65, noise3(vec3(p * 5.0, 12.0)))), smoothstep(0.02, 0.28, r)) * disc * 2.1;
+        c += vec3(1.0, 0.86, 1.0) * (2.6 * exp(-r * r * 260.0) + 0.55 * exp(-r * 15.0)) + vec3(0.40, 0.20, 0.72) * 0.16 * exp(-acos(min(ahead, 1.0)) * 4.0);
+    }
+    return c;
+}
+
 // Everything behind the clouds
 vec3 skyView(vec3 d, float sunDisc) {
     vec3 c = skyRadiance(d);
     if (!hasSkylight) return c;
+    if (inEnd) return endSky(d);
     vec3 sun = sunDir();
     float s = max(dot(d, sun), 0.0), up = smoothstep(-0.02, 0.02, d.y) * smoothstep(-0.06, 0.02, sun.y) * (1.0 - skyRain);
     float high = smoothstep(0.0, 0.35, sun.y);
