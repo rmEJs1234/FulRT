@@ -7,6 +7,8 @@
 #define SUN_SOFTNESS 0.005 // [0.002 0.005 0.010 0.020 0.040]
 #define EXPOSURE 1.0 // [0.5 0.7 0.85 1.0 1.2 1.5 2.0]
 #define REFLECTIONS
+#define QUARTZ_MIRROR // smooth quartz blocks are mirrors
+#define SELF_REFLECTION // mirrors show the player in first person as well
 #define CLOUDS
 #define LIGHT_SHAFTS
 #define MORNING_FOG 1.0 // [0.0 0.5 1.0 1.5 2.0]
@@ -72,6 +74,9 @@ uniform int moonPhase; // 0 full, 4 new, 6 half and growing
 // block.properties number of a face. The water in a cauldron belongs to the block of metal, only the tint of the biome gives it away
 int faceId(float entity, vec3 tint) {
     int id = int(entity + 0.5);
+#ifndef QUARTZ_MIRROR
+    if (id == 36) id = 33;
+#endif
     return id == 32 && max(tint.r, max(tint.g, tint.b)) - min(tint.r, min(tint.g, tint.b)) > 0.05 ? 1 : id;
 }
 // Leaves and plants, which light shines through. Entities have 1.0 there and water its tint, but water has a g as well
@@ -84,7 +89,7 @@ vec3 leafMovement(vec4 material) {
 }
 // Eyes that shine and other glowing layers on mobs
 bool isEyes(vec4 material) { return material.g == 0.0 && material.b > 0.9 && abs(material.a - 0.5) < 0.01; }
-bool isMetal(vec4 material) { return material.g > 0.5; }
+bool isMetal(vec4 material) { return material.g > 0.5 && material.a < 0.95; } // metal is never this smooth, that is the mirror: it shows nothing but what it mirrors
 const float GLASS_F0 = 0.05; // only marks glass, see specularOf
 bool isGlass(vec4 material) { return abs(material.g - GLASS_F0) < 0.003; }
 // What coloured glass lets through: strong colours, and dark glass less of it. Kept in the free channels of the material, 4 bits each

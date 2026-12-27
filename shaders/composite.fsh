@@ -208,9 +208,15 @@ void main() {
 #endif
     if (!traced) {
         vec3 r = mirrorDir(v, n, a);
-        Hit h = look(o, r, 1e9, depth < 0.56);
+        Hit h = look(o, r, 1e9, depth < 0.56, true);
         vec3 glass = tint; // the rays for its light set it again
-        outRefl = h.hit ? vec4(shadeHit(h, skyVis), length(h.pos - o) + 0.01) : beyond(r, pos, skyVis, a, fromBelow);
+        float first = length(h.pos - o) + 0.01;
+        for (int k = 1; k < 8 && h.hit && h.texel.x >= 0 && (texelFetch(faceTex, ivec3(floor(h.pos - h.normal * 0.01)), 0).r & SHINY) == SHINY; k++) { // a mirror in a mirror
+            r = reflect(r, h.normal);
+            h = look(h.pos + h.normal * 0.005, r, 1e9, false, true);
+            glass *= tint;
+        }
+        outRefl = h.hit ? vec4(shadeHit(h, skyVis), first) : beyond(r, pos, skyVis, a, fromBelow);
         outRefl.rgb *= glass;
     }
     if (a > 0.0025) outRefl.rgb = capped(outRefl.rgb, 5.0); // one lucky ray must not make a spark

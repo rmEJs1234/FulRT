@@ -12,11 +12,11 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, binding = 10) writeonly buffer Mirrored { uvec4 mirrored[]; }; // see lib/mirrored.glsl
 layout(push_constant) uniform Push { uint width, height, room, pad; };
 const uint EMPTY = 0u, SCREEN = 1u, SKY = 2u, DONE = 3u;
-const int MIRRORS = 3; // one after the other
+const int MIRRORS = 8; // one after the other. Metal and polished blocks stop at the third
 const int LOOKS = 4;   // rays for the light of what they show. Nothing averages it later, one is far too noisy
 
 // Share of light that it mirrors and roughness, by shine. The same as in lib/gbuffer.fsh
-const vec2 SHINE[7] = vec2[7](vec2(0.0), vec2(1.0, 0.26), vec2(1.0, 0.34), vec2(1.0, 0.50), vec2(0.04, 0.36), vec2(0.06, 0.16), vec2(0.06, 0.16));
+const vec2 SHINE[8] = vec2[8](vec2(0.0), vec2(1.0, 0.26), vec2(1.0, 0.34), vec2(1.0, 0.50), vec2(0.04, 0.36), vec2(0.06, 0.16), vec2(0.06, 0.16), vec2(1.0, 0.0));
 
 // focus = how the waves above bundle the sunlight
 vec3 shade(Hit h, float skyVis, vec3 through, float focus) {
@@ -57,7 +57,7 @@ void main() {
 
     if (water && !fromBelow && n.y > 0.5) {
         vec3 d = intoWater(v, n), start = toVoxel(pos) - vec3(0.0, 0.01, 0.0);
-        Hit h = look(start, d, 64.0, hand);
+        Hit h = look(start, d, 64.0, hand, false);
         if (h.hit) {
             float way = length(h.pos - start);
             vec3 dye = tint;
@@ -75,12 +75,12 @@ void main() {
         float way = 0.0;
         vec3 start = toVoxel(pos) - view.side * 0.002;
         if (view.whole) { // the sides of the frame, and what touches the back
-            h = look(start, view.into, view.len + 0.01, false);
+            h = look(start, view.into, view.len + 0.01, false, false);
             way = length(h.pos - start);
         }
         if (!h.hit) {
             start = toVoxel(view.back) - view.side * 0.002;
-            h = look(start, view.way, 1e9, false);
+            h = look(start, view.way, 1e9, false, false);
             way = view.len + length(h.pos - start);
         }
         if (h.hit) {
@@ -96,7 +96,7 @@ void main() {
     uint left = DONE;
     for (int k = 0; k < MIRRORS; k++) {
         seeWater = isEyeInWater == 0;
-        Hit h = look(o, r, 1e9, hand);
+        Hit h = look(o, r, 1e9, hand, true);
         seeWater = false;
         uint shiny = shine; // the rays for its light set both again
         through *= tint;
@@ -111,19 +111,23 @@ void main() {
             r = reflect(r, wave);
             r.y = abs(r.y);
         } else {
-            bool metal = SHINE[shiny].x > 0.5, last = k == MIRRORS - 1;
+            bool mirror = shiny == 7u, metal = !mirror && SHINE[shiny].x > 0.5, last = k == MIRRORS - 1 || (k >= 2 && !mirror);
             if (shiny == 0u) { // when it is on the screen, that picture of it is the best there is
-                if (k == 0 && h.texel.x >= 0) left = SCREEN; // not a mob, the screen shows it from the other side
+                if (k == 0 && h.texel.x >= 0) { // not a mob, the screen shows it from the other side
+                    vec3 p = fromVoxel(h.pos);
+                    float direct = dot(p, p) / max(abs(dot(h.normal, p)), 1e-3), here = (length(pos) + first) / max(abs(dot(h.normal, r)), 1e-3); // how much of the wall one pixel covers
+                    if (rand() >= smoothstep(1.0, 1.6, direct / here)) left = SCREEN; // else it would be enlarged there, and the noise with it
+                }
                 sum += through * shade(h, skyVis, through, 1.0);
                 break;
             }
             vec3 f0 = metal ? hitAlbedo(h) : vec3(SHINE[shiny].x), f = f0 + (max(vec3(1.0 - SHINE[shiny].y), f0) - f0) * pow(1.0 - min(-dot(h.normal, r), 1.0), 5.0);
-            sum += through * shade(h, skyVis, through, 1.0) * (metal ? last ? 0.6 : 0.22 : 1.0); // the last metal has nothing to mirror
+            if (!mirror || last) sum += through * shade(h, skyVis, through, 1.0) * (metal ? last ? 0.6 : 0.22 : 1.0); // the last metal has nothing to mirror
             if (last) break;
             through *= f;
             if (max(through.r, max(through.g, through.b)) < 0.03) break;
             r = mirrorDir(r, h.normal, SHINE[shiny].y * SHINE[shiny].y);
-            rough = true;
+            if (!mirror) rough = true;
         }
         o = h.pos + h.normal * 0.005;
         hand = false;

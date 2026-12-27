@@ -71,6 +71,8 @@ vec3 relativeEyePosition = frame.relativeEyePosition_.xyz;
 #define SUN_SOFTNESS 0.005 // [0.002 0.005 0.010 0.020 0.040]
 #define EXPOSURE 1.0 // [0.5 0.7 0.85 1.0 1.2 1.5 2.0]
 #define REFLECTIONS
+#define QUARTZ_MIRROR // smooth quartz blocks are mirrors
+#define SELF_REFLECTION // mirrors show the player in first person as well
 #define CLOUDS
 #define LIGHT_SHAFTS
 #define MORNING_FOG 1.0 // [0.0 0.5 1.0 1.5 2.0]
@@ -136,6 +138,9 @@ const float sunPathRotation = -30.0;
 // block.properties number of a face. The water in a cauldron belongs to the block of metal, only the tint of the biome gives it away
 int faceId(float entity, vec3 tint) {
     int id = int(entity + 0.5);
+#ifndef QUARTZ_MIRROR
+    if (id == 36) id = 33;
+#endif
     return id == 32 && max(tint.r, max(tint.g, tint.b)) - min(tint.r, min(tint.g, tint.b)) > 0.05 ? 1 : id;
 }
 // Leaves and plants, which light shines through. Entities have 1.0 there and water its tint, but water has a g as well
@@ -148,7 +153,7 @@ vec3 leafMovement(vec4 material) {
 }
 // Eyes that shine and other glowing layers on mobs
 bool isEyes(vec4 material) { return material.g == 0.0 && material.b > 0.9 && abs(material.a - 0.5) < 0.01; }
-bool isMetal(vec4 material) { return material.g > 0.5; }
+bool isMetal(vec4 material) { return material.g > 0.5 && material.a < 0.95; } // metal is never this smooth, that is the mirror: it shows nothing but what it mirrors
 const float GLASS_F0 = 0.05; // only marks glass, see specularOf
 bool isGlass(vec4 material) { return abs(material.g - GLASS_F0) < 0.003; }
 // What coloured glass lets through: strong colours, and dark glass less of it. Kept in the free channels of the material, 4 bits each
@@ -1257,10 +1262,13 @@ vec3 mirrorDir(vec3 v, vec3 n, float a) {
     vec3 r = reflect(v, t * cos(phi) * sinT + cross(n, t) * sin(phi) * sinT + n * cosT);
     return r - 2.0 * min(dot(r, n), 0.0) * n;
 }
-// A ray that a mirror sends out: in first person it does not see the own body, just like the player
-Hit look(vec3 o, vec3 d, float tMax, bool skipEntities) {
+// A ray that water, glass or a mirror sends out: in first person it does not see the own body, just like the player. mirrored = the way back from a mirror
+Hit look(vec3 o, vec3 d, float tMax, bool skipEntities, bool mirrored) {
     Hit h = trace(o, d, tMax, ivec3(-1), skipEntities);
     if (dot(relativeEyePosition, relativeEyePosition) > 0.25) return h;
+#ifdef SELF_REFLECTION
+    if (mirrored) return h;
+#endif
     vec3 dye = tint;
     for (int i = 0; i < 9 && h.hit && h.texel.x < 0 && (h.data >> 28) == 9u; i++) { // through the body, whatever is behind it still counts
         vec3 on = h.pos - h.normal * 0.002 + d * 0.003;
@@ -1275,11 +1283,11 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, binding = 10) writeonly buffer Mirrored { uvec4 mirrored[]; }; // see lib/mirrored.glsl
 layout(push_constant) uniform Push { uint width, height, room, pad; };
 const uint EMPTY = 0u, SCREEN = 1u, SKY = 2u, DONE = 3u;
-const int MIRRORS = 3; // one after the other
+const int MIRRORS = 8; // one after the other. Metal and polished blocks stop at the third
 const int LOOKS = 4;   // rays for the light of what they show. Nothing averages it later, one is far too noisy
 
 // Share of light that it mirrors and roughness, by shine. The same as in lib/gbuffer.fsh
-const vec2 SHINE[7] = vec2[7](vec2(0.0), vec2(1.0, 0.26), vec2(1.0, 0.34), vec2(1.0, 0.50), vec2(0.04, 0.36), vec2(0.06, 0.16), vec2(0.06, 0.16));
+const vec2 SHINE[8] = vec2[8](vec2(0.0), vec2(1.0, 0.26), vec2(1.0, 0.34), vec2(1.0, 0.50), vec2(0.04, 0.36), vec2(0.06, 0.16), vec2(0.06, 0.16), vec2(1.0, 0.0));
 
 // focus = how the waves above bundle the sunlight
 vec3 shade(Hit h, float skyVis, vec3 through, float focus) {
@@ -1320,7 +1328,7 @@ void main() {
 
     if (water && !fromBelow && n.y > 0.5) {
         vec3 d = intoWater(v, n), start = toVoxel(pos) - vec3(0.0, 0.01, 0.0);
-        Hit h = look(start, d, 64.0, hand);
+        Hit h = look(start, d, 64.0, hand, false);
         if (h.hit) {
             float way = length(h.pos - start);
             vec3 dye = tint;
@@ -1338,12 +1346,12 @@ void main() {
         float way = 0.0;
         vec3 start = toVoxel(pos) - view.side * 0.002;
         if (view.whole) { // the sides of the frame, and what touches the back
-            h = look(start, view.into, view.len + 0.01, false);
+            h = look(start, view.into, view.len + 0.01, false, false);
             way = length(h.pos - start);
         }
         if (!h.hit) {
             start = toVoxel(view.back) - view.side * 0.002;
-            h = look(start, view.way, 1e9, false);
+            h = look(start, view.way, 1e9, false, false);
             way = view.len + length(h.pos - start);
         }
         if (h.hit) {
@@ -1359,7 +1367,7 @@ void main() {
     uint left = DONE;
     for (int k = 0; k < MIRRORS; k++) {
         seeWater = isEyeInWater == 0;
-        Hit h = look(o, r, 1e9, hand);
+        Hit h = look(o, r, 1e9, hand, true);
         seeWater = false;
         uint shiny = shine; // the rays for its light set both again
         through *= tint;
@@ -1374,19 +1382,23 @@ void main() {
             r = reflect(r, wave);
             r.y = abs(r.y);
         } else {
-            bool metal = SHINE[shiny].x > 0.5, last = k == MIRRORS - 1;
+            bool mirror = shiny == 7u, metal = !mirror && SHINE[shiny].x > 0.5, last = k == MIRRORS - 1 || (k >= 2 && !mirror);
             if (shiny == 0u) { // when it is on the screen, that picture of it is the best there is
-                if (k == 0 && h.texel.x >= 0) left = SCREEN; // not a mob, the screen shows it from the other side
+                if (k == 0 && h.texel.x >= 0) { // not a mob, the screen shows it from the other side
+                    vec3 p = fromVoxel(h.pos);
+                    float direct = dot(p, p) / max(abs(dot(h.normal, p)), 1e-3), here = (length(pos) + first) / max(abs(dot(h.normal, r)), 1e-3); // how much of the wall one pixel covers
+                    if (rand() >= smoothstep(1.0, 1.6, direct / here)) left = SCREEN; // else it would be enlarged there, and the noise with it
+                }
                 sum += through * shade(h, skyVis, through, 1.0);
                 break;
             }
             vec3 f0 = metal ? hitAlbedo(h) : vec3(SHINE[shiny].x), f = f0 + (max(vec3(1.0 - SHINE[shiny].y), f0) - f0) * pow(1.0 - min(-dot(h.normal, r), 1.0), 5.0);
-            sum += through * shade(h, skyVis, through, 1.0) * (metal ? last ? 0.6 : 0.22 : 1.0); // the last metal has nothing to mirror
+            if (!mirror || last) sum += through * shade(h, skyVis, through, 1.0) * (metal ? last ? 0.6 : 0.22 : 1.0); // the last metal has nothing to mirror
             if (last) break;
             through *= f;
             if (max(through.r, max(through.g, through.b)) < 0.03) break;
             r = mirrorDir(r, h.normal, SHINE[shiny].y * SHINE[shiny].y);
-            rough = true;
+            if (!mirror) rough = true;
         }
         o = h.pos + h.normal * 0.005;
         hand = false;

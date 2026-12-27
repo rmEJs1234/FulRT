@@ -297,12 +297,12 @@ void main() {
         int axis = an.x > 0.99 ? 0 : an.y > 0.99 ? 1 : 2;
         int face = axis * 2 + (n[axis] > 0.0 ? 1 : 0);
         bool opaque = tex.a > 2.92;
-        if ((imageAtomicOr(faceImg, cell, 1u << (opaque ? face : face + 8) | (id >= 30 && id <= 35 ? uint(id - 29) << 19 : 0u)) & ~WATER_TOP) == 0u) mark(cell);
+        if ((imageAtomicOr(faceImg, cell, 1u << (opaque ? face : face + 8) | (id >= 30 && id <= 36 ? uint(id - 29) << 19 : 0u)) & ~WATER_TOP) == 0u) mark(cell);
         vec2 size = vec2(textureSize(gtexture, 0));
         vec2 ext = max(abs(vUv[0] - vMidUv[0]), max(abs(vUv[1] - vMidUv[0]), abs(vUv[2] - vMidUv[0]))) * size * 2.0;
         uvec2 m = uvec2(vMidUv[0] * size * 0.5 + 0.5);
         uint tile = (opaque ? 1u << 31 : 0u) | (uint(log2(max(max(ext.x, ext.y), 1.0)) + 0.5) << 26) | (min(m.y, 8191u) << 13) | min(m.x, 8191u);
-        if (axis == 1) imageAtomicMax(uvTopImg, cell, tile);
+        if (axis == 1) imageAtomicMax(uvTopImg, cell, tile | (n.y > 0.0 ? 1u << 30 : 0u)); // rather the top than the bottom
         else imageAtomicMax(uvSideImg, cell, tile);
     } else if (!(an.y < 0.01 && abs(an.x - an.z) < 0.01 && n.x < 0.0)) { // cross plants store both sides, one is enough
         addTriangle(word);

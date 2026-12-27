@@ -194,7 +194,8 @@ void main() {
     f0 = blockId == 2 || blockId == 3 ? GLASS_F0 : 0.04;
 #else
 #if defined TERRAIN && !defined FORWARD
-    if (puddle > 0.5 || washed > 0.5) f0 = 0.04;
+    if (blockId == 36) f0 = 1.0;
+    else if (puddle > 0.5 || washed > 0.5) f0 = 0.04;
     else if (blockId == 2) f0 = GLASS_F0;
     else if (blockId != 10 && (blockId < 40 || blockId > 44) && (emission < 0.5 || blockId == 35)) {
         bool shiny = blockId >= 30;
