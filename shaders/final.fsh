@@ -35,7 +35,7 @@ vec3 blurred(vec2 p, float lod) {
 
 uniform sampler2D colortex14;
 #include "/lib/bloom.glsl"
-// The light around everything: much of it close by, and a long faint tail
+// The light around everything, see lib/blooming.glsl
 vec3 bloom(vec2 p) {
     vec3 sum = vec3(0.0);
     vec2 all = vec2(textureSize(colortex14, 0));
@@ -45,7 +45,7 @@ vec3 bloom(vec2 p) {
         vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3, a = w0 + w1, b = w2 + w3;
         vec2 pa = (clamp(c - 1.0 + w1 / a, vec2(0.5), size - 0.5) + vec2(at.xy)) / all, pb = (clamp(c + 1.0 + w3 / b, vec2(0.5), size - 0.5) + vec2(at.xy)) / all;
         sum += ((textureLod(colortex14, pa, 0.0).rgb * a.x + textureLod(colortex14, vec2(pb.x, pa.y), 0.0).rgb * b.x) * a.y
-            + (textureLod(colortex14, vec2(pa.x, pb.y), 0.0).rgb * a.x + textureLod(colortex14, pb, 0.0).rgb * b.x) * b.y) * float[6](0.30, 0.23, 0.17, 0.13, 0.10, 0.07)[k];
+            + (textureLod(colortex14, vec2(pa.x, pb.y), 0.0).rgb * a.x + textureLod(colortex14, pb, 0.0).rgb * b.x) * b.y) * float[8](0.21, 0.19, 0.17, 0.14, 0.11, 0.08, 0.06, 0.04)[k];
     }
     return sum;
 }
@@ -111,7 +111,7 @@ float rainStreaks(vec3 dir, float dist) {
 float localExposure(vec3 c, vec2 p, bool sky) {
     if (!(eyes.a > 0.0 && eyes.a < 1e4) || isEyeInWater > 1) return 1.0;
     float l = max(lum(c), 1e-4), around = max(lum(blurred(p, floor(log2(viewHeight / 1080.0) + 5.5))), 1e-4), step_ = log2(l / around);
-    float base = around * exp2(step_ * smoothstep(0.7, 2.5, abs(step_)));
+    float base = around * exp2(step_ * (step_ < 0.0 ? smoothstep(0.1, 0.7, -step_) : smoothstep(0.7, 2.5, step_)));
     float even = clamp(pow(base / (eyes.a + 0.002), -0.20 * (1.0 - 0.3 * closedIn)), 1.0, 1.5);
     if (!sky) even *= exp2(clamp(step_ - log2(base / around), -0.6, 0.6) * 0.9 * smoothstep(0.5, 1.6, base)); // the film curve is flat up there, so the texture of bright sand needs more contrast to survive. Not the sky, the sun would get a dark ring
     return mix(even * mix(clamp(pow(0.55 / eyes.a, 0.5), 0.72, 1.0), 1.0, closedIn), 1.0, inWater); // snow and deserts would blind
@@ -216,6 +216,7 @@ vec2 heatHaze(vec2 p) {
     return (vec2(noise3(w), noise3(w + 23.0)) - 0.5) * min(sum * reach / 14.0 * 0.5, 1.0) * 0.0050 / (1.0 + at * 0.10) * vec2(viewHeight / viewWidth, 1.0);
 }
 
+vec3 film(vec3 c) { return clamp(c * (2.51 * c + 0.09) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); } // ACES fit with lifted shadows
 void main() {
     vec2 p = uv;
     float dry = 1.0 - smoothstep(0.0, 0.5, max(inWater, splash)); // what a dry lens does comes back bit by bit
@@ -235,7 +236,7 @@ void main() {
 #endif
     if (MOTION_BLUR > 0.0 && dry > 0.0) c = mix(c, motionBlur(c), dry);
     if (CAMERA > 0.0 && dry > 0.0) c = mix(c, cornerColours(depthOfField(c), p), dry);
-    if (BLOOM > 0.0) c = mix(c, bloom(p), mix(BLOOM * 0.75, min(BLOOM * 2.0, 0.4), inWater));
+    if (BLOOM > 0.0) c = mix(c, bloom(p), mix(BLOOM * 0.55 * mix(1.0, 0.3, smoothstep(0.6, 3.0, max(c.r, max(c.g, c.b)))), min(BLOOM * 2.0, 0.4), inWater));
     if (isEyeInWater == 0) {
         ivec2 px = ivec2(clamp(p, 0.0, 0.9999) * vec2(viewWidth, viewHeight));
         bool glass = isGlass(texelFetch(colortex2, px, 0));
@@ -268,13 +269,14 @@ void main() {
         float used = min(0.20 / eyes.a, 8.0);
         if (used < 0.4) used = 0.4 * pow(used / 0.4, 0.6); // a white room full of lamps stays bright, but must not dazzle
         c *= used > 1.0 ? mix(1.0, pow(used, mix(0.28, 0.75, smoothstep(0.0, 160.0, float(eyeBrightnessSmooth.y)))), room) : mix(1.0, used, lamps); // only a little of that where no daylight gets to: caves are dark
-        vec3 tint = pow(clamp(lum(eyes.rgb) / max(eyes.rgb, vec3(1e-4)), 0.4, 3.0), vec3(0.35));
+        vec3 tint = pow(clamp(lum(eyes.rgb) / max(eyes.rgb, vec3(1e-4)), 0.4, 3.0), vec3(eyes.r > eyes.b ? 0.35 : 0.60 * smoothstep(0.75, 0.35, 1.0 - min(eyes.r, min(eyes.g, eyes.b)) / max(max(eyes.r, max(eyes.g, eyes.b)), 1e-4)))); // to fire and to pale light, not to a violet room
         float warm = smoothstep(0.3, 0.8, 1.0 - c.b / max(c.r, 1e-4)) * (1.0 - smoothstep(2.8, 4.5, lum(c))); // the flame itself keeps its colour
         float red = hasSkylight ? 1.0 : 1.0 - smoothstep(0.06, 0.25, lum(c)); // rock, not the lava itself
-        c *= mix(vec3(1.0), tint, lamps * red * (1.0 - smoothstep(0.25, 1.0, lum(c)) * (1.0 - warm))); // what is nearly white already would turn blue
+        c *= mix(vec3(1.0), tint, lamps * red * (1.0 - smoothstep(0.25, 1.0, lum(c)) * (1.0 - max(warm, eyes.r < eyes.b ? smoothstep(0.1, 0.35, 1.0 - c.r / max(max(c.g, c.b), 1e-4)) : 0.0)))); // what is nearly white already would turn blue
         c = mix(c, vec3(lum(c)), (hasSkylight ? 0.14 : 0.48 * red) * warm * lamps) / (1.0 + 1.8 * lum(c) * warm * lamps); // wood beside a torch is the brightest and the most orange thing there is
     }
-    c = clamp(c * (2.51 * c + 0.09) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); // ACES fit with lifted shadows
+    float most = max(c.r, max(c.g, c.b));
+    c = mix(film(c), c / max(most, 1e-4) * film(vec3(most)), texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r < 1.0 ? 0.5 * smoothstep(1.0, 3.0, most) : 0.0); // each channel for itself turns every bright colour white, which only the sun should be
     c = pow(c, vec3(1.0 / 2.2));
     c = textureLod(lutTex, c * (31.0 / 32.0) + 0.5 / 32.0, 0.0).rgb;
     initRng(ivec2(gl_FragCoord.xy));

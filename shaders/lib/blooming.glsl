@@ -4,6 +4,7 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(rgba16f) uniform image2D colorimg14;
 #if LEVEL == 0
+layout(std430, binding = 4) readonly buffer Eyes { vec4 eyes; };
 uniform sampler2D colortex0;
 const bool colortex0MipmapEnabled = true;
 vec3 from(vec2 q, ivec4 place) { return max(textureLod(colortex0, q / vec2(place.zw), 1.0).rgb, vec3(0.0)); }
@@ -31,10 +32,14 @@ void main() {
     for (int i = 0; i < 5; i++) {
         float w = i == 0 ? 0.5 : 0.125;
 #if LEVEL == 0
-        w /= 1.0 + 0.25 * lum(group[i]); // a spark must not become a blinking blob
+        w /= 1.0 + 0.10 * lum(group[i]); // a spark must not become a blinking blob
 #endif
         sum += vec4(group[i], 1.0) * w;
     }
     vec3 c = sum.rgb / sum.a;
+#if LEVEL == 0
+    float lamp = smoothstep(1.0, 3.0, max(c.r, max(c.g, c.b)) / (1.6 + 5.0 * clamp(eyes.a, 0.0, 4.0))); // how much it outshines the rest
+    c = max(mix(vec3(lum(c)), c, 1.0 + 0.4 * lamp), 0.0) * mix(0.6, 4.2, lamp);
+#endif
     imageStore(colorimg14, to.xy + at, vec4(any(isnan(c)) || any(isinf(c)) ? vec3(0.0) : c, 1.0));
 }

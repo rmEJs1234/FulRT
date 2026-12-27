@@ -180,7 +180,8 @@ void main() {
         vec3 d = handLight(second == isRightHanded) - pos;
         float d2 = dot(d, d), level = float(held) / 15.0, window = max(1.0 - d2 / (LIGHT_RANGE * LIGHT_RANGE), 0.0), facing = dot(n, d) / sqrt(d2 + 1e-4);
         if (window > 0.0 && (facing > -0.3 || depth < 0.56)) {
-            vec3 lamp = (item == 21 ? vec3(0.11, 0.55, 0.62) : item == 22 ? vec3(1.30, 0.03, 0.01) : item == 23 ? vec3(0.22, 1.0, 0.27) : vec3(1.30, 0.42, 0.12))
+            vec3 lamp = vec3[12](vec3(1.30, 0.42, 0.12), vec3(0.11, 0.55, 0.62), vec3(1.30, 0.03, 0.01), vec3(0.22, 1.0, 0.27), vec3(1.30, 0.72, 0.18), vec3(1.30, 0.38, 0.10), vec3(1.25, 0.92, 0.28),
+                    vec3(0.36, 1.0, 0.30), vec3(1.15, 0.62, 0.74), vec3(0.42, 1.0, 0.76), vec3(0.45, 0.12, 1.0), vec3(1.15, 0.88, 0.62))[item >= 20 && item <= 31 ? item - 20 : 0]
                 * (depth < 0.56 ? 0.05 : max(facing, 0.0) * 0.7 + 0.3) * level * level * (item == 20 || item == 21 || item == 23 ? flicker(flameNow(0.0) << 28) : 1.0) * window * window * LIGHT_STRENGTH / (d2 + 1.5)
                 * mix(0.25, 1.0, smoothstep(0.2, 1.4, d2)); // eyes would get used to what is right beside the flame
             if (depth < 0.56) light += lamp; // the hand itself
@@ -205,7 +206,7 @@ void main() {
         if (open > 0.01 && facing > 0.0 && !trace(toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), d / len, len - 8.0, ivec3(-1), depth < 0.56).hit) light += dyed(strike) * 3.2 * facing;
     }
     light += vec3(0.010, 0.045, 0.024) * auroraNow() * open * open * (0.6 + 0.4 * n.y);
-    light += emission * emission * LIGHT_STRENGTH * (isEyes(material) ? 1.0 : smoothstep(0.05, 0.6, lum(base))); // red eyes count as dark colours, but have to shine
+    light += emission * emission * LIGHT_STRENGTH * (isEyes(material) ? vec3(1.0) : glowOf(base) * vivid(base / max(max(base.r, max(base.g, base.b)), 1e-3)) / max(base / max(max(base.r, max(base.g, base.b)), 1e-3), 1e-2));
     float dist = length(pos);
     vec3 color = base * light * (isMetal(material) ? 0.22 : 1.0); // metal has no colour of its own beside what it mirrors
     float a = (1.0 - material.a) * (1.0 - material.a);

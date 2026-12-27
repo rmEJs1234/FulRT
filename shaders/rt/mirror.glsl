@@ -175,6 +175,9 @@ vec3 specularOf(vec4 material, vec3 albedo, float facing) {
     return f0 + (max(vec3(material.a), f0) - f0) * pow(1.0 - facing, 5.0);
 }
 
+// Light has a stronger colour than the pale glass it comes through. c: its strongest channel is 1
+vec3 vivid(vec3 c) { float pale = min(c.r, min(c.g, c.b)); return pow(max(c, vec3(1e-4)), vec3(1.0 + 3.2 * pale * pale)); }
+float glowOf(vec3 c) { return smoothstep(0.05, 0.6, max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.65 * max(c.r, max(c.g, c.b)))); } // the dark parts of a lamp do not shine, but blue and red ones do
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 capped(vec3 c, float most) { return c * min(1.0, most / max(max(c.r, max(c.g, c.b)), 1e-6)); } // each colour for itself would turn torchlight green
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
@@ -197,12 +200,13 @@ vec3 voxelColor(uint v) {
 }
 
 const uint AFLAME = 1u << 28; // in the voxel word of a light that a body carries: fire, its place in 24 bits. Without: eyes, their place in 15 bits and colour in 9
-// Colour of the light a lamp gives off. Yellow lamps shine orange, their textures are paler than fire
+// Colour of the light a lamp gives off
 vec3 lampColor(uint v) {
     if (v >= 3u << 30) return (v & AFLAME) != 0u ? vec3(1.30, 0.42, 0.12) : toLinear(vec3((v >> 6) & 7u, (v >> 3) & 7u, v & 7u) / 7.0); // someone on fire, or eyes
     vec3 c = voxelColor(v);
-    if (!hasSkylight) return mix(c, lum(c) * vec3(1.28, 0.94, 0.72), 0.65);
-    return c * mix(vec3(1.0), vec3(1.30, 0.82, 0.62), clamp((c.r - c.b) / max(c.r, 0.01), 0.0, 1.0));
+    float warm = clamp((c.r - c.b) / max(c.r, 0.01), 0.0, 1.0);
+    if (!hasSkylight) c = mix(c, lum(c) * vec3(1.28, 0.94, 0.72), 0.65 * warm * smoothstep(0.08, 0.22, c.g / max(c.r, 0.01))); // lava and fire, not what is red or violet
+    return c * mix(1.0, 1.30, warm);
 }
 
 vec2 rtSignNotZero(vec2 v) { return vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0); }

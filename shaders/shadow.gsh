@@ -277,30 +277,33 @@ void main() {
         tex += vec4(s.rgb * s.a, s.a);
     }
     vec3 col = vColor[0].rgb;
+    bool dark = false; // the obsidian under a beacon: any other part tells the colour better, see the atomic max below
     if (level > 0.5) {
-        if (lava) col = vec3(1.0, 0.55, 0.20);
-        else if (id == 20 || id == 18 || id == 26 || id == 27) col = vec3(1.0, 0.72, 0.42);
-        else if (id == 29) col = vec3(1.0, 0.55, 0.25);
-        else if (id == 35) col = vec3(0.68, 0.22, 1.0);
-        else if (id == 21 || id == 19 || id == 28) col = vec3(0.35, 0.85, 1.0);
-        else if (id == 22) col = vec3(1.0, 0.22, 0.12);
-        else if (id == 23 || id == 17) col = vec3(0.50, 1.0, 0.55);
-        else if (ore) { // the colour of the mineral without the stone around it
+        // Fire is drawn nearly white, so these have their colours here. All others tell it themselves
+        vec3 fire = lava ? vec3(1.0, 0.45, 0.14) : id == 20 || id == 18 || id == 27 ? vec3(1.0, 0.60, 0.30) : id == 29 ? vec3(1.0, 0.46, 0.18) : id == 35 ? vec3(0.68, 0.22, 1.0)
+            : id == 21 || id == 19 || id == 28 ? vec3(0.35, 0.85, 1.0) : id == 22 ? vec3(1.0, 0.18, 0.09) : id == 23 || id == 17 ? vec3(0.50, 1.0, 0.55) : vec3(0.0);
+        if (fire.b > 0.0) col = fire;
+        else { // the average of its texture. Bright and colourful pixels count more than the frame around them, for ores only the mineral counts
             vec2 half_ = max(abs(vUv[0] - vMidUv[0]), max(abs(vUv[1] - vMidUv[0]), abs(vUv[2] - vMidUv[0])));
             vec3 sum = vec3(0.0);
+            float best = 0.0;
             for (int i = 0; i < 64; i++) {
-                vec3 s = toLinear(textureLod(gtexture, vMidUv[0] + half_ * (vec2(i & 7, i >> 3) * 0.25 - 0.875), 0.0).rgb);
-                sum += s * oreSpeck(id, s);
+                vec4 s = textureLod(gtexture, vMidUv[0] + half_ * (vec2(i & 7, i >> 3) * 0.25 - 0.875), 0.0);
+                s.rgb = toLinear(s.rgb * vColor[0].rgb);
+                float most = max(s.r, max(s.g, s.b));
+                if (s.a > 0.5) best = max(best, most);
+                sum += s.rgb * (ore ? oreSpeck(id, s.rgb) : s.a < 0.5 ? 0.0 : most * most * 0.08 + most * (most - min(s.r, min(s.g, s.b))));
             }
-            col = pow(sum / max(max(sum.r, sum.g), max(sum.b, 1e-4)), vec3(1.0 / 2.2));
-        } else {
-            col *= tex.rgb / max(tex.a, 0.01);
-            col = mix(vec3(1.0), col / max(max(col.r, col.g), max(col.b, 0.05)), 0.7);
+            float most = max(sum.r, max(sum.g, sum.b));
+            dark = !ore && best < 0.15;
+            sum = most > 1e-5 ? sum / most : vec3(1.0);
+            col = pow(ore ? sum : vivid(sum), vec3(1.0 / 2.2));
+            if (dark) col.r = 0.0;
         }
     }
     bool listed = level > 0.5 && !lava, lantern = id >= 17 && id <= 19, flame = lantern || id == 20 || id == 21 || id == 23 || id == 27 || id == 28;
     if (level > 0.5 && (id == 27 || id == 28 || ((lava || id == 29) && n.y > 0.5))) addHeat(vec3(cell) + 0.5);
-    uint word = (listed ? 1u << 30 : 0u) | (lava ? 1u << 29 : 0u) | (n.y > 0.9 ? 1u << 28 : 0u)
+    uint word = (listed ? 1u << 30 : 0u) | (lava ? 1u << 29 : 0u) | (n.y > 0.9 && !dark ? 1u << 28 : 0u)
         | (uint(level + 0.5) << 24) | packWord(col);
 
     if (full) {
