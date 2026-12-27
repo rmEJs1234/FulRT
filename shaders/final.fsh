@@ -17,6 +17,8 @@ uniform sampler2D colortex0;
 uniform sampler2D colortex2;
 uniform vec3 relativeEyePosition; // player to camera, not zero in third person
 in vec2 uv;
+vec2 aside = vec2(0.0); // how far away from its place the picture is read: hot air, water on the lens
+vec3 picture(ivec2 q) { return textureLod(colortex0, (vec2(q) + 0.5) / vec2(viewWidth, viewHeight) + aside, 0.0).rgb; }
 #include "/lib/lens.glsl"
 const bool colortex0MipmapEnabled = true;
 layout(location = 0) out vec4 outColor;
@@ -111,15 +113,15 @@ void lookAround() {
     eyesNext = known ? mix(eyes, now, 1.0 - exp(-frameTime * 2.0)) : now;
 }
 
-// Brings back the detail that the pack's own anti-aliasing softens; DLSS does without. Only brightness is sharpened, so
+// Brings back the detail that anti-aliasing and DLSS soften. Only brightness is sharpened, so
 // no coloured edges, and less the more contrast there already is, so no bright and dark lines along edges
-vec3 sharpened(ivec2 px, vec3 c) {
-    ivec2 limit = ivec2(viewWidth, viewHeight) - 1;
+vec3 sharpened(vec2 p, vec3 c) {
+    vec2 one = 1.0 / vec2(viewWidth, viewHeight);
     float l = lum(max(c, vec3(0.0))), sum = 0.0;
     l /= 1.0 + l;
     float lo = l, hi = l;
     for (int i = 0; i < 4; i++) {
-        float s = lum(max(texelFetch(colortex0, clamp(px + ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1))[i], ivec2(0), limit), 0).rgb, vec3(0.0)));
+        float s = lum(max(textureLod(colortex0, p + vec2[4](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0))[i] * one, 0.0).rgb, vec3(0.0)));
         s /= 1.0 + s;
         sum += s;
         lo = min(lo, s);
@@ -147,7 +149,7 @@ vec3 motionBlur(vec3 sharp) {
     float depth = texelFetch(depthtex0, px, 0).r;
     vec3 pos = (gbufferModelViewInverse * vec4(viewFromDepth(uv, depth), 1.0)).xyz;
     vec4 clip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(pos, 1.0));
-    vec4 past = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(depth < 1.0 ? pos + moved * 3.5 : pos, 1.0)); // walking moves the picture far less than looking around, it would hardly show
+    vec4 past = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(depth < 1.0 ? pos + moved * 1.8 : pos, 1.0)); // walking moves the picture far less than looking around, it would hardly show
     if (clip.w <= 0.0) return sharp;
     vec2 open = MOTION_BLUR / (60.0 * max(frameTime, 0.002)) * vec2(viewWidth, viewHeight);
     vec2 v = (uv - taaJitter(frameCounter) * 0.5 - clip.xy / clip.w * 0.5 - 0.5) * open;
@@ -162,7 +164,7 @@ vec3 motionBlur(vec3 sharp) {
     vec4 sum = vec4(0.0);
     for (int i = 0; i < 10; i++) {
         ivec2 q = clamp(px + ivec2(round(v * ((float(i) + 0.5 + jitter) / 10.0 - 0.5))), ivec2(0), limit);
-        if (!movesAlong(q)) sum += vec4(texelFetch(colortex0, q, 0).rgb, 1.0);
+        if (!movesAlong(q)) sum += vec4(picture(q), 1.0);
     }
     return sum.a > 0.0 ? mix(sharp, sum.rgb / sum.a, smoothstep(1.0, 2.5, len)) : sharp;
 }
@@ -209,9 +211,10 @@ void main() {
     vec2 haze = dry > 0.0 ? heatHaze(uv) * dry : vec2(0.0);
     bool hazy = dot(haze, haze) > 1e-9;
     p = clamp(p + haze, 0.0, 1.0);
+    aside = p - uv;
     vec3 c = wet ? throughWet(p) : hazy ? textureLod(colortex0, p, 0.0).rgb : texelFetch(colortex0, ivec2(gl_FragCoord.xy), 0).rgb;
-#if defined TAA && !defined VOXELRT_DLSS
-    if (SHARPNESS > 0.0 && !wet && !hazy) c = sharpened(ivec2(gl_FragCoord.xy), c);
+#if defined TAA || defined VOXELRT_DLSS
+    if (SHARPNESS > 0.0 && !wet) c = sharpened(p, c);
 #endif
     if (MOTION_BLUR > 0.0 && dry > 0.0) c = mix(c, motionBlur(c), dry);
     if (CAMERA > 0.0 && dry > 0.0) c = mix(c, cornerColours(depthOfField(c), p), dry);

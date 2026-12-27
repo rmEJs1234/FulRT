@@ -18,7 +18,9 @@ void main() {
     vec4 now = vec4(memory[i].r, memory[i].g, memory[i].b, memory[i].s) / MEMORY_UNIT;
     float before = float(min(memory[i].count, REMEMBERED));
     vec4 old = before > 0.0 ? vec4(unpackHalf2x16(memory[i].rg), unpackHalf2x16(memory[i].bs)) : vec4(0.0);
-    vec4 mean = (old * before + now) / (before + float(n));
+    float fresh = float(n) / (before + float(n));
+    if (memory[i].count >= TRUSTED) fresh = min(fresh, 1.0 - exp(-frameTime * 3.0)); // however many rays came this frame
+    vec4 mean = mix(old, now / float(n), fresh);
     memory[i].rg = packHalf2x16(mean.rg);
     memory[i].bs = packHalf2x16(mean.ba);
     memory[i].count = uint(before) + n;

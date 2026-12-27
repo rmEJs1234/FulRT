@@ -25,6 +25,7 @@ int recall(vec3 p, vec3 n, bool sky) {
     return k == 0u || k == key ? empty : -1;
 }
 void remember(int slot, vec4 light) {
+    if (memory[slot].n > 4096u) return; // plenty, and the sums would overflow
     uvec4 v = uvec4(clamp(light, vec4(0.0), vec4(64.0)) * MEMORY_UNIT + 0.5);
     atomicAdd(memory[slot].r, v.r);
     atomicAdd(memory[slot].g, v.g);

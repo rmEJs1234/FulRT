@@ -35,7 +35,7 @@ vec3 depthOfField(vec3 sharp) {
         float a = float(i) * 2.3999632, r = wide * sqrt((float(i) + 0.5) / 28.0);
         ivec2 q = clamp(px + ivec2(round(vec2(cos(a), sin(a)) * r)), ivec2(0), limit);
         float w = smoothstep(r * 0.4, r * 0.8 + 0.2, blurOf(q)); // nothing sharp may bleed into it
-        vec3 c = texelFetch(colortex0, q, 0).rgb;
+        vec3 c = picture(q);
         sum += vec4(c, 1.0) * w * (1.0 + min(lum(c), 4.0)); // bright spots become discs
     }
     return mix(sharp, sum.rgb / sum.a, smoothstep(0.8, 2.0, wide));
