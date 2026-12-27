@@ -21,11 +21,13 @@ const ivec3 VOL = ivec3(256, 128, 256);
 const ivec3 GRID = ivec3(16, 8, 16);
 const float LIGHT_RANGE = 24.0;
 const int GRID_STRIDE = 256; // one word for the count, the rest lights
-const uint MAX_LIGHTS = 4092u;
+const uint MAX_LIGHTS = 4091u; // lights[4091] counts the triangles of mobs
+const uint MOB_TRIS = 8192u; // the first places in the list of triangles are kept for them
 const uint MAX_TRIS = 1000000u;
 const uint MAX_NODES = 2000000u;
 const uint HAS_TRIS = 1u << 16; // faceTex: bits 0-5 opaque faces, 8-13 cutout faces
 const uint TINTED = 1u << 17; // a full block of coloured glass, its voxel holds the colour
+const uint OWN = 1u << 28; // surface word of a mob: it is the player at the camera
 const uint WATER_TOP = 1u << 18; // the surface of water is in here. Rays do not see it, only waterGlitter in deferred8.fsh looks for it
 const uint SHINY = 7u << 19;     // blocks that mirror, block.properties number - 29. Only the RT cores look at it
 const uint WATER_WORD = 7u << 29;     // surface word of water, only the RT cores know it
@@ -104,6 +106,7 @@ float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 capped(vec3 c, float most) { return c * min(1.0, most / max(max(c.r, max(c.g, c.b)), 1e-6)); } // each colour for itself would turn torchlight green
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
 
+bool isEmber(vec3 c) { return c.r > 0.55 && c.r > c.g * 1.25 && c.r > c.b * 2.0; } // the eyes in the skin of a creaking
 const float ORE_LEVEL = 3.0; // block light an ore gives off
 // The mineral in an ore texture: coloured in grey stone, bright in netherrack
 float oreSpeck(int id, vec3 albedo) {
@@ -236,13 +239,15 @@ vec3 applyFog(vec3 c, vec3 dir, float dist) {
 // The top four bits say how far a flame has died down at the moment, 0 for lights that burn evenly
 const uint MOVES = 1u << 27;
 const uint BURNING = 3u << 30; // its voxel word, no block has both bits and a level
-float lightLevel(uint l) { return float((l >> 23) & 15u); }
+// No light has a level of 0 or 1 in the list, there these are lanterns and soul lanterns
+bool isLantern(uint l) { return ((l >> 23) & 15u) < 2u; }
+float lightLevel(uint l) { uint v = (l >> 23) & 15u; return v == 0u ? 15.0 : v == 1u ? 10.0 : float(v); }
 float lightReach(uint l) { return LIGHT_RANGE * min(lightLevel(l) / 14.0, 1.0); }
 
-// Eyes shine in one direction, kept where a full block has the texture of its sides. No texture has this bit
-const uint AIMED = 1u << 30;
-uint packAim(vec3 d) { uvec2 q = uvec2(encodeNormal(d) * 32767.0 + 0.5); return (q.x << 15) | q.y; }
-vec3 unpackAim(uint v) { return decodeNormal(vec2((v >> 15) & 32767u, v & 32767u) / 32767.0); }
+// Eyes shine in one direction, kept where a full block has the texture of its sides.
+// 20 bits of direction, 8 for the fifth row of the pixels that shine, 3 for how many rows there are. The other rows are where a block has the texture of its top
+uint packAim(vec3 d) { uvec2 q = uvec2(encodeNormal(d) * 1023.0 + 0.5); return (q.x << 10) | q.y; }
+vec3 unpackAim(uint v) { return decodeNormal(vec2((v >> 10) & 1023u, v & 1023u) / 1023.0); }
 
 float flicker(uint l) { return 1.0 - 0.14 * float(l >> 28) / 15.0; }
 

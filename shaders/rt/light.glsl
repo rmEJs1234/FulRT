@@ -82,11 +82,13 @@ const ivec3 VOL = ivec3(256, 128, 256);
 const ivec3 GRID = ivec3(16, 8, 16);
 const float LIGHT_RANGE = 24.0;
 const int GRID_STRIDE = 256; // one word for the count, the rest lights
-const uint MAX_LIGHTS = 4092u;
+const uint MAX_LIGHTS = 4091u; // lights[4091] counts the triangles of mobs
+const uint MOB_TRIS = 8192u; // the first places in the list of triangles are kept for them
 const uint MAX_TRIS = 1000000u;
 const uint MAX_NODES = 2000000u;
 const uint HAS_TRIS = 1u << 16; // faceTex: bits 0-5 opaque faces, 8-13 cutout faces
 const uint TINTED = 1u << 17; // a full block of coloured glass, its voxel holds the colour
+const uint OWN = 1u << 28; // surface word of a mob: it is the player at the camera
 const uint WATER_TOP = 1u << 18; // the surface of water is in here. Rays do not see it, only waterGlitter in deferred8.fsh looks for it
 const uint SHINY = 7u << 19;     // blocks that mirror, block.properties number - 29. Only the RT cores look at it
 const uint WATER_WORD = 7u << 29;     // surface word of water, only the RT cores know it
@@ -165,6 +167,7 @@ float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 capped(vec3 c, float most) { return c * min(1.0, most / max(max(c.r, max(c.g, c.b)), 1e-6)); } // each colour for itself would turn torchlight green
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
 
+bool isEmber(vec3 c) { return c.r > 0.55 && c.r > c.g * 1.25 && c.r > c.b * 2.0; } // the eyes in the skin of a creaking
 const float ORE_LEVEL = 3.0; // block light an ore gives off
 // The mineral in an ore texture: coloured in grey stone, bright in netherrack
 float oreSpeck(int id, vec3 albedo) {
@@ -297,13 +300,15 @@ vec3 applyFog(vec3 c, vec3 dir, float dist) {
 // The top four bits say how far a flame has died down at the moment, 0 for lights that burn evenly
 const uint MOVES = 1u << 27;
 const uint BURNING = 3u << 30; // its voxel word, no block has both bits and a level
-float lightLevel(uint l) { return float((l >> 23) & 15u); }
+// No light has a level of 0 or 1 in the list, there these are lanterns and soul lanterns
+bool isLantern(uint l) { return ((l >> 23) & 15u) < 2u; }
+float lightLevel(uint l) { uint v = (l >> 23) & 15u; return v == 0u ? 15.0 : v == 1u ? 10.0 : float(v); }
 float lightReach(uint l) { return LIGHT_RANGE * min(lightLevel(l) / 14.0, 1.0); }
 
-// Eyes shine in one direction, kept where a full block has the texture of its sides. No texture has this bit
-const uint AIMED = 1u << 30;
-uint packAim(vec3 d) { uvec2 q = uvec2(encodeNormal(d) * 32767.0 + 0.5); return (q.x << 15) | q.y; }
-vec3 unpackAim(uint v) { return decodeNormal(vec2((v >> 15) & 32767u, v & 32767u) / 32767.0); }
+// Eyes shine in one direction, kept where a full block has the texture of its sides.
+// 20 bits of direction, 8 for the fifth row of the pixels that shine, 3 for how many rows there are. The other rows are where a block has the texture of its top
+uint packAim(vec3 d) { uvec2 q = uvec2(encodeNormal(d) * 1023.0 + 0.5); return (q.x << 10) | q.y; }
+vec3 unpackAim(uint v) { return decodeNormal(vec2((v >> 10) & 1023u, v & 1023u) / 1023.0); }
 
 float flicker(uint l) { return 1.0 - 0.14 * float(l >> 28) / 15.0; }
 
@@ -356,6 +361,14 @@ vec3 dyed(vec3 light) {
     return mix(light, vec3(lum(light) + max(light.r, max(light.g, light.b))) * 0.5, 0.75 * (1.0 - least / max(most, 1e-4))) * tint;
 }
 
+// What a mob's texture shows at a place on one of its triangles, see bakeSkin in shadow.gsh
+uint skinAt(uint word, uvec3 more, vec2 b) {
+    int x = int(clamp(b.x + b.y, 0.0, 0.9999) * 8.0), y = min(int(clamp(b.y, 0.0, 0.9999) * 8.0), x), i = (x * (x + 1) / 2 + y) * 2;
+    float k = float((i < 8 ? more.x >> (24 + i) : i < 40 ? more.y >> (i - 8) : more.z >> (i - 40)) & 3u) / 3.0;
+    uvec3 c = uvec3(mix(vec3((word >> 16) & 255u, (word >> 8) & 255u, word & 255u), vec3((more.x >> 16) & 255u, (more.x >> 8) & 255u, more.x & 255u), k) + 0.5);
+    return (word & 0xff000000u) | (c.r << 16) | (c.g << 8) | c.b;
+}
+
 struct Hit { bool hit; vec3 pos; vec3 normal; uint data; ivec2 texel; };
 
 #ifdef RT_CORES
@@ -379,6 +392,7 @@ int lamp(ivec3 cell) {
 }
 uint lampWord(ivec3 cell) { int l = lamp(cell); return l < 0 ? 0u : lamps[l + 1]; }
 uint lampAim(ivec3 cell) { int l = lamp(cell); return l < 0 ? 0u : lamps[l + 2]; }
+uint lampSlide(ivec3 cell) { int l = lamp(cell); return l < 0 ? 0u : lamps[l + 3]; }
 
 const uint LOOSE = 0x800000u; // instances of plants, fences and mobs, the others are sections of blocks
 ivec2 looseTexel(int t, vec2 b) {
@@ -446,7 +460,8 @@ Hit ask(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities, uint flag
         h.hit = true;
         if (index == LOOSE) {
             h.data = tris[k * 10 + 9];
-            if ((h.data >> 31) == 0u) h.texel = looseTexel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, true));
+            if ((h.data >> 31) != 0u) h.data = skinAt(h.data, uvec3(tris[k * 10 + 6], tris[k * 10 + 7], tris[k * 10 + 8]), rayQueryGetIntersectionBarycentricsEXT(q, true));
+            else h.texel = looseTexel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, true));
             vec2 h0 = unpackHalf2x16(tris[k * 10 + 3]), h1 = unpackHalf2x16(tris[k * 10 + 4]), h2 = unpackHalf2x16(tris[k * 10 + 5]);
             h.normal = normalize(cross(vec3(h0, h1.x), vec3(h1.y, h2)));
             if (dot(h.normal, d) > 0.0) h.normal = -h.normal;
@@ -513,7 +528,7 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
         found = true;
         vec3 n = normalize(cross(e1, e2));
         if (dot(n, d) > 0.0) n = -n;
-        h = Hit(true, o + d * dist + n * 0.002, n, word, texel);
+        h = Hit(true, o + d * dist + n * 0.002, n, entity ? skinAt(word, uvec3(tris[t + 6], tris[t + 7], tris[t + 8]), vec2(b1, b2)) : word, texel);
     }
     return found;
 }
@@ -591,6 +606,7 @@ bool obstructed(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
 vec3 atlasColor(ivec2 texel) { return texelFetch(atlasTex, texel, 0).rgb; }
 uint lampWord(ivec3 cell) { return texelFetch(voxelTex, cell, 0).r; }
 uint lampAim(ivec3 cell) { return texelFetch(uvSideTex, cell, 0).r; }
+uint lampSlide(ivec3 cell) { return texelFetch(uvTopTex, cell, 0).r; }
 #endif
 
 bool isLeafBlock(Hit h) { return h.texel.x >= 0 && (h.data >> 31) != 0u; }
@@ -623,15 +639,37 @@ vec3 lightPlace(ivec3 cell, uint word) {
     if (word < BURNING) return vec3(cell) + 0.5;
     return vec3(cell) + ((word & AFLAME) != 0u ? vec3((word >> 16) & 255u, (word >> 8) & 255u, word & 255u) / 255.0 : vec3((word >> 19) & 31u, (word >> 14) & 31u, (word >> 9) & 31u) / 31.0);
 }
+// Share of an eye light that goes towards v, seen from the eyes
+float eyeShape(ivec3 cell, vec3 v) {
+    uint side = lampAim(cell), top = lampSlide(cell);
+    vec3 aim = unpackAim(side), right = normalize(cross(vec3(0.0, 1.0, 0.0), aim) + vec3(1e-5, 0.0, 0.0)), up = cross(aim, right);
+    float ahead = dot(v, aim);
+    if (ahead <= 0.0) return 0.0;
+    vec2 q = vec2(dot(v, right), -dot(v, up)) / ((ahead + 0.05) * 0.125) + vec2(4.0, float(side >> 28 & 7u) * 0.5) - 0.5, f = smoothstep(0.22, 0.78, fract(q)); // one pixel is an eighth of the distance wide
+    vec4 on = vec4(0.0);
+    for (int i = 0; i < 4; i++) {
+        ivec2 p = ivec2(floor(q)) + ivec2(i & 1, i >> 1);
+        if (p.x >= 0 && p.x < 8 && p.y >= 0 && p.y < 5) on[i] = float((p.y < 4 ? top >> (p.y * 8 + p.x) : side >> (20 + p.x)) & 1u);
+    }
+    return mix(mix(on.x, on.y, f.x), mix(on.z, on.w, f.x), f.y);
+}
+// A lantern shines through its four windows, the frame between them and the lid stay dark. v = away from its flame
+float lanternShape(vec3 v) {
+    vec2 a = abs(v.xz);
+    float side = max(max(a.x, a.y), 1e-3), across = min(a.x, a.y) / side, rise = v.y / side;
+    return 0.17 + 1.20 * smoothstep(0.84, 0.60, across) * smoothstep(1.00, 0.66, rise) * smoothstep(-1.25, -0.85, rise);
+}
 float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     cell = ivec3(l & 255u, (l >> 8) & 127u, (l >> 15) & 255u);
     bool moves = (l & MOVES) != 0u;
     float level = lightLevel(l) / 15.0;
     uint word = moves ? lampWord(cell) : 0u;
     vec3 d = lightPlace(cell, word) - p;
+    if (isLantern(l)) d.y -= 0.25;
     float d2 = dot(d, d);
     float reach = lightReach(l), window = max(1.0 - d2 / (reach * reach), 0.0);
-    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.04, 0.6, smoothstep(0.72, 0.98, -dot(d, unpackAim(lampAim(cell))) / sqrt(d2 + 1e-4))); // eyes: a beam, and a little light beside it
+    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.03, 0.80, eyeShape(cell, -d)); // and a little light beside it
+    if (isLantern(l)) window *= sqrt(lanternShape(-d)); // it counts twice below
     return max(dot(n, d) / sqrt(d2 + 1e-4), moves && d2 < 1.2 ? 0.25 : 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6) * flicker(l);
 }
 
@@ -650,7 +688,7 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
     uint tries = min(count, most);
     float sum = 0.0;
     ivec3 chosen = ivec3(-1);
-    bool flame = false;
+    bool flame = false, lantern = false;
     for (uint i = 0u; i < tries; i++) {
         uint k = count <= most ? i : min(uint((float(i) + rand()) * float(count) / float(tries)), count - 1u);
         ivec3 cell;
@@ -660,12 +698,14 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
         if (w > 0.0 && rand() * sum <= w) {
             chosen = cell;
             flame = (l >> 28) != 0u;
+            lantern = isLantern(l);
         }
     }
     if (chosen.x < 0) return vec3(0.0);
     uint word = lampWord(chosen);
     bool burning = word >= BURNING;
     vec3 d = lightPlace(chosen, word) + (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2) - p; // the size of a flame: a bigger light has softer shadows
+    if (lantern) d.y -= 0.25;
     if (flame && !burning) d += flameSway(flamePhase(chosen + ivec3(floor(cameraPosition)))); // and the shadows move with it
     float len = length(d);
     if (burning ? blockedToBody(p, d / len, len) : obstructed(p, d / len, len, chosen, false)) return vec3(0.0);
@@ -973,7 +1013,12 @@ layout(std430, binding = 0) readonly buffer LightList { uint lightCount; uint tr
 
 
 // Sunlit things light up what is next to them, stronger and more colourful than real
-vec3 sunTint(vec3 albedo) { return min(max(mix(vec3(lum(albedo)), albedo, 1.35), 0.0) / max(albedo, vec3(0.004)), vec3(1.8)); }
+vec3 sunTint(uint word, vec3 albedo) {
+    vec3 tint = voxelColor(word);
+    float most = max(albedo.r, max(albedo.g, albedo.b)), colour = smoothstep(0.55, 0.92, 1.0 - min(albedo.r, min(albedo.g, albedo.b)) / max(most, 1e-3));
+    if (((word >> 24) & 15u) == 0u && (word >> 31) == 0u && max(tint.r, max(tint.g, tint.b)) - min(tint.r, min(tint.g, tint.b)) > 0.08) colour = 0.0; // what a biome paints
+    return min(max(mix(vec3(lum(albedo)), albedo, 1.35 + 0.35 * colour), 0.0) / max(albedo, vec3(0.004)), vec3(1.8 + 0.8 * colour)) * (1.0 + 2.4 * colour) * mix(1.0, clamp(0.30 / max(most, 0.01), 1.0, 2.4), colour); // green and blue concrete are dark and would hardly show
+}
 
 // Light that comes to a surface over one more bounce or several, through = what of it will reach the eye
 vec3 laterBounces(vec3 o, vec3 n, float skyVis, vec3 seen) {
@@ -996,9 +1041,10 @@ vec3 laterBounces(vec3 o, vec3 n, float skyVis, vec3 seen) {
         int slot = h.texel.x >= 0 ? recall(o, n, skyVis > 0.5) : -1;
         if (slot >= 0 && memory[slot].count >= TRUSTED) { // what is remembered came over all bounces before it, so light goes on for ever
             vec4 light = vec4(unpackHalf2x16(memory[slot].rg), unpackHalf2x16(memory[slot].bs));
-            return total + through * (lightRadiance() * light.a * skyVis * BOUNCE_LIGHT * sunTint(albedo) + light.rgb);
+            vec3 dye = sunTint(h.data, albedo);
+            return total + through * (lightRadiance() * light.a * skyVis * BOUNCE_LIGHT * dye + light.rgb * mix(vec3(1.0), dye, 0.4));
         }
-        total += through * ((skyVis > 0.0 ? sampleSun(o, n) * skyVis * BOUNCE_LIGHT * sunTint(albedo) : vec3(0.0)) + sampleLights(o, n, 12u));
+        total += through * ((skyVis > 0.0 ? sampleSun(o, n) * skyVis * BOUNCE_LIGHT * sunTint(h.data, albedo) : vec3(0.0)) + sampleLights(o, n, 12u));
     }
     return total;
 }
@@ -1036,7 +1082,8 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
     vec3 albedo = hitAlbedo(h), radiance = lightRadiance();
     through *= albedo;
     vec4 light = lightOn(h, skyVis, through);
-    total += through * (radiance * light.a * skyVis * BOUNCE_LIGHT * sunTint(albedo) + light.rgb);
+    vec3 dye = sunTint(h.data, albedo);
+    total += through * (radiance * light.a * skyVis * BOUNCE_LIGHT * dye + light.rgb * mix(vec3(1.0), dye, 0.4));
     return capped(total, 12.0);
 }
 

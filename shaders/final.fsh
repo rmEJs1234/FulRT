@@ -33,6 +33,23 @@ vec3 blurred(vec2 p, float lod) {
         + (textureLod(colortex0, vec2(pa.x, pb.y), lod).rgb * a.x + textureLod(colortex0, pb, lod).rgb * b.x) * b.y;
 }
 
+uniform sampler2D colortex14;
+#include "/lib/bloom.glsl"
+// The light around everything: much of it close by, and a long faint tail
+vec3 bloom(vec2 p) {
+    vec3 sum = vec3(0.0);
+    vec2 all = vec2(textureSize(colortex14, 0));
+    for (int k = 0; k < BLOOMS; k++) {
+        ivec4 at = bloomPlace(k);
+        vec2 size = vec2(at.zw), q = p * size - 0.5, f = fract(q), c = floor(q) + 0.5;
+        vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3, a = w0 + w1, b = w2 + w3;
+        vec2 pa = (clamp(c - 1.0 + w1 / a, vec2(0.5), size - 0.5) + vec2(at.xy)) / all, pb = (clamp(c + 1.0 + w3 / b, vec2(0.5), size - 0.5) + vec2(at.xy)) / all;
+        sum += ((textureLod(colortex14, pa, 0.0).rgb * a.x + textureLod(colortex14, vec2(pb.x, pa.y), 0.0).rgb * b.x) * a.y
+            + (textureLod(colortex14, vec2(pa.x, pb.y), 0.0).rgb * a.x + textureLod(colortex14, pb, 0.0).rgb * b.x) * b.y) * float[6](0.30, 0.23, 0.17, 0.13, 0.10, 0.07)[k];
+    }
+    return sum;
+}
+
 // Rain as streaks that hang in the world: every cell of a grid on the ground has one column of falling drops, so walking
 // goes through the rain instead of taking it along. Further away the cells get bigger. Roofs and nearer things stop it.
 // Drawn here, after upscaling, because nothing before knows how fast a drop moves.
@@ -196,7 +213,7 @@ vec2 heatHaze(vec2 p) {
     if (sum < 0.01) return vec2(0.0);
     at /= sum;
     vec3 w = (cameraPosition + dir * at) * 2.1 - vec3(0.0, frameTimeCounter * 3.4, 0.0);
-    return (vec2(noise3(w), noise3(w + 23.0)) - 0.5) * min(sum * reach / 14.0 * 0.5, 1.0) * 0.012 / (1.0 + at * 0.10) * vec2(viewHeight / viewWidth, 1.0);
+    return (vec2(noise3(w), noise3(w + 23.0)) - 0.5) * min(sum * reach / 14.0 * 0.5, 1.0) * 0.0050 / (1.0 + at * 0.10) * vec2(viewHeight / viewWidth, 1.0);
 }
 
 void main() {
@@ -218,13 +235,7 @@ void main() {
 #endif
     if (MOTION_BLUR > 0.0 && dry > 0.0) c = mix(c, motionBlur(c), dry);
     if (CAMERA > 0.0 && dry > 0.0) c = mix(c, cornerColours(depthOfField(c), p), dry);
-    if (BLOOM > 0.0) {
-    float start = log2(viewHeight / 1080.0) + 2.0; // the same size on every screen
-    vec3 glow = vec3(0.0);
-    for (int i = 0; i < 5; i++) glow += blurred(p, max(floor(start + 0.5), 1.0) + float(i)) * 0.2;
-    c = mix(c, glow, mix(BLOOM * 0.7, min(BLOOM * 2.0, 0.4), inWater));
-    c += max(glow - 0.7, 0.0) * BLOOM * 1.6; // bright things light up the air around them
-    }
+    if (BLOOM > 0.0) c = mix(c, bloom(p), mix(BLOOM * 0.75, min(BLOOM * 2.0, 0.4), inWater));
     if (isEyeInWater == 0) {
         ivec2 px = ivec2(clamp(p, 0.0, 0.9999) * vec2(viewWidth, viewHeight));
         bool glass = isGlass(texelFetch(colortex2, px, 0));

@@ -107,21 +107,12 @@ void main() {
         if (abs(n.y) > 0.5) { // seen from below too
             vec2 w = playerPos.xz + cameraPosition.xz, s = surfSlope(w, shoreNear(playerPos));
             n = normalize(waterNormal(w, length(playerPos)) - vec3(s.x, 0.0, s.y)) * sign(n.y);
-        }
-        else { // ripples running down falling water
-            vec3 w = playerPos + cameraPosition;
-            bool x = abs(n.x) > abs(n.z);
-            float a = x ? w.z : w.x, here = fallingWater(a, w.y), side = (fallingWater(a + 0.03, w.y) - here) / 0.03, down = (fallingWater(a, w.y + 0.06) - here) / 0.06, near = smoothstep(48.0, 12.0, length(playerPos));
-            n = normalize(n - (x ? vec3(0.0, down, side) : vec3(side, down, 0.0)) * 0.16 * near);
-            float veil = smoothstep(0.50, 0.78, here); // the thicker strands carry air and look paler
-            albedo = mix(albedo, vec3(0.70), veil);
-            c.a = mix(0.03, 0.40, veil);
-        }
+        } // falling water is as smooth as a sheet of glass
     } else if (blockId == 2 || blockId == 3) { // rounded towards the edges of the block but flat again right at them, or what is behind would jump from block to block, and never perfectly flat in between
         // A pane is drawn in several strips, so the edges are those of the block and not of the piece
         vec3 w = playerPos + cameraPosition, t = abs(n.x) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), b = abs(n.y) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
         vec2 m = vec2(dot(w, t), dot(w, b)), q = fract(m) * 2.0 - 1.0, rim = smoothstep(0.76, 1.0, abs(q));
-        vec2 bend = sign(q) * smoothstep(0.70, 0.87, abs(q)) * smoothstep(1.0, 0.87, abs(q)) * 0.20 + (vec2(noise2(m * 1.9), noise2(m * 1.9 + 37.0)) - 0.5) * 0.07;
+        vec2 bend = sign(q) * smoothstep(0.70, 0.87, abs(q)) * smoothstep(1.0, 0.87, abs(q)) * 0.012 + (vec2(noise2(m * 1.9), noise2(m * 1.9 + 37.0)) - 0.5) * 0.004;
         n = normalize(n + (t * bend.x + b * bend.y) * smoothstep(40.0, 10.0, length(playerPos)));
         c.a = mix(c.a, min(c.a + 0.3, 0.9), max(rim.x, rim.y) * 0.6); // more glass to look through at the edge
         if (blockId == 3) c.a *= 0.35; // its colour is in the light that comes through, see throughGlass, not painted on
@@ -230,6 +221,10 @@ void main() {
     outMaterial = vec4(sqrt(c.a), 0.0, 1.0, 0.5); // see isEyes
 #else
     outMaterial = vec4(glow, f0, 1.0, 1.0); // b: moves on its own
+    if (entityId == 53 && isEmber(c.rgb)) {
+        outColor.rgb *= albedo / max(albedo.r, 0.001);
+        outMaterial = vec4(1.0, 0.0, 1.0, 0.5);
+    }
 #endif
 #else
     outMaterial = vec4(glow, f0, 0.0, 1.0 - min(rough, 0.9));

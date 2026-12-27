@@ -35,6 +35,7 @@ void mark(ivec3 c) {
     imageStore(brickImg, c >> 3, uvec4(1u));
 }
 
+uint skin[3];
 void addTriangle(uint word) {
     vec3 a = toVoxel(vPos[0]), b = toVoxel(vPos[1]), c = toVoxel(vPos[2]);
     vec3 lo = min(a, min(b, c)), hi = max(a, max(b, c));
@@ -43,7 +44,8 @@ void addTriangle(uint word) {
     ivec3 to = min(ivec3(floor(max(hi - 0.001, mid))), VOL - 1);
     if (any(greaterThan(from, to))) return;
     to = min(to, from + 5);
-    uint slot = atomicAdd(triCount, 1u);
+    uint slot = (word >> 31) != 0u ? atomicAdd(lights[MAX_LIGHTS], 1u) : MOB_TRIS;
+    if (slot >= MOB_TRIS) slot = atomicAdd(triCount, 1u);
     if (slot >= MAX_TRIS) return;
     int t = int(slot) * 10;
     vec3 e1 = b - a, e2 = c - a;
@@ -53,9 +55,8 @@ void addTriangle(uint word) {
     tris[t + 3] = packHalf2x16(e1.xy);
     tris[t + 4] = packHalf2x16(vec2(e1.z, e2.x));
     tris[t + 5] = packHalf2x16(e2.yz);
-    tris[t + 6] = packUnorm2x16(vUv[0]);
-    tris[t + 7] = packUnorm2x16(vUv[1]);
-    tris[t + 8] = packUnorm2x16(vUv[2]);
+    bool mob = (word >> 31) != 0u;
+    for (int i = 0; i < 3; i++) tris[t + 6 + i] = mob ? skin[i] : packUnorm2x16(vUv[i]);
     tris[t + 9] = word;
     for (int z = from.z; z <= to.z; z++) {
         for (int y = from.y; y <= to.y; y++) {
@@ -96,22 +97,30 @@ uint eyeTone(vec3 c) {
     return (q.r << 6) | (q.g << 3) | q.b;
 }
 
-// Eyes are a layer of their own over the body, a texture with next to nothing in it. The side of the head with most of them becomes a light
-void addEyes() {
+// Eyes are a layer of their own over the body, a texture with next to nothing in it. The side of the head with most of them becomes a light.
+// inSkin: a creaking, whose skin has them as well. There they are what is orange
+void addEyes(bool inSkin) {
     int filled = 0;
     for (int i = 0; i < 64; i++) if (textureLod(gtexture, (vec2(i & 7, i >> 3) + 0.5) / 8.0, 0.0).a > 0.5) filled++;
-    if (filled > 6) return; // the body itself, the emptiest one has 13
+    if ((filled > 6) != inSkin) return; // the body itself, the emptiest one has 13
     vec2 lo = min(vUv[0], min(vUv[1], vUv[2])), hi = max(vUv[0], max(vUv[1], vUv[2]));
+    ivec2 n = clamp(ivec2(round((hi - lo) * vec2(textureSize(gtexture, 0)))), ivec2(1), ivec2(8, 12)), rows = ivec2(99, -1);
     vec4 dye[2] = vec4[2](vec4(0.0), vec4(0.0)); // of the left and the right eye: colour and number of its pixels
     vec2 mid[2] = vec2[2](vec2(0.0), vec2(0.0)), ends[2] = vec2[2](vec2(9.0, -9.0), vec2(9.0, -9.0));
-    for (int i = 0; i < 64; i++) {
-        vec2 st = (vec2(i & 7, i >> 3) + 0.5) / 8.0;
-        vec4 s = textureLod(gtexture, mix(lo, hi, st), 0.0);
-        if (s.a <= 0.5) continue;
-        int side = (i & 7) >> 2;
-        dye[side] += vec4(s.rgb, 1.0);
-        mid[side] += st;
-        ends[side] = vec2(min(ends[side].x, st.x - 0.0625), max(ends[side].y, st.x + 0.0625));
+    uint shines[12];
+    for (int y = 0; y < n.y; y++) {
+        shines[y] = 0u;
+        for (int x = 0; x < n.x; x++) {
+            vec2 st = (vec2(x, y) + 0.5) / vec2(n);
+            vec4 s = textureLod(gtexture, mix(lo, hi, st), 0.0);
+            if (s.a <= 0.5 || (inSkin && !isEmber(s.rgb))) continue;
+            int side = x * 2 / n.x;
+            dye[side] += vec4(s.rgb, 1.0);
+            mid[side] += st;
+            ends[side] = vec2(min(ends[side].x, st.x - 0.5 / float(n.x)), max(ends[side].y, st.x + 0.5 / float(n.x)));
+            shines[y] |= 1u << x;
+            rows = ivec2(min(rows.x, y), max(rows.y, y));
+        }
     }
     vec4 sum = dye[0] + dye[1];
     if (sum.a < 2.5) return;
@@ -126,7 +135,15 @@ void addEyes() {
     vec3 at = toVoxel(corner + across * middle.x + down * middle.y);
     uvec3 place = uvec3(fract(at) * 31.0 + 0.5);
     addCarried(at, (place.x << 19) | (place.y << 14) | (place.z << 9) | eyeTone(sum.rgb), 14u, 0u); // both eyes are one light for what is around
-    if (inVolume(ivec3(floor(at)))) imageAtomicMax(uvSideImg, ivec3(floor(at)), AIMED | packAim(way));
+    if (inVolume(ivec3(floor(at)))) {
+        int high = min(rows.y - rows.x + 1, 5);
+        bool turned = dot(across, vec3(way.z, 0.0, -way.x)) < 0.0;
+        uint slide[5] = uint[5](0u, 0u, 0u, 0u, 0u);
+        for (int y = rows.x; y <= rows.y; y++) for (int x = 0; x < n.x; x++)
+            if ((shines[y] >> x & 1u) != 0u) slide[(y - rows.x) * high / (rows.y - rows.x + 1)] |= 1u << ((turned ? n.x - 1 - x : x) + (8 - n.x) / 2);
+        imageAtomicMax(uvSideImg, ivec3(floor(at)), packAim(way) | (slide[4] << 20) | (uint(high) << 28));
+        imageAtomicMax(uvTopImg, ivec3(floor(at)), slide[0] | (slide[1] << 8) | (slide[2] << 16) | (slide[3] << 24));
+    }
     if ((gl_PrimitiveIDIn & 1) == 1 || dot(corner, corner) > 64.0 * 64.0) return; // once for both triangles
     for (int i = 0; i < 2; i++) {
         if (dye[i].a < 0.5) continue;
@@ -138,6 +155,29 @@ void addEyes() {
 uint packWord(vec3 c) {
     uvec3 q = uvec3(clamp(c, 0.0, 1.0) * 255.0 + 0.5);
     return (q.r << 16) | (q.g << 8) | q.b;
+}
+
+// The texture on a triangle in 36 pixels, half of 8x8, for mirrors: returns one colour, `skin` gets another one and two bits per pixel in between
+uint bakeSkin(vec3 mean) {
+    vec3 c[36], a = mean, b = mean;
+    for (int x = 0, i = 0; x < 8; x++) for (int y = 0; y <= x; y++, i++) {
+        vec2 p = (vec2(x, y) + 0.5) / 8.0;
+        vec4 s = textureLod(gtexture, vUv[0] * (1.0 - p.x) + vUv[1] * (p.x - p.y) + vUv[2] * p.y, 0.0);
+        c[i] = s.a > 0.1 ? s.rgb * vColor[0].rgb : mean;
+        if (distance(c[i], mean) > distance(a, mean)) a = c[i];
+    }
+    for (int i = 0; i < 36; i++) if (distance(c[i], a) > distance(b, a)) b = c[i];
+    vec3 way = b - a;
+    skin[0] = packWord(b);
+    skin[1] = skin[2] = 0u;
+    for (int i = 0; i < 36; i++) {
+        uint k = uint(clamp(dot(c[i] - a, way) / max(dot(way, way), 1e-5), 0.0, 1.0) * 3.0 + 0.5);
+        int at = i * 2;
+        if (at < 8) skin[0] |= k << (24 + at);
+        else if (at < 40) skin[1] |= k << (at - 8);
+        else skin[2] |= k << (at - 40);
+    }
+    return packWord(a);
 }
 
 void main() {
@@ -169,7 +209,7 @@ void main() {
         addCarried(at, AFLAME | packWord(fract(at)), 14u, flameNow(0.0));
         return;
     }
-    if (!terrain && entityId == 51) addEyes();
+    if (!terrain && (entityId == 51 || entityId == 53)) addEyes(entityId == 53);
     if (!terrain && area < 0.0042) return; // mods build skins out of thousands of single pixels, every ray close by would have to test them all. The body below them stays
     if (!terrain) {
         // Every mob has its own texture, so its colour is baked per triangle
@@ -181,7 +221,7 @@ void main() {
             sum += vec4(s.rgb * s.a, s.a);
         }
         if (sum.a * vColor[0].a < 1.0) return; // mostly transparent overlay layers
-        addTriangle((1u << 31) | packWord(sum.rgb / sum.a * vColor[0].rgb));
+        addTriangle((1u << 31) | (entityId == 52 ? OWN : 0u) | bakeSkin(sum.rgb / sum.a * vColor[0].rgb));
         return;
     }
 
@@ -228,12 +268,12 @@ void main() {
     vec3 col = vColor[0].rgb;
     if (level > 0.5) {
         if (lava) col = vec3(1.0, 0.55, 0.20);
-        else if (id == 20 || id == 26 || id == 27) col = vec3(1.0, 0.72, 0.42);
+        else if (id == 20 || id == 18 || id == 26 || id == 27) col = vec3(1.0, 0.72, 0.42);
         else if (id == 29) col = vec3(1.0, 0.55, 0.25);
         else if (id == 35) col = vec3(0.68, 0.22, 1.0);
-        else if (id == 21 || id == 28) col = vec3(0.35, 0.85, 1.0);
+        else if (id == 21 || id == 19 || id == 28) col = vec3(0.35, 0.85, 1.0);
         else if (id == 22) col = vec3(1.0, 0.22, 0.12);
-        else if (id == 23) col = vec3(0.50, 1.0, 0.55);
+        else if (id == 23 || id == 17) col = vec3(0.50, 1.0, 0.55);
         else if (ore) { // the colour of the mineral without the stone around it
             vec2 half_ = max(abs(vUv[0] - vMidUv[0]), max(abs(vUv[1] - vMidUv[0]), abs(vUv[2] - vMidUv[0])));
             vec3 sum = vec3(0.0);
@@ -247,8 +287,8 @@ void main() {
             col = mix(vec3(1.0), col / max(max(col.r, col.g), max(col.b, 0.05)), 0.7);
         }
     }
-    bool listed = level > 0.5 && !lava, flame = id == 20 || id == 21 || id == 23 || id == 27 || id == 28;
-    if (level > 0.5 && (id == 27 || id == 28 || (lava && n.y > 0.5))) addHeat(vec3(cell) + 0.5);
+    bool listed = level > 0.5 && !lava, lantern = id >= 17 && id <= 19, flame = lantern || id == 20 || id == 21 || id == 23 || id == 27 || id == 28;
+    if (level > 0.5 && (id == 27 || id == 28 || ((lava || id == 29) && n.y > 0.5))) addHeat(vec3(cell) + 0.5);
     uint word = (listed ? 1u << 30 : 0u) | (lava ? 1u << 29 : 0u) | (n.y > 0.9 ? 1u << 28 : 0u)
         | (uint(level + 0.5) << 24) | packWord(col);
 
@@ -275,7 +315,7 @@ void main() {
     if (listed && ((prev >> 30) & 1u) == 0u) {
         uint slot = atomicAdd(lightCount, 1u);
         if (slot < MAX_LIGHTS) {
-            lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | (uint(level + 0.5) << 23)
+            lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | ((lantern ? id == 19 ? 1u : 0u : max(uint(level + 0.5), 2u)) << 23)
                 | (flame ? flameNow(flamePhase(cell + ivec3(floor(cameraPosition)))) << 28 : 0u);
         }
     }

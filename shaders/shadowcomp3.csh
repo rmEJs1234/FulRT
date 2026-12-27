@@ -5,8 +5,9 @@ layout(local_size_x = 64) in;
 const ivec3 workGroups = ivec3(64, 1, 1);
 uniform usampler3D voxelTex;
 uniform usampler3D uvSideTex;
+uniform usampler3D uvTopTex;
 layout(std430, binding = 0) readonly buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
-layout(std430, binding = 9) buffer Sides { uint lamps[65536]; uint sides[]; }; // lamps: 16384 x block, surface word, aim, nothing
+layout(std430, binding = 9) buffer Sides { uint lamps[65536]; uint sides[]; }; // lamps: 16384 x block, surface word, aim, pixels of the eyes
 
 void main() {
 #ifdef VOXELRT_RT
@@ -20,6 +21,7 @@ void main() {
         if (was != 0u && was != key) continue;
         lamps[slot + 1] = texelFetch(voxelTex, cell, 0).r;
         lamps[slot + 2] = texelFetch(uvSideTex, cell, 0).r;
+        lamps[slot + 3] = texelFetch(uvTopTex, cell, 0).r;
         return;
     }
 #endif

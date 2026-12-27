@@ -19,6 +19,7 @@ layout(location = 0) out vec4 outRefl;    // rgb, a = distance to what is mirror
 layout(location = 1) out vec4 outShafts;  // in water: rgb. In air: strength, distance to the beam, distance to the surface, frames gathered
 layout(location = 2) out vec4 outBeam;    // in air: the light of the beam, coloured by glass it came through
 
+uniform vec3 relativeEyePosition; // player to camera, not zero in third person
 #include "/lib/mirror.glsl"
 #ifdef VOXELRT_RT
 #include "/lib/mirrored.glsl"
@@ -44,7 +45,7 @@ bool onScreen(vec3 p, out vec3 shown) {
 
 vec3 shadeHit(Hit h, float skyVis) {
     vec3 shown;
-    if (onScreen(fromVoxel(h.pos), shown)) return shown;
+    if (h.texel.x >= 0 && onScreen(fromVoxel(h.pos), shown)) return shown; // the screen shows a mob from the other side
     vec3 light = skyRadiance(h.normal) * 0.5 * skyVis + sampleSun(h.pos, h.normal) * skyVis + 0.02;
     int base = gridBase(h.pos);
     if (base >= 0) {
@@ -207,7 +208,7 @@ void main() {
 #endif
     if (!traced) {
         vec3 r = mirrorDir(v, n, a);
-        Hit h = trace(o, r, 1e9, ivec3(-1), depth < 0.56);
+        Hit h = look(o, r, 1e9, depth < 0.56);
         vec3 glass = tint; // the rays for its light set it again
         outRefl = h.hit ? vec4(shadeHit(h, skyVis), length(h.pos - o) + 0.01) : beyond(r, pos, skyVis, a, fromBelow);
         outRefl.rgb *= glass;

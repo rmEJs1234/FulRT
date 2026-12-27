@@ -4,13 +4,6 @@ const vec3 WATER_TINT = vec3(0.247, 0.463, 0.894); // the game's default, used w
 
 bool isWater(vec4 material) { return abs(material.g - WATER_F0) < 0.006; }
 
-// Height of the strands in water that falls or flows down a side. They wander and part instead of running straight
-float fallingWater(float a, float y) {
-    float t = mod(frameTimeCounter, 1000.0);
-    a += (noise2(vec2(a * 0.9, y * 0.40 + t * 1.1)) - 0.5) * 0.8;
-    return noise2(vec2(a * 2.3, y * 0.45 + t * 1.5)) * 0.50 + noise2(vec2(a * 5.7 + 17.0, y * 0.80 + t * 2.3)) * 0.32 + noise2(vec2(a * 13.0 + 41.0, y * 1.7 + t * 3.9)) * 0.18;
-}
-
 // Looking down into water shows its ground, looking along it mostly what it mirrors
 bool seesGround(vec4 material, vec3 dir) { return isWater(material) && isEyeInWater == 0 && dir.y < -0.28; }
 
@@ -31,7 +24,7 @@ vec2 waveSlope(vec2 p, float dist) {
         k *= 1.25;
         size *= 0.945;
     }
-    return slope / sum * gust * (0.62 + 0.3 * rainStrength);
+    return slope / sum * gust * (0.50 + 0.3 * rainStrength);
 }
 
 // Rings from raindrops, as a slope. Two overlapping grids, one drop at a time in every cell
@@ -104,9 +97,9 @@ float waterFresnel(float c, bool fromBelow) {
     return sum / 5.0;
 }
 float eyeSkyLight() { return clamp(float(eyeBrightnessSmooth.y) / 240.0, 0.0, 1.0); }
-// The way a look goes on below the surface. The waves count half, or every line on the ground would tremble
-vec3 intoWater(vec3 v, vec3 n) { return refract(v, normalize(vec3(n.x, n.y * 2.0, n.z)), 1.0 / 1.33); }
-// A look through glass: bent where it goes in at pos and again where it comes out at the flat back, len = the way in between. A face
+// The way a look goes on below the surface. The waves count less, or every line on the ground would tremble
+vec3 intoWater(vec3 v, vec3 n) { return refract(v, normalize(vec3(n.x, n.y * 1.5, n.z)), 1.0 / 1.33); }
+// A look through glass: moved aside between where it goes in at pos and where it comes out at the back, len = the way in between. A face
 // between two blocks belongs to a whole block of glass, one inside of a block to a pane
 // shortcut: as if the glass went on to all sides and was one block thick, a single block seen across its edge would bend more
 struct Glass { vec3 side, into, back, way; float len; bool whole; };
@@ -119,7 +112,6 @@ Glass lookInto(vec3 pos, vec3 v, vec3 n) {
     g.into = refract(v, n, 1.0 / 1.5);
     g.len = (g.whole ? 1.0 : 0.125) / max(-dot(g.into, g.side), 0.2);
     g.back = pos + g.into * g.len;
-    g.way = refract(g.into, g.side, 1.5);
-    if (dot(g.way, g.way) < 0.5) g.way = v; // no way out there
+    g.way = v; // both sides of glass are parallel, so it goes on in the same direction
     return g;
 }

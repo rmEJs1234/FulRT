@@ -24,6 +24,7 @@ const int colortex10Format = RGBA16F;
 const int colortex11Format = RGBA16F;
 const int colortex12Format = RGBA16F;
 const int colortex13Format = RGBA16F;
+const int colortex14Format = RGBA16F;
 */
 const bool colortex3Clear = false;
 const bool colortex4Clear = false;
@@ -32,6 +33,7 @@ const bool colortex9Clear = false;
 const bool colortex11Clear = false;
 const bool colortex12Clear = false;
 const bool colortex13Clear = false;
+const bool colortex14Clear = false;
 const vec4 colortex0ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 /* RENDERTARGETS: 6 */
 layout(location = 0) out vec4 outLight;    // rgb light, a = 0 for sky, else 1 + sun visibility

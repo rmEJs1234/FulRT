@@ -18,6 +18,7 @@ int lamp(ivec3 cell) {
 }
 uint lampWord(ivec3 cell) { int l = lamp(cell); return l < 0 ? 0u : lamps[l + 1]; }
 uint lampAim(ivec3 cell) { int l = lamp(cell); return l < 0 ? 0u : lamps[l + 2]; }
+uint lampSlide(ivec3 cell) { int l = lamp(cell); return l < 0 ? 0u : lamps[l + 3]; }
 
 const uint LOOSE = 0x800000u; // instances of plants, fences and mobs, the others are sections of blocks
 ivec2 looseTexel(int t, vec2 b) {
@@ -85,7 +86,8 @@ Hit ask(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities, uint flag
         h.hit = true;
         if (index == LOOSE) {
             h.data = tris[k * 10 + 9];
-            if ((h.data >> 31) == 0u) h.texel = looseTexel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, true));
+            if ((h.data >> 31) != 0u) h.data = skinAt(h.data, uvec3(tris[k * 10 + 6], tris[k * 10 + 7], tris[k * 10 + 8]), rayQueryGetIntersectionBarycentricsEXT(q, true));
+            else h.texel = looseTexel(k * 10, rayQueryGetIntersectionBarycentricsEXT(q, true));
             vec2 h0 = unpackHalf2x16(tris[k * 10 + 3]), h1 = unpackHalf2x16(tris[k * 10 + 4]), h2 = unpackHalf2x16(tris[k * 10 + 5]);
             h.normal = normalize(cross(vec3(h0, h1.x), vec3(h1.y, h2)));
             if (dot(h.normal, d) > 0.0) h.normal = -h.normal;

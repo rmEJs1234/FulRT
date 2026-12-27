@@ -28,8 +28,8 @@ void main() {
     float h = time / float(steps);
     for (int k = 0; k < steps; k++) {
         float beat = w * (frameTimeCounter + float(k) * h) + turn;
-        vec2 a = -w * w * x - 0.2 * w * v + go * 24.0 * vec2(sin(beat), cos(beat * 0.83));
-        float lack = press * (2.1 + 0.7 * go * sin(beat)) - dot(x, dir);
+        vec2 a = -w * w * x - 0.42 * w * v + go * 10.0 * vec2(sin(beat), cos(beat * 0.83));
+        float lack = press * (1.45 + 0.25 * go * sin(beat)) - dot(x, dir);
         if (press > 0.0 && lack > 0.0) a += dir * lack * 400.0 - v * mix(26.0, 8.0, min(go, 1.0)); // legs push, they never pull
         v += a * h;
         x += v * h;

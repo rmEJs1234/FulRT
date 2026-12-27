@@ -57,7 +57,7 @@ void main() {
 
     if (water && !fromBelow && n.y > 0.5) {
         vec3 d = intoWater(v, n), start = toVoxel(pos) - vec3(0.0, 0.01, 0.0);
-        Hit h = trace(start, d, 64.0, ivec3(-1), hand);
+        Hit h = look(start, d, 64.0, hand);
         if (h.hit) {
             float way = length(h.pos - start);
             vec3 dye = tint;
@@ -69,19 +69,19 @@ void main() {
     }
 
     if (isGlass(material) && !hand) {
-        Glass look = lookInto(pos, v, n);
+        Glass view = lookInto(pos, v, n);
         Hit h;
         h.hit = false;
         float way = 0.0;
-        vec3 start = toVoxel(pos) - look.side * 0.002;
-        if (look.whole) { // the sides of the frame, and what touches the back
-            h = trace(start, look.into, look.len + 0.01, ivec3(-1), false);
+        vec3 start = toVoxel(pos) - view.side * 0.002;
+        if (view.whole) { // the sides of the frame, and what touches the back
+            h = look(start, view.into, view.len + 0.01, false);
             way = length(h.pos - start);
         }
         if (!h.hit) {
-            start = toVoxel(look.back) - look.side * 0.002;
-            h = trace(start, look.way, 1e9, ivec3(-1), false);
-            way = look.len + length(h.pos - start);
+            start = toVoxel(view.back) - view.side * 0.002;
+            h = look(start, view.way, 1e9, false);
+            way = view.len + length(h.pos - start);
         }
         if (h.hit) {
             vec3 dye = tint, c = shade(h, skyVis, vec3(1.0), 1.0) * dye;
@@ -96,7 +96,7 @@ void main() {
     uint left = DONE;
     for (int k = 0; k < MIRRORS; k++) {
         seeWater = isEyeInWater == 0;
-        Hit h = trace(o, r, 1e9, ivec3(-1), hand);
+        Hit h = look(o, r, 1e9, hand);
         seeWater = false;
         uint shiny = shine; // the rays for its light set both again
         through *= tint;
@@ -113,7 +113,7 @@ void main() {
         } else {
             bool metal = SHINE[shiny].x > 0.5, last = k == MIRRORS - 1;
             if (shiny == 0u) { // when it is on the screen, that picture of it is the best there is
-                if (k == 0) left = SCREEN;
+                if (k == 0 && h.texel.x >= 0) left = SCREEN; // not a mob, the screen shows it from the other side
                 sum += through * shade(h, skyVis, through, 1.0);
                 break;
             }

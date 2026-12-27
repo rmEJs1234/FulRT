@@ -2,7 +2,12 @@
 uniform vec3 relativeEyePosition; // player to camera, not zero in third person
 
 // Sunlit things light up what is next to them, stronger and more colourful than real
-vec3 sunTint(vec3 albedo) { return min(max(mix(vec3(lum(albedo)), albedo, 1.35), 0.0) / max(albedo, vec3(0.004)), vec3(1.8)); }
+vec3 sunTint(uint word, vec3 albedo) {
+    vec3 tint = voxelColor(word);
+    float most = max(albedo.r, max(albedo.g, albedo.b)), colour = smoothstep(0.55, 0.92, 1.0 - min(albedo.r, min(albedo.g, albedo.b)) / max(most, 1e-3));
+    if (((word >> 24) & 15u) == 0u && (word >> 31) == 0u && max(tint.r, max(tint.g, tint.b)) - min(tint.r, min(tint.g, tint.b)) > 0.08) colour = 0.0; // what a biome paints
+    return min(max(mix(vec3(lum(albedo)), albedo, 1.35 + 0.35 * colour), 0.0) / max(albedo, vec3(0.004)), vec3(1.8 + 0.8 * colour)) * (1.0 + 2.4 * colour) * mix(1.0, clamp(0.30 / max(most, 0.01), 1.0, 2.4), colour); // green and blue concrete are dark and would hardly show
+}
 
 // Light that comes to a surface over one more bounce or several, through = what of it will reach the eye
 vec3 laterBounces(vec3 o, vec3 n, float skyVis, vec3 seen) {
@@ -25,9 +30,10 @@ vec3 laterBounces(vec3 o, vec3 n, float skyVis, vec3 seen) {
         int slot = h.texel.x >= 0 ? recall(o, n, skyVis > 0.5) : -1;
         if (slot >= 0 && memory[slot].count >= TRUSTED) { // what is remembered came over all bounces before it, so light goes on for ever
             vec4 light = vec4(unpackHalf2x16(memory[slot].rg), unpackHalf2x16(memory[slot].bs));
-            return total + through * (lightRadiance() * light.a * skyVis * BOUNCE_LIGHT * sunTint(albedo) + light.rgb);
+            vec3 dye = sunTint(h.data, albedo);
+            return total + through * (lightRadiance() * light.a * skyVis * BOUNCE_LIGHT * dye + light.rgb * mix(vec3(1.0), dye, 0.4));
         }
-        total += through * ((skyVis > 0.0 ? sampleSun(o, n) * skyVis * BOUNCE_LIGHT * sunTint(albedo) : vec3(0.0)) + sampleLights(o, n, 12u));
+        total += through * ((skyVis > 0.0 ? sampleSun(o, n) * skyVis * BOUNCE_LIGHT * sunTint(h.data, albedo) : vec3(0.0)) + sampleLights(o, n, 12u));
     }
     return total;
 }
@@ -65,7 +71,8 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
     vec3 albedo = hitAlbedo(h), radiance = lightRadiance();
     through *= albedo;
     vec4 light = lightOn(h, skyVis, through);
-    total += through * (radiance * light.a * skyVis * BOUNCE_LIGHT * sunTint(albedo) + light.rgb);
+    vec3 dye = sunTint(h.data, albedo);
+    total += through * (radiance * light.a * skyVis * BOUNCE_LIGHT * dye + light.rgb * mix(vec3(1.0), dye, 0.4));
     return capped(total, 12.0);
 }
 

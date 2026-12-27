@@ -24,6 +24,14 @@ vec3 dyed(vec3 light) {
     return mix(light, vec3(lum(light) + max(light.r, max(light.g, light.b))) * 0.5, 0.75 * (1.0 - least / max(most, 1e-4))) * tint;
 }
 
+// What a mob's texture shows at a place on one of its triangles, see bakeSkin in shadow.gsh
+uint skinAt(uint word, uvec3 more, vec2 b) {
+    int x = int(clamp(b.x + b.y, 0.0, 0.9999) * 8.0), y = min(int(clamp(b.y, 0.0, 0.9999) * 8.0), x), i = (x * (x + 1) / 2 + y) * 2;
+    float k = float((i < 8 ? more.x >> (24 + i) : i < 40 ? more.y >> (i - 8) : more.z >> (i - 40)) & 3u) / 3.0;
+    uvec3 c = uvec3(mix(vec3((word >> 16) & 255u, (word >> 8) & 255u, word & 255u), vec3((more.x >> 16) & 255u, (more.x >> 8) & 255u, more.x & 255u), k) + 0.5);
+    return (word & 0xff000000u) | (c.r << 16) | (c.g << 8) | c.b;
+}
+
 struct Hit { bool hit; vec3 pos; vec3 normal; uint data; ivec2 texel; };
 
 #ifdef RT_CORES
@@ -75,7 +83,7 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
         found = true;
         vec3 n = normalize(cross(e1, e2));
         if (dot(n, d) > 0.0) n = -n;
-        h = Hit(true, o + d * dist + n * 0.002, n, word, texel);
+        h = Hit(true, o + d * dist + n * 0.002, n, entity ? skinAt(word, uvec3(tris[t + 6], tris[t + 7], tris[t + 8]), vec2(b1, b2)) : word, texel);
     }
     return found;
 }
@@ -153,6 +161,7 @@ bool obstructed(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
 vec3 atlasColor(ivec2 texel) { return texelFetch(atlasTex, texel, 0).rgb; }
 uint lampWord(ivec3 cell) { return texelFetch(voxelTex, cell, 0).r; }
 uint lampAim(ivec3 cell) { return texelFetch(uvSideTex, cell, 0).r; }
+uint lampSlide(ivec3 cell) { return texelFetch(uvTopTex, cell, 0).r; }
 #endif
 
 bool isLeafBlock(Hit h) { return h.texel.x >= 0 && (h.data >> 31) != 0u; }
@@ -185,15 +194,37 @@ vec3 lightPlace(ivec3 cell, uint word) {
     if (word < BURNING) return vec3(cell) + 0.5;
     return vec3(cell) + ((word & AFLAME) != 0u ? vec3((word >> 16) & 255u, (word >> 8) & 255u, word & 255u) / 255.0 : vec3((word >> 19) & 31u, (word >> 14) & 31u, (word >> 9) & 31u) / 31.0);
 }
+// Share of an eye light that goes towards v, seen from the eyes
+float eyeShape(ivec3 cell, vec3 v) {
+    uint side = lampAim(cell), top = lampSlide(cell);
+    vec3 aim = unpackAim(side), right = normalize(cross(vec3(0.0, 1.0, 0.0), aim) + vec3(1e-5, 0.0, 0.0)), up = cross(aim, right);
+    float ahead = dot(v, aim);
+    if (ahead <= 0.0) return 0.0;
+    vec2 q = vec2(dot(v, right), -dot(v, up)) / ((ahead + 0.05) * 0.125) + vec2(4.0, float(side >> 28 & 7u) * 0.5) - 0.5, f = smoothstep(0.22, 0.78, fract(q)); // one pixel is an eighth of the distance wide
+    vec4 on = vec4(0.0);
+    for (int i = 0; i < 4; i++) {
+        ivec2 p = ivec2(floor(q)) + ivec2(i & 1, i >> 1);
+        if (p.x >= 0 && p.x < 8 && p.y >= 0 && p.y < 5) on[i] = float((p.y < 4 ? top >> (p.y * 8 + p.x) : side >> (20 + p.x)) & 1u);
+    }
+    return mix(mix(on.x, on.y, f.x), mix(on.z, on.w, f.x), f.y);
+}
+// A lantern shines through its four windows, the frame between them and the lid stay dark. v = away from its flame
+float lanternShape(vec3 v) {
+    vec2 a = abs(v.xz);
+    float side = max(max(a.x, a.y), 1e-3), across = min(a.x, a.y) / side, rise = v.y / side;
+    return 0.17 + 1.20 * smoothstep(0.84, 0.60, across) * smoothstep(1.00, 0.66, rise) * smoothstep(-1.25, -0.85, rise);
+}
 float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     cell = ivec3(l & 255u, (l >> 8) & 127u, (l >> 15) & 255u);
     bool moves = (l & MOVES) != 0u;
     float level = lightLevel(l) / 15.0;
     uint word = moves ? lampWord(cell) : 0u;
     vec3 d = lightPlace(cell, word) - p;
+    if (isLantern(l)) d.y -= 0.25;
     float d2 = dot(d, d);
     float reach = lightReach(l), window = max(1.0 - d2 / (reach * reach), 0.0);
-    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.04, 0.6, smoothstep(0.72, 0.98, -dot(d, unpackAim(lampAim(cell))) / sqrt(d2 + 1e-4))); // eyes: a beam, and a little light beside it
+    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.03, 0.80, eyeShape(cell, -d)); // and a little light beside it
+    if (isLantern(l)) window *= sqrt(lanternShape(-d)); // it counts twice below
     return max(dot(n, d) / sqrt(d2 + 1e-4), moves && d2 < 1.2 ? 0.25 : 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6) * flicker(l);
 }
 
@@ -212,7 +243,7 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
     uint tries = min(count, most);
     float sum = 0.0;
     ivec3 chosen = ivec3(-1);
-    bool flame = false;
+    bool flame = false, lantern = false;
     for (uint i = 0u; i < tries; i++) {
         uint k = count <= most ? i : min(uint((float(i) + rand()) * float(count) / float(tries)), count - 1u);
         ivec3 cell;
@@ -222,12 +253,14 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
         if (w > 0.0 && rand() * sum <= w) {
             chosen = cell;
             flame = (l >> 28) != 0u;
+            lantern = isLantern(l);
         }
     }
     if (chosen.x < 0) return vec3(0.0);
     uint word = lampWord(chosen);
     bool burning = word >= BURNING;
     vec3 d = lightPlace(chosen, word) + (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2) - p; // the size of a flame: a bigger light has softer shadows
+    if (lantern) d.y -= 0.25;
     if (flame && !burning) d += flameSway(flamePhase(chosen + ivec3(floor(cameraPosition)))); // and the shadows move with it
     float len = length(d);
     if (burning ? blockedToBody(p, d / len, len) : obstructed(p, d / len, len, chosen, false)) return vec3(0.0);
