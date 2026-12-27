@@ -187,17 +187,26 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
     if (rays) sum.rgb += second - most; // one spark in the raw light would be smeared into a flickering blob
     vec3 seen = sum.a > 0.0 ? sum.rgb / sum.a : texelFetch(colortex0, px, 0).rgb;
     if (rays && isPaint(texelFetch(colortex2, px, 0))) seen = mix(seen, texelFetch(colortex0, px, 0).rgb, 0.3); // the frame and the streaks stay where they are, but faint
+    float strong = 1.0 - min(dye.r, min(dye.g, dye.b)) / max(max(dye.r, max(dye.g, dye.b)), 1e-3); // orange times a blue sky is grey, but such glass should show its colour
+    seen = mix(seen, vec3(lum(seen)) * 2.3, 0.5 * strong);
     return seen * mix(vec3(1.0), dye, 0.9) * exp(-0.46 / max(abs(dot(side, pos)) / dist, 0.35)); // more glass to pass at an angle
 }
 
-// The sun or the moon on waves too far away to be seen one by one: a shimmering road up to the horizon
+// The sun or the moon on the waves: sparks close by, further away a shimmering road up to the horizon
 vec3 lightRoad(vec3 pos, vec3 n, float dist) {
+    vec2 q = pos.xz + cameraPosition.xz, left = exp(-vec2(dist * dist) * vec2(0.00030, 0.0028)); // ripples smaller than a pixel spread the light instead
+    float t = frameTimeCounter;
+    vec2 ripple = (vec2(noise2(q * 3.1 + t * 0.45), noise2(q * 3.1 + 57.0 - t * 0.4)) - 0.5) * left.x + (vec2(noise2(q * 7.7 - t * 0.55), noise2(q * 7.7 + 23.0 + t * 0.5)) - 0.5) * left.y;
+    float close = exp(-dist * dist * 0.012); // right at the feet they need to be finer still, or the sparks are blobs
+    ripple += (vec2(noise2(q * 13.0 + t * 0.35), noise2(q * 13.0 + 41.0 - t * 0.3)) - 0.5) * close * 1.2;
+    n = normalize(n + vec3(ripple.x, 0.0, ripple.y) * 0.30);
     vec3 l = lightDir(), v = pos / dist, h = normalize(l - v);
-    float blurred_ = smoothstep(6.0, 90.0, dist), a2 = mix(0.002, 0.016, blurred_), nh = max(dot(n, h), 1e-3), nl = max(dot(n, l), 0.0), lh = max(dot(l, h), 0.0);
-    if (blurred_ <= 0.0 || nl <= 0.0) return vec3(0.0);
+    float a2 = 0.0038 + 0.008 * (1.0 - left.x) + 0.007 * (1.0 - left.y), nh = max(dot(n, h), 1e-3), nl = max(dot(n, l), 0.0), lh = max(dot(l, h), 0.0);
+    if (nl <= 0.0) return vec3(0.0);
     float nh2 = nh * nh, spread = exp(-(1.0 - nh2) / (nh2 * a2)) / (3.14159 * a2 * nh2 * nh2);
-    vec3 c = lightRadiance() * (spread * nl * waterFresnel(lh, false) / (4.0 * max(lh * lh, 0.1) * 0.6) * blurred_);
-    c /= 1.0 + lum(c) * 0.35;
+    vec3 c = lightRadiance() * (spread * nl * waterFresnel(lh, false) / (4.0 * max(lh * lh, 0.1) * 0.6) * mix(2.6, 0.7, smoothstep(0.10, 0.45, l.y)) * (1.0 - 0.6 * close));
+    c /= 1.0 + lum(c) * 0.22;
+    c *= mix(2.8, 1.0, smoothstep(0.0, 0.12, l.y)); // the lowest sun is what lights it up most
     if (lum(c) < 0.002) return vec3(0.0);
     c *= cloudShadow(pos);
     return trace(toVoxel(pos) + vec3(0.0, 0.02, 0.0), l, 1e9, ivec3(-1), false).hit ? vec3(0.0) : c;

@@ -128,6 +128,51 @@ vec3 waterGlitter(vec3 pos, vec3 n) {
     }
     return vec3(0.0);
 }
+// Whether the first solid block that way is a polished one. Far cheaper than a ray, which has to test every blade of grass
+bool polishedAhead(vec3 o, vec3 d, float reach) {
+    ivec3 cell = ivec3(floor(o)), way = ivec3(d.x < 0.0 ? -1 : 1, d.y < 0.0 ? -1 : 1, d.z < 0.0 ? -1 : 1);
+    vec3 inv = 1.0 / max(abs(d), vec3(1e-5)), next = (vec3(cell + max(way, ivec3(0))) - o) * vec3(way) * inv;
+    for (int i = 0; i < 16; i++) {
+        int axis = next.x < next.y && next.x < next.z ? 0 : next.y < next.z ? 1 : 2;
+        if (next[axis] > reach) return false;
+        cell[axis] += way[axis];
+        next[axis] += inv[axis];
+        if (cell[axis] < 0 || cell[axis] >= VOL[axis]) return false;
+        uint faces = texelFetch(faceTex, cell, 0).r;
+        if ((faces & 63u) != 0u) return (faces & SHINY) != 0u;
+    }
+    return false;
+}
+// Sunlight that polished blocks throw back at what is beside them, in the colour and with the pattern of their face
+// shortcut: only full blocks, and only their flat faces, a cauldron or an anvil throws none
+vec3 metalGlitter(vec3 pos, vec3 n) {
+    vec3 l = lightDir(), sum = vec3(0.0);
+    if (sunDir().y < 0.05 || skyRain > 0.9 || length(pos) > 48.0) return sum;
+    const float REACH = 7.0; // less than a brick, so only the columns next to a polished block have to look
+    vec3 o = toVoxel(pos) + n * (0.01 + length(pos) * 0.0005);
+    if (texelFetch(brickTex, ivec3(int(o.x) >> 3, 16, int(o.z) >> 3), 0).r == 0u) return sum;
+    for (int axis = 0; axis < 3; axis++) { // the sun as each of the three kinds of faces shows it
+        vec3 d = l;
+        d[axis] = -d[axis];
+        float facing = dot(n, d);
+        if (facing < 0.02 || abs(l[axis]) < 0.05 || !polishedAhead(o, d, REACH)) continue;
+        Hit h = trace(o, d, REACH, ivec3(-1), true);
+        if (!h.hit || h.texel.x < 0 || abs(h.normal[axis]) < 0.9) continue;
+        float shine = float[8](0.0, 1.0, 1.0, 0.6, 0.0, 0.5, 0.0, 1.0)[(texelFetch(faceTex, ivec3(floor(h.pos - h.normal * 0.01)), 0).r & SHINY) >> 19];
+        float t = length(h.pos - o);
+        if (shine <= 0.0) continue;
+        vec3 c = hitAlbedo(h), dye = tint;
+        if (trace(h.pos, l, 1e9, ivec3(-1), false).hit) continue;
+        // a face is never quite flat, the further it throws the light the more that runs together in lines
+        vec3 w = fromVoxel(h.pos) + cameraPosition;
+        vec2 q = axis == 0 ? w.zy : axis == 1 ? w.xz : w.xy;
+        q += (vec2(noise2(q * 2.3), noise2(q * 2.3 + 31.0)) - 0.5) * 0.55;
+        vec2 lines = 1.0 - abs(vec2(noise2(q * vec2(5.0, 3.1)), noise2(q * vec2(3.7, 7.3) + 9.0)) * 2.0 - 1.0);
+        lines *= lines * lines * lines;
+        sum += dyed(lightRadiance()) * dye * c * shine * facing * mix(1.0, 0.25 + 1.9 * lines.x * lines.x + 1.6 * lines.y * lines.y + 1.5 * lines.x * lines.y, smoothstep(0.0, 0.7, t)) * smoothstep(REACH, REACH * 0.3, t);
+    }
+    return sum.r + sum.g + sum.b > 0.0 ? sum * 1.4 * cloudShadow(pos) * smoothstep(48.0, 40.0, length(pos)) : sum;
+}
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
 #ifdef VOXELRT_DLSS
@@ -173,7 +218,7 @@ void main() {
         if (leaf) seen += max(mix(vec3(1.0), base / max(lum(base), 0.01), 0.25), 0.0) * mix(vec3(2.2, 1.0, 0.45), vec3(1.15, 1.0, 0.75), smoothstep(0.05, 0.40, sunDir().y)) * (0.18 + 1.2 * pow(against, 4.0));
         light += lightRadiance() * seen * sunSeen * cloudShadow(pos);
     }
-    if (depth > 0.56 && hasSkylight) light += waterGlitter(pos, n);
+    if (depth > 0.56 && hasSkylight) light += waterGlitter(pos, n) + metalGlitter(pos, n);
     bool second = heldBlockLightValue2 > heldBlockLightValue;
     int held = second ? heldBlockLightValue2 : heldBlockLightValue, item = second ? heldItemId2 : heldItemId;
     if (held > 0) { // shortcut: with a light in each hand only the brighter one shines, trace both if that is ever missed

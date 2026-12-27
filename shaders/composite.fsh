@@ -61,6 +61,7 @@ vec3 shadeHit(Hit h, float skyVis) {
     return albedo * (light + (((h.data >> 24) & 15u) != 0u ? emittedLight(h.data) : vec3(0.0)));
 }
 
+bool noDisc = false; // only a true mirror shows the sun as a disc. On waves it breaks up into sparks, see lightRoad in composite1.fsh, and in a puddle it would lie there like a ball
 // What a mirror shows where nothing is in the way, and how far that is
 vec4 beyond(vec3 r, vec3 pos, float skyVis, float a, bool fromBelow) {
     if (fromBelow) return vec4(vec3(0.0), 60.0);
@@ -69,7 +70,7 @@ vec4 beyond(vec3 r, vec3 pos, float skyVis, float a, bool fromBelow) {
         r = normalize(vec3(r.x, abs(r.y) + 0.001, r.z));
         vec4 cloud = marchClouds(r, 1e9, rand(), 9);
         cloud.rgb += flashInClouds(r) * (1.0 - cloud.a) + aurora(r, rand(), 6) * cloud.a + (a > 0.0025 ? vec3(0.0) : boltView(pos, r, 1e9));
-        return vec4((skyView(r, a > 0.0025 ? 0.0 : 12.0) * cloud.a + cloud.rgb) * skyVis, 500.0);
+        return vec4((skyView(r, a > 0.0025 || noDisc ? 0.0 : 12.0) * cloud.a + cloud.rgb) * skyVis, 500.0);
     }
 }
 
@@ -186,6 +187,7 @@ void main() {
     vec3 v = normalize(pos);
     if (dot(n, v) > 0.0) n = -n;
     if (fromBelow && waterFresnel(abs(dot(n, v)), true) < 0.02 + 1e-3) return; // looking straight out, nothing worth a ray
+    noDisc = material.g < 0.5;
     float a = isWater(material) ? 0.0 : (1.0 - material.a) * (1.0 - material.a);
     float skyVis = hasSkylight ? smoothstep(0.0, 0.2, g.w) : 1.0;
     vec3 o = toVoxel(pos) + n * 0.01;

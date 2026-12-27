@@ -13,7 +13,7 @@ Look lookNow() {
     if (inEnd) return Look(vec3(0.97, 0.92, 1.14), vec3(1.03, 1.00, 0.98), 0.30, 1.10);
     float s = sunDir().y;
     Look l = Look(vec3(0.95, 0.99, 1.07), vec3(1.03, 1.00, 0.95), 0.22, 1.12); // day
-    l = blend(l, Look(vec3(0.93, 0.96, 1.08), vec3(1.11, 0.98, 0.79), 0.44, 1.12), smoothstep(0.42, 0.20, s) * smoothstep(-0.10, 0.00, s)); // golden hour
+    l = blend(l, Look(vec3(0.93, 0.96, 1.08), mix(vec3(1.11, 0.98, 0.79), vec3(1.05, 1.00, 0.90), smoothstep(0.04, 0.15, s)), 0.44, 1.12), smoothstep(0.42, 0.20, s) * smoothstep(-0.10, 0.00, s)); // golden hour
     l = blend(l, Look(vec3(0.90, 0.95, 1.15), vec3(1.08, 0.97, 0.96), 0.32, 1.08), smoothstep(0.02, -0.08, s)); // blue hour
     l = blend(l, Look(vec3(0.90, 0.97, 1.13), vec3(1.07, 1.00, 0.88), 0.20, 0.98), smoothstep(-0.12, -0.26, s)); // night: blue against the gold of lamps
     float dry = smoothstep(1.1, 1.8, landHeat) * smoothstep(0.30, 0.05, landWet), lush = smoothstep(0.65, 0.90, landWet) * smoothstep(0.60, 0.85, landHeat), north = smoothstep(0.45, 0.05, landHeat);

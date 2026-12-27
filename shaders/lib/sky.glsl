@@ -73,7 +73,7 @@ vec4 marchClouds(vec3 dir, float maxDist, float jitter, int steps) {
         breaks = top * skyRain * 10.0 * pow(smoothstep(0.51, 0.78, thin), 1.7) * mix(1.0, 0.25, smoothstep(0.12, 0.55, abs(dir.y)));
     }
     float c = dot(dir, l), high = smoothstep(0.05, 0.40, abs(sunDir().y)), forward = min(phase(c, 0.75), mix(2.6, 5.0, high)) * mix(0.30, 0.42, high) + mix(0.12, 0.26, high);
-    sun *= mix(vec3(1.05, 0.44, 0.40), vec3(sunDir().y > 0.0 ? 0.76 : 1.5), high); // low sunlight has come a long way through the air
+    sun *= mix(mix(vec3(1.05, 0.44, 0.40), vec3(0.34, 0.42, 0.66), smoothstep(0.04, 0.15, sunDir().y)), vec3(sunDir().y > 0.0 ? 0.76 : 0.25), high); // low sunlight has come a long way through the air
     sun = mix(sun, vec3(lum(sun)), 0.75 * smoothstep(0.20, 0.55, sunDir().y));
     ambient = mix(vec3(lum(ambient)), ambient, 1.0 - 0.60 * smoothstep(0.05, 0.40, sunDir().y) * (1.0 - skyRain)) * mix(0.40, 0.90, high);
     vec3 sum = vec3(0.0);
@@ -111,7 +111,7 @@ float cloudShadow(vec3 p) {
     if (up <= 0.0 || l.y < 0.02 || inEnd) return 1.0;
     w += l * up / l.y;
     float d = cloudCover(w.xz + cloudTime() * CLOUD_WIND) * 5.0 - 0.25;
-    return mix(1.0, 0.25, smoothstep(0.0, 0.8, d));
+    return mix(1.0, sunDir().y > 0.0 ? 0.25 : 0.5, smoothstep(0.0, 0.8, d)); // moonlight comes through all over the sky
 #else
     return 1.0;
 #endif

@@ -206,7 +206,7 @@ vec3 lightRadiance() {
     if (inEnd) return vec3(0.86, 0.66, 1.12);
     float s = sunDir().y;
     vec3 day = mix(vec3(2.5, 1.05, 0.32), vec3(2.9, 2.38, 1.80), smoothstep(0.0, 0.42, s));
-    vec3 c = s > 0.0 ? day : vec3(0.085, 0.115, 0.22) * mix(0.55, 1.0, moonFull());
+    vec3 c = s > 0.0 ? day : vec3(0.300, 0.355, 0.490) * mix(0.45, 1.0, moonFull());
     c = mix(c, vec3(0.88, 1.00, 1.20) * lum(c), skyRain * 0.9);
     return c * smoothstep(0.0, 0.1, abs(s)) * (1.0 - 0.9 * skyRain);
 }
@@ -217,16 +217,20 @@ vec3 skyRadiance(vec3 d) {
     vec3 sun = sunDir();
     float day = smoothstep(-0.12, 0.25, sun.y);
     vec3 zenith = mix(vec3(0.002, 0.006, 0.028), vec3(0.070, 0.19, 0.66), day);
-    vec3 horizon = mix(vec3(0.009, 0.015, 0.046), vec3(0.34, 0.58, 1.15), day);
+    vec3 horizon = mix(vec3(0.009, 0.015, 0.046), vec3(0.47, 0.67, 1.06), day);
     vec3 c = mix(horizon, zenith, 1.0 - exp(-5.5 * max(d.y, 0.0)));
     // Sunset: violet blue overhead, pink below it, orange along the horizon and gold around the sun
-    float dusk = smoothstep(0.40, 0.20, sun.y) * smoothstep(-0.26, -0.06, sun.y);
+    float dusk = smoothstep(0.34, 0.13, sun.y) * smoothstep(-0.26, -0.06, sun.y);
     if (dusk > 0.0) {
         float up = max(d.y, 0.0), side = dot(d, sun) * 0.5 + 0.5, near = pow(side, 9.0), late = smoothstep(0.12, -0.10, sun.y);
         vec3 high = mix(mix(vec3(0.070, 0.090, 0.260), vec3(0.120, 0.080, 0.190), near), vec3(0.045, 0.055, 0.150), late);
         vec3 mid = mix(mix(vec3(0.210, 0.130, 0.240), vec3(0.560, 0.180, 0.130), near), mix(vec3(0.110, 0.090, 0.180), vec3(0.400, 0.120, 0.110), near), late);
         vec3 low = mix(mix(vec3(0.700, 0.240, 0.190), vec3(3.200, 0.600, 0.120), near), mix(vec3(0.300, 0.130, 0.170), vec3(2.200, 0.380, 0.070), near), late);
-        c = mix(c, mix(mix(high, mid, exp(-3.0 * up)), low, exp(-7.0 * up)), dusk);
+        float gold = 0.9 * smoothstep(0.04, 0.15, sun.y); // an hour after sunrise only the horizon is gold, the sky above is blue again
+        high = mix(high, vec3(0.070, 0.120, 0.360), gold);
+        mid = mix(mid, mix(vec3(0.150, 0.190, 0.380), vec3(0.260, 0.250, 0.330), near), gold);
+        low = mix(low, mix(vec3(0.480, 0.360, 0.330), vec3(1.300, 0.760, 0.400), near), gold);
+        c = mix(c, mix(mix(high, mid, exp(-3.0 * up)), low, exp(-mix(7.0, 11.0, gold) * up)), dusk);
     }
     return mix(c, vec3(0.81, 1.00, 1.38) * lum(c) * 0.80, skyRain * 0.9);
 }

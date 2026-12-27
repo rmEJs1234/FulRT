@@ -311,6 +311,10 @@ void main() {
         int axis = an.x > 0.99 ? 0 : an.y > 0.99 ? 1 : 2;
         int face = axis * 2 + (n[axis] > 0.0 ? 1 : 0);
         bool opaque = tex.a > 2.92;
+        if (id >= 30 && id <= 36 && id != 33 && id != 35) for (int i = 0; i < 9; i++) { // this column of bricks and those around it have something that throws sunlight back, see metalGlitter. Row 0 is taken by other notes
+            ivec2 b = (cell.xz >> 3) + ivec2(i % 3, i / 3) - 1;
+            if (b.x >= 0 && b.x < 32 && b.y > 0 && b.y < 32) imageStore(brickImg, ivec3(b.x, 16, b.y), uvec4(1u));
+        }
         if ((imageAtomicOr(faceImg, cell, 1u << (opaque ? face : face + 8) | (id >= 30 && id <= 36 ? uint(id - 29) << 19 : 0u)) & ~WATER_TOP) == 0u) mark(cell);
         vec2 size = vec2(textureSize(gtexture, 0));
         vec2 ext = max(abs(vUv[0] - vMidUv[0]), max(abs(vUv[1] - vMidUv[0]), abs(vUv[2] - vMidUv[0]))) * size * 2.0;

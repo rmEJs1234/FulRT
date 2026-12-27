@@ -23,10 +23,10 @@ float throughMist(vec3 dir, float dist) {
         vec2 p = cameraPosition.xz + dir.xz * min(dist, 140.0) * float[4](0.12, 0.35, 0.65, 1.0)[i];
         wisps += noise2(p * 0.024 + frameTimeCounter * 0.02) * 0.65 + noise2(p * 0.075 - frameTimeCounter * 0.03) * 0.35;
     }
-    return exp(-depth * 0.026 * much * (0.25 + 1.5 * wisps * 0.25));
+    return exp(-depth * 0.012 * much * (0.25 + 1.5 * wisps * 0.25));
 }
 vec3 mistColor(vec3 dir) {
     vec3 around = mix(skyRadiance(normalize(vec3(dir.x, 0.02, dir.z))), skyRadiance(vec3(0.0, 1.0, 0.0)), 0.35);
-    around = mix(vec3(lum(around)), around, 0.65); // droplets are white
-    return around * 0.85 + lightRadiance() * ((5.0 - 5.0 * exp(-phase(dot(dir, lightDir()), 0.65) * 0.2)) * 0.07 + 0.03);
+    around = mix(vec3(lum(around)), around, 0.5); // droplets are white
+    return around * 0.85 + lightRadiance() * ((5.0 - 5.0 * exp(-phase(dot(dir, lightDir()), 0.65) * 0.2)) * 0.045 + 0.02);
 }
