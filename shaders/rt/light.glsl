@@ -43,6 +43,7 @@ vec3 previousCameraPosition = frame.previousCameraPosition_.xyz;
 vec3 sunPosition = frame.sunPosition_.xyz;
 vec3 shadowLightPosition = frame.shadowLightPosition_.xyz;
 vec3 fogColor = frame.fogColor_.xyz;
+float rainStrength = frame.rainStrength_;
 float skyRain = frame.skyRain_;
 float viewWidth = frame.viewWidth_;
 float viewHeight = frame.viewHeight_;
@@ -161,6 +162,7 @@ vec3 specularOf(vec4 material, vec3 albedo, float facing) {
 }
 
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 capped(vec3 c, float most) { return c * min(1.0, most / max(max(c.r, max(c.g, c.b)), 1e-6)); } // each colour for itself would turn torchlight green
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
 
 const float ORE_LEVEL = 3.0; // block light an ore gives off
@@ -280,11 +282,12 @@ vec3 skyFill(vec3 d) {
     return mix(vec3(lum(c)), c, mix(0.66, 0.38, smoothstep(0.12, 0.38, s)) * (1.0 - skyRain) + skyRain) * (1.1 + 0.35 * skyRain) * mix(vec3(1.0), vec3(2.9, 2.3, 1.7), low);
 }
 
+float falling() { return rainStrength * smoothstep(0.40, 0.80, skyRain); }
+
 // The air itself turns distant things pale and blue, and hides where the world ends. Not from inside a cave, there it would glow
-float fogAmount(float dist) {
-    float x = dist / far, air = isEyeInWater == 0 ? 0.25 * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0) : 0.0;
-    return 1.0 - exp(-air * x * x) * (1.0 - smoothstep(0.65, 1.0, x));
-}
+float airAmount(float dist) { return isEyeInWater == 0 ? 1.0 - exp(-0.38 * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0) * dist * dist / (far * far)) : 0.0; }
+float edgeAmount(float dist) { return smoothstep(0.74, 1.0, dist / far); }
+float fogAmount(float dist) { return 1.0 - (1.0 - airAmount(dist)) * (1.0 - edgeAmount(dist)); }
 vec3 applyFog(vec3 c, vec3 dir, float dist) {
     return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)) * (1.0 - 0.45 * skyRain), fogAmount(dist));
 }
@@ -769,6 +772,7 @@ vec4 marchClouds(vec3 dir, float maxDist, float jitter, int steps) {
     }
     float c = dot(dir, l), high = smoothstep(0.05, 0.40, abs(sunDir().y)), forward = min(phase(c, 0.75), mix(2.6, 5.0, high)) * mix(0.30, 0.42, high) + mix(0.12, 0.26, high);
     sun *= mix(vec3(1.05, 0.44, 0.40), vec3(sunDir().y > 0.0 ? 0.76 : 1.5), high); // low sunlight has come a long way through the air
+    sun = mix(sun, vec3(lum(sun)), 0.75 * smoothstep(0.20, 0.55, sunDir().y));
     ambient = mix(vec3(lum(ambient)), ambient, 1.0 - 0.60 * smoothstep(0.05, 0.40, sunDir().y) * (1.0 - skyRain)) * mix(0.40, 0.90, high);
     vec3 sum = vec3(0.0);
     float left = 1.0;
@@ -882,7 +886,7 @@ vec4 cirrus(vec3 d) {
     q = vec2(dot(q, vec2(0.90, 0.44)), dot(q, vec2(-0.44, 0.90))); // along the strands and across them
     float strands = noise2(q * vec2(1.3, 3.1)) * 0.40 + noise2(q * vec2(2.9, 9.0) + 3.0) * 0.27 + noise2(q * vec2(6.0, 24.0) + 9.0) * 0.19 + noise2(q * vec2(13.0, 58.0) + 5.0) * 0.14;
     float sun = sunDir().y, high = smoothstep(0.05, 0.40, abs(sun));
-    vec3 light = lightRadiance() * mix(vec3(0.62, 0.27, 0.25), vec3(0.42), high) * (0.8 + 0.35 * min(phase(dot(d, lightDir()), 0.6), 3.0)) + skyRadiance(vec3(0.0, 1.0, 0.0)) * 0.35;
+    vec3 light = mix(lightRadiance(), vec3(lum(lightRadiance())), 0.75 * smoothstep(0.20, 0.55, sun)) * mix(vec3(0.62, 0.27, 0.25), vec3(0.42), high) * (0.8 + 0.35 * min(phase(dot(d, lightDir()), 0.6), 3.0)) + skyRadiance(vec3(0.0, 1.0, 0.0)) * 0.35;
     return vec4(light, where * smoothstep(0.28, 0.85, strands) * 0.60 * smoothstep(0.05, 0.25, d.y) * (1.0 - skyRain));
 #else
     return vec4(0.0);
@@ -1018,8 +1022,8 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
     vec3 total = sampleLights(o, n, 32u), dir = cosineDir(n);
     Hit h = trace(o, dir, 64.0, ivec3(-1), hand);
     vec3 through = tint;
-    if (!h.hit) return min(total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis, vec3(12.0));
-    if (isLava(h.data)) return min(total + through * emittedLight(h.data), vec3(12.0));
+    if (!h.hit) return capped(total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis, 12.0);
+    if (isLava(h.data)) return capped(total + through * emittedLight(h.data), 12.0);
     // Corners in the open are not as dark as two bounces make them. In a room with a hole in the roof the skylight level is
     // high as well, so a ray has to find the sky from there, or every edge of the room glows. Outside, full skylight is proof enough
     float fill = 0.75 * open * open * smoothstep(6.0, 0.0, length(h.pos - o));
@@ -1032,7 +1036,7 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
     through *= albedo;
     vec4 light = lightOn(h, skyVis, through);
     total += through * (radiance * light.a * skyVis * BOUNCE_LIGHT * sunTint(albedo) + light.rgb);
-    return min(total, vec3(12.0));
+    return capped(total, 12.0);
 }
 
 

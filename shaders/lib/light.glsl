@@ -52,8 +52,8 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
     vec3 total = sampleLights(o, n, 32u), dir = cosineDir(n);
     Hit h = trace(o, dir, 64.0, ivec3(-1), hand);
     vec3 through = tint;
-    if (!h.hit) return min(total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis, vec3(12.0));
-    if (isLava(h.data)) return min(total + through * emittedLight(h.data), vec3(12.0));
+    if (!h.hit) return capped(total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis, 12.0);
+    if (isLava(h.data)) return capped(total + through * emittedLight(h.data), 12.0);
     // Corners in the open are not as dark as two bounces make them. In a room with a hole in the roof the skylight level is
     // high as well, so a ray has to find the sky from there, or every edge of the room glows. Outside, full skylight is proof enough
     float fill = 0.75 * open * open * smoothstep(6.0, 0.0, length(h.pos - o));
@@ -66,7 +66,7 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
     through *= albedo;
     vec4 light = lightOn(h, skyVis, through);
     total += through * (radiance * light.a * skyVis * BOUNCE_LIGHT * sunTint(albedo) + light.rgb);
-    return min(total, vec3(12.0));
+    return capped(total, 12.0);
 }
 
 

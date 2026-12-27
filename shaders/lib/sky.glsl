@@ -74,6 +74,7 @@ vec4 marchClouds(vec3 dir, float maxDist, float jitter, int steps) {
     }
     float c = dot(dir, l), high = smoothstep(0.05, 0.40, abs(sunDir().y)), forward = min(phase(c, 0.75), mix(2.6, 5.0, high)) * mix(0.30, 0.42, high) + mix(0.12, 0.26, high);
     sun *= mix(vec3(1.05, 0.44, 0.40), vec3(sunDir().y > 0.0 ? 0.76 : 1.5), high); // low sunlight has come a long way through the air
+    sun = mix(sun, vec3(lum(sun)), 0.75 * smoothstep(0.20, 0.55, sunDir().y));
     ambient = mix(vec3(lum(ambient)), ambient, 1.0 - 0.60 * smoothstep(0.05, 0.40, sunDir().y) * (1.0 - skyRain)) * mix(0.40, 0.90, high);
     vec3 sum = vec3(0.0);
     float left = 1.0;
@@ -147,7 +148,7 @@ vec4 cirrus(vec3 d) {
     q = vec2(dot(q, vec2(0.90, 0.44)), dot(q, vec2(-0.44, 0.90))); // along the strands and across them
     float strands = noise2(q * vec2(1.3, 3.1)) * 0.40 + noise2(q * vec2(2.9, 9.0) + 3.0) * 0.27 + noise2(q * vec2(6.0, 24.0) + 9.0) * 0.19 + noise2(q * vec2(13.0, 58.0) + 5.0) * 0.14;
     float sun = sunDir().y, high = smoothstep(0.05, 0.40, abs(sun));
-    vec3 light = lightRadiance() * mix(vec3(0.62, 0.27, 0.25), vec3(0.42), high) * (0.8 + 0.35 * min(phase(dot(d, lightDir()), 0.6), 3.0)) + skyRadiance(vec3(0.0, 1.0, 0.0)) * 0.35;
+    vec3 light = mix(lightRadiance(), vec3(lum(lightRadiance())), 0.75 * smoothstep(0.20, 0.55, sun)) * mix(vec3(0.62, 0.27, 0.25), vec3(0.42), high) * (0.8 + 0.35 * min(phase(dot(d, lightDir()), 0.6), 3.0)) + skyRadiance(vec3(0.0, 1.0, 0.0)) * 0.35;
     return vec4(light, where * smoothstep(0.28, 0.85, strands) * 0.60 * smoothstep(0.05, 0.25, d.y) * (1.0 - skyRain));
 #else
     return vec4(0.0);

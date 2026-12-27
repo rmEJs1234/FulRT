@@ -17,7 +17,7 @@ Look lookNow() {
     l = blend(l, Look(vec3(0.90, 0.97, 1.13), vec3(1.07, 1.00, 0.88), 0.20, 0.98), smoothstep(-0.12, -0.26, s)); // night: blue against the gold of lamps
     float dry = smoothstep(1.1, 1.8, landHeat) * smoothstep(0.30, 0.05, landWet), lush = smoothstep(0.65, 0.90, landWet) * smoothstep(0.60, 0.85, landHeat), north = smoothstep(0.45, 0.05, landHeat);
     float day = smoothstep(-0.10, 0.20, s) * (1.0 - 0.6 * skyRain);
-    l.dark *= mix(vec3(1.0), vec3(1.07, 0.99, 0.91), dry * day) * mix(vec3(1.0), vec3(0.94, 1.03, 0.96), lush * day) * mix(vec3(1.0), vec3(0.93, 0.99, 1.09), north);
+    l.dark *= mix(vec3(1.0), vec3(1.07, 0.99, 0.91), dry * day) * mix(vec3(1.0), vec3(0.97, 1.01, 0.98), lush * day) * mix(vec3(1.0), vec3(0.93, 0.99, 1.09), north);
     l.bright *= mix(vec3(1.0), vec3(1.05, 1.00, 0.89), dry * day) * mix(vec3(1.0), vec3(1.02, 1.01, 0.93), lush * day) * mix(vec3(1.0), vec3(0.97, 1.00, 1.04), north);
     l.contrast += 0.08 * lush - 0.04 * north;
     l.colour -= 0.10 * north;
@@ -29,9 +29,11 @@ Look lookNow() {
 
 vec3 graded(vec3 c, Look k) {
     float l = lum(c), green = clamp((c.g - max(c.r, c.b)) * 2.2, 0.0, 1.0);
+    green += 1.0 * smoothstep(0.25, 0.80, (c.g - max(c.r, c.b)) / max(c.g, 0.02)) * smoothstep(0.50, 0.15, c.g); // and in the shade like ink
     c = max(mix(vec3(l), c, k.colour - 0.52 * green), 0.0); // leaves in the sun would turn neon
     c = min(c, 1.0);
     c = mix(c, c * c * (3.0 - 2.0 * c), k.contrast * mix(0.30, 1.0, smoothstep(0.02, 0.30, l))); // the darkest parts stay readable
     vec3 tint = mix(k.dark / lum(k.dark), k.bright / lum(k.bright), smoothstep(0.05, 0.75, l) * (1.0 - 0.8 * smoothstep(-0.05, 0.20, c.b - c.r))); // blue and violet sky keeps its colour
+    c = mix(c, vec3(lum(c)), 0.55 * smoothstep(0.66, 0.96, lum(c)) * step(c.b, c.r) * smoothstep(0.12, 0.40, sunDir().y)); // sand in full sun goes white, the evening keeps its gold
     return clamp(c * mix(tint, vec3(1.0), 0.8 * smoothstep(0.88, 1.0, l)), 0.0, 1.0);
 }

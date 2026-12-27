@@ -129,7 +129,7 @@ void main() {
         hand = false;
         if (k == MIRRORS - 1) { left = SKY; r = normalize(vec3(r.x, abs(r.y) + 0.01, r.z)); } // the last water mirrors the sky, whatever is in between
     }
-    if (rough) sum = min(sum, vec3(5.0)); // one lucky ray must not make a spark
+    if (rough) sum = capped(sum, 5.0); // one lucky ray must not make a spark
     if (any(isnan(sum)) || any(isinf(sum))) sum = vec3(0.0);
     mirrored[slot] = floatBitsToUint(vec4(sum, first));
     mirrored[slot + 1u] = uvec4(packHalf2x16(through.rg), packHalf2x16(vec2(through.b, rough ? 1.0 : 0.0)), packUnorm2x16(encodeNormal(r)), left);

@@ -39,7 +39,7 @@ float rainStreaks(vec3 dir, float dist) {
     const vec2 WIND_LEAN = vec2(0.16, 0.05);
     const float GAP = 3.4, SPEED = 44.0; // blocks per second. Real drops fall at 9, but streaks this long seem to float unless they move by most of their length every frame
     vec2 d = dir.xz + WIND_LEAN * dir.y; // leaned over with the rain, so that drops fall straight down
-    float flatness = length(d), left = 1.0, near = 1.0, cellSize = 0.42, heavy = rainStrength * (0.55 + 0.50 * rainGust(cameraPosition.xz) + 0.25 * thunderStrength);
+    float flatness = length(d), left = 1.0, near = 1.0, cellSize = 0.42, heavy = falling() * (0.55 + 0.50 * rainGust(cameraPosition.xz) + 0.25 * thunderStrength);
     if (flatness < 0.10) return 0.0;
     float pixel = 2.0 / (gbufferProjection[1][1] * viewHeight);
     vec2 inv = 1.0 / max(abs(d), vec2(1e-5));
@@ -81,7 +81,7 @@ float rainStreaks(vec3 dir, float dist) {
         vec3 w = cameraPosition + dir * t;
         vec2 q = (w.xz + WIND_LEAN * w.y) * float[3](4.6, 2.9, 1.8)[i];
         float line = noise3(vec3(q.x, (w.y + frameTimeCounter * SPEED * 1.3) * float[3](0.42, 0.30, 0.20)[i], q.y));
-        float veil = smoothstep(0.42, 0.95, line) * (0.08 + 0.34 * rainGust(w.xz)) * rainStrength * (0.75 + 0.25 * thunderStrength) * smoothstep(1.0, 1.15, dist / t);
+        float veil = smoothstep(0.42, 0.95, line) * (0.08 + 0.34 * rainGust(w.xz)) * falling() * (0.75 + 0.25 * thunderStrength) * smoothstep(1.0, 1.15, dist / t);
         if (veil > 0.004 && !trace(toVoxel(dir * t), vec3(0.0, 1.0, 0.0), 1e9, ivec3(-1), true).hit) left *= 1.0 - veil; // not into caves and halls
     }
     return (1.0 - left) * smoothstep(0.10, 0.25, flatness);
@@ -234,7 +234,7 @@ void main() {
         float depth = texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r;
         c += boltView(vec3(0.0), rayDir(uv + taaJitter(frameCounter) * 0.5), depth >= 1.0 ? 1e9 : length(viewFromDepth(uv, depth)));
     }
-    if (rainStrength * rainHere > 0.0 && isEyeInWater == 0 && hasSkylight) {
+    if (falling() * rainHere > 0.0 && isEyeInWater == 0 && hasSkylight) {
         float depth = texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r;
         vec3 dir = rayDir(uv), pos = (gbufferModelViewInverse * vec4(viewFromDepth(uv, depth), 1.0)).xyz;
         float dist = depth >= 1.0 ? 1e9 : length(pos);

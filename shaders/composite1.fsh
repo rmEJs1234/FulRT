@@ -190,6 +190,19 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
     return seen * mix(vec3(1.0), dye, 0.9) * exp(-0.46 / max(abs(dot(side, pos)) / dist, 0.35)); // more glass to pass at an angle
 }
 
+// The sun or the moon on waves too far away to be seen one by one: a shimmering road up to the horizon
+vec3 lightRoad(vec3 pos, vec3 n, float dist) {
+    vec3 l = lightDir(), v = pos / dist, h = normalize(l - v);
+    float blurred_ = smoothstep(6.0, 90.0, dist), a2 = mix(0.002, 0.016, blurred_), nh = max(dot(n, h), 1e-3), nl = max(dot(n, l), 0.0), lh = max(dot(l, h), 0.0);
+    if (blurred_ <= 0.0 || nl <= 0.0) return vec3(0.0);
+    float nh2 = nh * nh, spread = exp(-(1.0 - nh2) / (nh2 * a2)) / (3.14159 * a2 * nh2 * nh2);
+    vec3 c = lightRadiance() * (spread * nl * waterFresnel(lh, false) / (4.0 * max(lh * lh, 0.1) * 0.6) * blurred_);
+    c /= 1.0 + lum(c) * 0.35;
+    if (lum(c) < 0.002) return vec3(0.0);
+    c *= cloudShadow(pos);
+    return trace(toVoxel(pos) + vec3(0.0, 0.02, 0.0), l, 1e9, ivec3(-1), false).hit ? vec3(0.0) : c;
+}
+
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
 #ifdef VOXELRT_DLSS
@@ -225,6 +238,7 @@ void main() {
         vec3 fresnel = water ? vec3(waterFresnel(facing, isEyeInWater == 1)) : specularOf(material, texelFetch(ALBEDO, px, 0).rgb, facing);
         fresnel *= (1.0 - smoothstep(0.65, 1.0, dist / far));
         color = color * (!water && isMetal(material) ? vec3(1.0) : 1.0 - fresnel) + outHistory.rgb * fresnel;
+        if (water && isEyeInWater == 0 && hasSkylight && n.y > 0.5 && g.w > 0.5) color += lightRoad(pos, n, dist) * (1.0 - smoothstep(0.65, 1.0, dist / far));
     }
 #endif
     if (isEyeInWater == 1) {
@@ -232,7 +246,7 @@ void main() {
         vec3 left = exp(-waterAbsorb(WATER_TINT) * min(dist, 200.0));
         color = color * left + waterScatter(WATER_TINT, eyeSkyLight()) * mix(0.45, 1.5, pos.y / dist * 0.5 + 0.5) * (1.0 - left);
     }
-    else if (isEyeInWater == 0 && hasSkylight && depth >= 0.56 && rainStrength > 0.0) { // rain hides the distance, and mist collects over low ground
+    else if (isEyeInWater == 0 && hasSkylight && depth >= 0.56 && falling() > 0.0) { // rain hides the distance, and mist collects over low ground
         if (depth >= 1.0) { // the horizon drowns in it as well
             pos *= 170.0 * exp(-max(pos.y / dist, 0.0) * 7.0) / dist;
             dist = length(pos);
@@ -240,7 +254,7 @@ void main() {
         const float LOW = 62.0, THICK = 6.0; // shortcut: low means near sea level, valleys up in the mountains get none
         float rise = pos.y / THICK, down = exp(-max(cameraPosition.y - LOW, 0.0) / THICK);
         float mist = down * (abs(rise) > 1e-3 ? (1.0 - exp(-clamp(rise, -12.0, 12.0))) / rise : 1.0) * 0.048 * (0.20 + 1.3 * noise2((pos.xz + cameraPosition.xz) * 0.03 + frameTimeCounter * 0.05));
-        float air = exp(-max(dist - 14.0, 0.0) * (0.0026 + 0.0022 * thunderStrength + mist) * (0.65 + 0.7 * rainGust(pos.xz * 0.5 + cameraPosition.xz)) * rainStrength * smoothstep(0.1, 0.8, eyeSkyLight()));
+        float air = exp(-max(dist - 14.0, 0.0) * (0.0026 + 0.0022 * thunderStrength + mist) * (0.65 + 0.7 * rainGust(pos.xz * 0.5 + cameraPosition.xz)) * falling() * smoothstep(0.1, 0.8, eyeSkyLight()));
         color = mix(skyRadiance(vec3(pos.x, 0.0, pos.z) / max(length(pos.xz), 1e-3)) * 0.50 + FLASH * flashNow() * 0.18, color, air);
     }
     if (isEyeInWater == 0 && depth >= 0.56) {
@@ -248,7 +262,10 @@ void main() {
         if (left < 0.999) color = mix(mistColor(pos / dist), color, left);
     }
 #ifdef LIGHT_SHAFTS
-    if (isEyeInWater == 0) color += readLow(colortex12, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true).rgb * (1.0 - rainStrength) * lightRadiance() * mix(vec3(1.0), vec3(1.02, 0.99, 0.96), closedIn);
+    if (isEyeInWater == 0) {
+        vec3 beam = readLow(colortex12, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true).rgb * (1.0 - rainStrength) * lightRadiance();
+        color += beam * mix(vec3(1.0), vec3(1.25, 0.97, 0.60) / (1.0 + 1.5 * lum(beam)), closedIn); // golden dust, not grey smoke in front of the wall
+    }
     else color += readLow(colortex11, depthtex0, px, depth, 1, false).rgb;
 #endif
     if (isEyeInWater == 0) color += stareLight(pos / dist, depth >= 1.0 ? 1e9 : dist);

@@ -101,6 +101,7 @@ vec3 specularOf(vec4 material, vec3 albedo, float facing) {
 }
 
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 capped(vec3 c, float most) { return c * min(1.0, most / max(max(c.r, max(c.g, c.b)), 1e-6)); } // each colour for itself would turn torchlight green
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
 
 const float ORE_LEVEL = 3.0; // block light an ore gives off
@@ -220,11 +221,12 @@ vec3 skyFill(vec3 d) {
     return mix(vec3(lum(c)), c, mix(0.66, 0.38, smoothstep(0.12, 0.38, s)) * (1.0 - skyRain) + skyRain) * (1.1 + 0.35 * skyRain) * mix(vec3(1.0), vec3(2.9, 2.3, 1.7), low);
 }
 
+float falling() { return rainStrength * smoothstep(0.40, 0.80, skyRain); }
+
 // The air itself turns distant things pale and blue, and hides where the world ends. Not from inside a cave, there it would glow
-float fogAmount(float dist) {
-    float x = dist / far, air = isEyeInWater == 0 ? 0.25 * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0) : 0.0;
-    return 1.0 - exp(-air * x * x) * (1.0 - smoothstep(0.65, 1.0, x));
-}
+float airAmount(float dist) { return isEyeInWater == 0 ? 1.0 - exp(-0.38 * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0) * dist * dist / (far * far)) : 0.0; }
+float edgeAmount(float dist) { return smoothstep(0.74, 1.0, dist / far); }
+float fogAmount(float dist) { return 1.0 - (1.0 - airAmount(dist)) * (1.0 - edgeAmount(dist)); }
 vec3 applyFog(vec3 c, vec3 dir, float dist) {
     return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)) * (1.0 - 0.45 * skyRain), fogAmount(dist));
 }

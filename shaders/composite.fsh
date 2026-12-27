@@ -212,7 +212,7 @@ void main() {
         outRefl = h.hit ? vec4(shadeHit(h, skyVis), length(h.pos - o) + 0.01) : beyond(r, pos, skyVis, a, fromBelow);
         outRefl.rgb *= glass;
     }
-    if (a > 0.0025) outRefl.rgb = min(outRefl.rgb, vec3(5.0)); // one lucky ray must not make a spark
+    if (a > 0.0025) outRefl.rgb = capped(outRefl.rgb, 5.0); // one lucky ray must not make a spark
     if (fromBelow) {
         vec3 left = exp(-waterAbsorb(WATER_TINT) * outRefl.a);
         outRefl.rgb = outRefl.rgb * left + waterScatter(WATER_TINT, eyeSkyLight()) * (1.0 - left);
