@@ -236,6 +236,12 @@ ivec2 rayPixel(ivec2 low) {
     return min(low * RT_STRIDE + ivec2(i % RT_STRIDE, i / RT_STRIDE), ivec2(viewWidth, viewHeight) - 1);
 }
 
+// One of the four pixels in each square of 2x2, another one every frame
+ivec2 quarterPixel(ivec2 q) {
+    int i = (frameCounter * 3) & 3;
+    return min(q / 2 * 2 + ivec2(i & 1, (i >> 1) ^ (i & 1)), ivec2(viewWidth, viewHeight) - 1);
+}
+
 // Not every pixel gets finished light when something rebuilds the picture afterwards. This is the one next to q that does
 #if defined VOXELRT_DLSS
 #define SPARSE
@@ -244,10 +250,7 @@ ivec2 shadedPixel(ivec2 q) { return rayPixel(q / RT_STRIDE); }
 #elif defined TAA && UPSCALER == 2
 #define SPARSE
 #define SHADE_STRIDE 2
-ivec2 shadedPixel(ivec2 q) {
-    int i = (frameCounter * 3) & 3;
-    return min(q / 2 * 2 + ivec2(i & 1, (i >> 1) ^ (i & 1)), ivec2(viewWidth, viewHeight) - 1);
-}
+ivec2 shadedPixel(ivec2 q) { return quarterPixel(q); }
 #else
 #define SHADE_STRIDE 1
 ivec2 shadedPixel(ivec2 q) { return q; }

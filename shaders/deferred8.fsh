@@ -56,18 +56,21 @@ layout(location = 0) out vec4 outColor;
 float sunVisibility(ivec2 px, vec3 n) {
     vec4 c = texelFetch(colortex4, px, 0);
     float sum = c.w, total = 1.0;
+    vec2 all = vec2(c.w, 1.0);
     ivec2 limit = ivec2(viewWidth, viewHeight) - 1;
     for (int y = -2; y <= 2; y++) {
         for (int x = -2; x <= 2; x++) {
             vec4 s = texelFetch(colortex4, clamp(px + ivec2(x, y), ivec2(0), limit), 0);
             float dv = s.w - c.w;
-            float w = exp(-dv * dv * 10.0 - float(x * x + y * y) * 0.2);
+            float w = exp(-float(x * x + y * y) * 0.2);
             if (abs(s.z - c.z) > 0.02 * c.z + 0.05 || dot(decodeNormal(s.xy), n) < 0.9) w = 0.0;
+            all += vec2(s.w, 1.0) * w;
+            w *= exp(-dv * dv * 10.0);
             sum += s.w * w;
             total += w;
         }
     }
-    return sum / total;
+    return mix(all.x / all.y, sum / total, smoothstep(0.15, 0.45, total / all.y)); // a dot that is like none of its neighbours is noise, an edge has its own side
 }
 
 // Where the light in the hand is, seen from the camera. In front of a wall the hand does not reach into it

@@ -29,8 +29,14 @@ void main() {
     vec3 pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz;
     float dist = length(view);
 
+    // Where this was a frame ago. Jitter is left out so a still camera never resamples
+    vec3 prevView = (gbufferPreviousModelView * vec4(pos + cameraPosition - previousCameraPosition - leafMovement(texelFetch(colortex2, px, 0)), 1.0)).xyz;
+    vec4 clip = gbufferPreviousProjection * vec4(prevView, 1.0);
+    vec2 prevUv = hand ? uv : (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
+    float prevDist = hand ? dist : length(prevView);
+
     vec4 now = vec4(0.0);
-    float sun = 0.0, lo = 1.0, hi = 0.0;
+    float sun = 0.0, lo = 1.0, hi = 0.0, moved = 0.0, changed = 0.0;
     bool own = false; // this very pixel got a ray this frame
 #if RT_STRIDE == 1
     now = texelFetch(colortex6, px, 0);
@@ -40,7 +46,9 @@ void main() {
     vec3 nView = mat3(gbufferModelView) * n;
     vec4 loose = vec4(0.0);
     float looseSun = 0.0, ownSun = 0.0;
-    ivec2 lowLimit = textureSize(colortex6, 0) - 1;
+    ivec2 lowLimit = textureSize(colortex6, 0) - 1, back = ivec2(floor(prevUv * size)) - px;
+    float compared = 1e-3;
+    vec3 stats = vec3(0.0);
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
             ivec2 low = clamp(px / RT_STRIDE + ivec2(x, y), ivec2(0), lowLimit);
@@ -57,20 +65,27 @@ void main() {
             w *= exp(-abs(dot(nView, qv - view)) / (0.02 + 0.004 * dist));
             w *= pow(max(dot(decodeNormal(texelFetch(colortex1, q, 0).xy), n), 0.0), 16.0);
             now += vec4(s.rgb, 1.0) * w;
+            float bright = min(lum(s.rgb), 4.0);
+            stats += vec3(bright, bright * bright, w) * w;
             sun += seen * w;
             if (w > 0.01) { lo = min(lo, seen); hi = max(hi, seen); }
+            // A ray that says the opposite of what is remembered at its place: something moved. In the soft edge of a shadow that
+            // stands still rays disagree with each other, but hardly ever this much with their average
+            vec4 before = texelFetch(colortex4, clamp(q + back, ivec2(0), limit), 0);
+            if (before.z > 0.0 && dot(decodeNormal(before.xy), n) > 0.85) {
+                float off = seen - before.w;
+                moved += sign(off) * max(abs(off) - 0.6, 0.0) * 2.5 * w;
+                compared += w;
+            }
         }
     }
+    moved = smoothstep(0.10, 0.35, abs(moved) / compared);
     now += loose; // thin shapes with no matching neighbour still get a value
     sun = own ? ownSun : (sun + looseSun) / max(now.a, 1e-8);
     now.rgb /= max(now.a, 1e-8);
 #endif
 
-    // Temporal accumulation with per-tap surface checks. Jitter is left out so a still camera never resamples.
-    vec3 prevView = (gbufferPreviousModelView * vec4(pos + cameraPosition - previousCameraPosition - leafMovement(texelFetch(colortex2, px, 0)), 1.0)).xyz;
-    vec4 clip = gbufferPreviousProjection * vec4(prevView, 1.0);
-    vec2 prevUv = hand ? uv : (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
-    float prevDist = hand ? dist : length(prevView);
+    // Temporal accumulation with per-tap surface checks
     vec4 hist = vec4(0.0);
     float weight = 0.0;
     float histSun = 0.0;
@@ -92,8 +107,15 @@ void main() {
     }
     if (weight > 0.01) { hist /= weight; histSun /= weight; } else hist = vec4(0.0);
     if (any(isnan(hist)) || any(isinf(hist))) hist = vec4(0.0);
-    float len = min(hist.a + 1.0, hand ? 8.0 : 48.0);
-    outLight = now.a > 0.0 ? vec4(mix(hist.rgb, now.rgb, 1.0 / len), len) : hist;
+#if RT_STRIDE > 1
+    if (stats.z > 0.0 && now.a > 0.5) { // these rays together say something quite different from all those before, far more than their noise explains
+        vec2 s = stats.xy / now.a;
+        float was = lum(hist.rgb), sure = sqrt(max(s.y - s.x * s.x, 0.0) * stats.z) / now.a, off = abs(s.x - was);
+        changed = smoothstep(0.35, 0.6, off / max(max(s.x, was), 0.002)) * smoothstep(3.0, 6.0, off / (sure + 1e-4)) * smoothstep(0.4, 0.7, g.z); // only where a lamp shines
+    }
+#endif
+    float len = min(hist.a + 1.0, hand ? 8.0 : mix(48.0, 17.0, changed)); // not less than a cycle, or the shadow of the sun would count as new
+    outLight = now.a > 0.0 ? vec4(mix(hist.rgb, now.rgb, max(1.0 / len, changed / 6.0)), len) : hist;
     outLight.a = max(outLight.a, 1.0);
 
     // Shadow edges stay sharp because a pixel only trusts its own rays once it has had one;
@@ -101,12 +123,15 @@ void main() {
     const float cycle = float(RT_STRIDE * RT_STRIDE);
     float rate = own ? max(1.0 / outLight.a, RT_STRIDE == 1 ? 0.17 : 0.2) : outLight.a <= cycle ? 1.0 / outLight.a : 0.0;
 #if RT_STRIDE > 1
-    if (!own && (hi - lo > 0.1 || abs(histSun - 0.5) < 0.47) && ((px.x & 1) + (px.y & 1) * 2 + ((px.x ^ px.y) >> 1 & 1) * 4 + frameCounter * 3) % 8 == 0) {
+    // Around a shadow that moves a quarter of the pixels get a ray, those that get their colour in this frame, and believe it at once.
+    // Along one that stands still an eighth
+    if (!own && (moved > 0.0 ? px == quarterPixel(px) : (hi - lo > 0.1 || abs(histSun - 0.5) < 0.47) && ((px.x & 1) + (px.y & 1) * 2 + ((px.x ^ px.y) >> 1 & 1) * 4 + frameCounter * 3) % 8 == 0)) {
         initRng(px);
         sun = sunRay(pos, n, g.w, isLeaf(texelFetch(colortex2, px, 0)), hand);
         own = true;
         rate = max(1.0 / outLight.a, 0.25);
     }
+    rate = max(rate, own ? moved : moved * 0.25);
     if (lo <= hi) histSun = mix(histSun, clamp(histSun, lo, hi), 0.3);
 #endif
     sun = mix(histSun, sun, rate);

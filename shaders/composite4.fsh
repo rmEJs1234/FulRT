@@ -19,7 +19,7 @@ const int colortex15Format = RGBA16F;
 */
 const bool colortex15Clear = false;
 /* RENDERTARGETS: 0,7,15 */
-layout(location = 2) out vec4 outKept; // distance, how firmly the pixel is locked, brightness around it
+layout(location = 2) out vec4 outKept; // distance, how firmly the pixel is locked, brightness around it, how recently something moved here
 #else
 /* RENDERTARGETS: 0,7 */
 #endif
@@ -83,7 +83,7 @@ void main() {
         motion = clip.xy / clip.w * 0.5 + 0.5 - (frontUv - taaJitter(frameCounter) * 0.5);
     }
     vec2 prevUv = uv + motion;
-    float speed = length(motion * size), gathered = 0.0, lock = 0.0, around = 0.0;
+    float speed = length(motion * size), gathered = 0.0, lock = 0.0, around = 0.0, passed = 0.0;
     vec3 hist = vec3(0.0);
     if (all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0)))) {
         vec4 there = textureGather(colortex15, prevUv, 0);
@@ -92,9 +92,10 @@ void main() {
         gathered = hidden ? 0.0 : textureLod(colortex7, prevUv, 0.0).a;
         if (!(gathered > 0.01 && gathered < 1e3)) gathered = 0.0;
         hist = toY(squash(sampleHistory(prevUv, size)));
-        vec2 kept = textureLod(colortex15, prevUv, 0.0).gb;
+        vec3 kept = textureLod(colortex15, prevUv, 0.0).gba;
         lock = kept.x;
         around = kept.y;
+        passed = max(kept.z - 1.0 / 16.0, 0.0);
     }
 
     // This frame's samples, each where the camera's shift of this frame really put it
@@ -123,7 +124,7 @@ void main() {
     now = weight > 0.02 ? clamp(now / weight, lo, hi) : mean;
 
     // A detail as thin as one sample: nothing but a line or a dot is like it. Its neighbours must not push it out of the past
-    if (abs(around - mean.x) > 0.12 * max(around, mean.x) + 0.01) lock = 0.0; // the light changed
+    if (abs(around - mean.x) > 0.12 * max(around, mean.x) + 0.01) { lock = 0.0; passed = 1.0; } // the light changed
     lock = max(lock - 1.0 / 16.0, 0.0);
     if (TRUST(texelFetch(colortex0, px, 0)) > 0.5) {
         uint alike = 0u;
@@ -133,7 +134,9 @@ void main() {
             else { least = min(least, light[i]); most = max(most, light[i]); }
         }
         bool block = (alike & 0x1Bu) == 0x1Bu || (alike & 0x36u) == 0x36u || (alike & 0xD8u) == 0xD8u || (alike & 0x1B0u) == 0x1B0u;
-        if (!block && (own > most || own < least)) lock = 1.0;
+        vec3 room = (hi - lo) * 0.1 + 0.003;
+        bool fits = passed == 0.0 || lock > 0.0 || clamp(hist, lo - room, hi + room) == hist;
+        if (!block && fits && (own > most || own < least)) lock = 1.0;
     }
     bool changes = isWater(material) || (!isLeaf(material) && material.b > 0.9); // waves and mobs move in ways nothing here knows of
     if (changes || depth < 0.56) lock = 0.0;
@@ -149,7 +152,7 @@ void main() {
     if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
     outColor = vec4(c, 1.0);
     outHistory = vec4(c, gathered + share);
-    outKept = vec4(dist, lock, mean.x, 1.0);
+    outKept = vec4(dist, lock, mean.x, changes ? 1.0 : passed);
 }
 #else
 void main() {
