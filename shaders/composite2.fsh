@@ -1,85 +1,49 @@
 #version 430 compatibility
-// Temporal anti-aliasing: accumulates the jittered frames into a supersampled image
+// Only a quarter of the pixels have finished light, the others borrow it from those around them on the same surface. The texture is
+// known at every pixel, so what they borrow is the light and not the colour: that is what an upscaler outside of the pack cannot do
 #include "/lib/common.glsl"
 #include "/lib/sky.glsl"
 #include "/lib/water.glsl"
 uniform sampler2D depthtex0;
-uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
+uniform sampler2D colortex1;
 uniform sampler2D colortex2;
-uniform sampler2D colortex7;
-uniform sampler2D colortex10;
-in vec2 uv;
-/* RENDERTARGETS: 0,7 */
-layout(location = 0) out vec4 outColor;
-layout(location = 1) out vec4 outHistory;
+uniform sampler2D colortex5;
+/* RENDERTARGETS: 0 */
+layout(location = 0) out vec4 outColor; // a: how far composite4.fsh can rely on it
 
-vec3 squash(vec3 c) { return c / (1.0 + lum(c)); }
-vec3 unsquash(vec3 c) { return c / max(1.0 - lum(c), 1e-3); }
-
-// 9-tap Catmull-Rom, keeps the history sharp while it is resampled
-vec3 sampleHistory(vec2 p, vec2 size) {
-    vec2 c = floor(p * size - 0.5) + 0.5;
-    vec2 f = p * size - c;
-    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
-    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
-    vec2 w3 = f * f * (-0.5 + 0.5 * f);
-    vec2 w2 = 1.0 - w0 - w1 - w3;
-    vec2 w12 = w1 + w2;
-    vec2 t0 = (c - 1.0) / size, t12 = (c + w2 / w12) / size, t3 = (c + 2.0) / size;
-    vec3 r = texture(colortex7, vec2(t0.x, t0.y)).rgb * w0.x * w0.y + texture(colortex7, vec2(t12.x, t0.y)).rgb * w12.x * w0.y
-        + texture(colortex7, vec2(t3.x, t0.y)).rgb * w3.x * w0.y + texture(colortex7, vec2(t0.x, t12.y)).rgb * w0.x * w12.y
-        + texture(colortex7, vec2(t12.x, t12.y)).rgb * w12.x * w12.y + texture(colortex7, vec2(t3.x, t12.y)).rgb * w3.x * w12.y
-        + texture(colortex7, vec2(t0.x, t3.y)).rgb * w0.x * w3.y + texture(colortex7, vec2(t12.x, t3.y)).rgb * w12.x * w3.y
-        + texture(colortex7, vec2(t3.x, t3.y)).rgb * w3.x * w3.y;
-    return max(r, vec3(0.0));
+vec3 finished(ivec2 q) {
+    vec3 c = max(texelFetch(colortex0, q / SHADE_STRIDE, 0).rgb, vec3(0.0));
+    return any(isnan(c)) || any(isinf(c)) ? vec3(0.0) : c;
 }
+bool plain(float depth, vec4 material) { return depth < 1.0 && !isWater(material) && !isGlass(material); }
 
 void main() {
-    ivec2 px = ivec2(gl_FragCoord.xy);
-    outColor = texelFetch(colortex0, px, 0);
-    outHistory = outColor;
-#ifdef TAA
-    vec2 size = vec2(viewWidth, viewHeight);
-    ivec2 limit = ivec2(size) - 1;
-    vec3 now = squash(max(outColor.rgb, vec3(0.0)));
-    vec3 mean = vec3(0.0), sq = vec3(0.0);
-    float depth = 1.0;
-    ivec2 front = px;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            ivec2 q = clamp(px + ivec2(x, y), ivec2(0), limit);
-            vec3 c = squash(max(texelFetch(colortex0, q, 0).rgb, vec3(0.0)));
-            mean += c;
-            sq += c * c;
-            float z = texelFetch(depthtex0, q, 0).r;
-            if (z < depth) { depth = z; front = q; }
-        }
-    }
+    ivec2 px = ivec2(gl_FragCoord.xy), home = shadedPixel(px), limit = ivec2(viewWidth, viewHeight) - 1;
+    outColor = vec4(finished(home), 1.0);
+    if (px == home) return;
+    float depth = texelFetch(depthtex0, px, 0).r;
     vec4 material = texelFetch(colortex2, px, 0);
-    if (isGlass(material) || (seesGround(material, rayDir(uv)))) { front = px; depth = texelFetch(depthtex1, px, 0).r; } // follow what is seen through it
-    mean /= 9.0;
-    vec3 dev = sqrt(max(sq / 9.0 - mean * mean, vec3(0.0))) * 1.25;
-
-    vec2 motion = vec2(0.0);
-    if (depth >= 0.56) { // the hand moves with the camera
-        vec2 frontUv = (vec2(front) + 0.5) / size;
-        vec3 pos = (gbufferModelViewInverse * vec4(viewFromDepth(frontUv, depth), 1.0)).xyz;
-        if (depth < 1.0) pos += cameraPosition - previousCameraPosition - leafMovement(texelFetch(colortex2, front, 0));
-        else if (texelFetch(colortex10, px / RT_STRIDE, 0).a < 0.9) pos = previousCloud(normalize(pos));
-        vec4 clip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(pos, 1.0));
-        motion = clip.xy / clip.w * 0.5 + 0.5 - (frontUv - taaJitter(frameCounter) * 0.5);
+    bool solid = plain(depth, material);
+    vec3 view = viewFromDepth(uvOf(px), depth), n = decodeNormal(texelFetch(colortex1, px, 0).xy), flat_ = mat3(gbufferModelView) * n, own = texelFetch(colortex5, px, 0).rgb;
+    float dist = length(view), clear = depth < 1.0 ? 1.0 - fogAmount(dist) : 0.0;
+    vec4 sum = vec4(0.0), any_ = vec4(0.0);
+    for (int i = 0; i < 9; i++) {
+        ivec2 q = home + (ivec2(i % 3, i / 3) - 1) * SHADE_STRIDE;
+        if (q != clamp(q, ivec2(0), limit)) continue;
+        vec2 d = vec2(q - px);
+        float w = exp(-dot(d, d) * 0.5), there = texelFetch(depthtex0, q, 0).r;
+        vec4 other = texelFetch(colortex2, q, 0);
+        vec3 c = finished(q);
+        any_ += vec4(c / (1.0 + lum(c)), 1.0) * w;
+        if (plain(there, other) != solid || (there >= 1.0) != (depth >= 1.0) || (there < 0.56) != (depth < 0.56)) continue;
+        if (solid) {
+            w *= exp(-abs(dot(flat_, viewFromDepth(uvOf(q), there) - view)) / (0.02 + 0.004 * dist)) * pow(max(dot(decodeNormal(texelFetch(colortex1, q, 0).xy), n), 0.0), 8.0);
+            c *= mix(vec3(1.0), clamp((own + 0.004) / (texelFetch(colortex5, q, 0).rgb + 0.004), 0.1, 10.0), clear);
+        } else if (depth < 1.0) w *= exp(-abs(length(viewFromDepth(uvOf(q), there)) - dist) / (0.1 + 0.05 * dist));
+        sum += vec4(c / (1.0 + lum(c)), 1.0) * w;
     }
-    vec2 prevUv = uv + motion;
-    if (all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0)))) {
-        vec3 hist = squash(sampleHistory(prevUv, size));
-        hist = clamp(hist, mean - dev, mean + dev);
-        float speed = length(motion * size);
-        now = mix(hist, now, mix(0.06, 0.14, clamp(speed * 0.1, 0.0, 1.0)));
-    }
-    vec3 c = unsquash(now);
-    if (any(isnan(c)) || any(isinf(c))) c = outColor.rgb;
-    outColor = vec4(c, 1.0);
-    outHistory = outColor;
-#endif
+    bool alone = sum.a < 1e-3;
+    vec3 c = alone ? any_.rgb / any_.a : sum.rgb / sum.a;
+    outColor = vec4(c / max(1.0 - lum(c), 1e-3), alone ? 0.05 : solid ? 0.6 : 0.2);
 }

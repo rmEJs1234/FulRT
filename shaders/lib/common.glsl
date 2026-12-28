@@ -1,5 +1,6 @@
 #define RT_RENDER_SCALE 33 // [25 33 50 100]
 #define TAA
+#define UPSCALER 2 // [0 1 2] only without the DLSS mod. 0 plain TAA, 1 and 2 work like FSR 3: 1 at full resolution, 2 finishes a quarter of the pixels each frame
 #define RT_SPP 1 // [1 2 4 8]
 #define RT_BOUNCES 2 // [1 2 3 4]
 #define LIGHT_STRENGTH 10.0 // [2.0 3.5 5.0 7.0 10.0]
@@ -172,11 +173,43 @@ ivec2 rayPixel(ivec2 low) {
     return min(low * RT_STRIDE + ivec2(i % RT_STRIDE, i / RT_STRIDE), ivec2(viewWidth, viewHeight) - 1);
 }
 
+// Not every pixel gets finished light when something rebuilds the picture afterwards. This is the one next to q that does
+#if defined VOXELRT_DLSS
+#define SPARSE
+#define SHADE_STRIDE RT_STRIDE
+ivec2 shadedPixel(ivec2 q) { return rayPixel(q / RT_STRIDE); }
+#elif defined TAA && UPSCALER == 2
+#define SPARSE
+#define SHADE_STRIDE 2
+ivec2 shadedPixel(ivec2 q) {
+    int i = (frameCounter * 3) & 3;
+    return min(q / 2 * 2 + ivec2(i & 1, (i >> 1) ^ (i & 1)), ivec2(viewWidth, viewHeight) - 1);
+}
+#else
+#define SHADE_STRIDE 1
+ivec2 shadedPixel(ivec2 q) { return q; }
+#endif
+
+// To finish them, they stand close together in a corner of the picture, pixel q at q / SHADE_STRIDE. Where they belong,
+// the GPU would work on all the others along with them, because it takes pixels in groups. False: not in that corner
+bool fromCorner(inout ivec2 px) {
+    if (any(greaterThanEqual(px * SHADE_STRIDE, ivec2(viewWidth, viewHeight)))) return false;
+    px = shadedPixel(px * SHADE_STRIDE);
+    return true;
+}
+vec2 uvOf(ivec2 px) { return (vec2(px) + 0.5) / vec2(viewWidth, viewHeight); }
+
 ivec2 centerPixel(ivec2 low) { return min(low * RT_STRIDE + RT_STRIDE / 2, ivec2(viewWidth, viewHeight) - 1); }
 
 // Sub-pixel camera offset in NDC (R2 sequence, 16 frames)
 vec2 taaJitter(int frame) {
-#if defined TAA || defined VOXELRT_DLSS
+#if defined TAA && UPSCALER == 2 && !defined VOXELRT_DLSS
+    // A pixel is finished every fourth frame. The sequence below comes back to almost the same place after four, this one is
+    // spread over the pixel both from one frame to the next and in steps of four
+    int a = frame & 3, b = (frame >> 2) & 3, c = (a + b) & 3, d = (a + 2 * b) & 3;
+    vec2 at = vec2(c >> 1, (c >> 1) ^ (c & 1)) * 0.5 + vec2(d >> 1, (d >> 1) ^ (d & 1)) * 0.25 + 0.125;
+    return (at - 0.5) * 2.0 / vec2(viewWidth, viewHeight);
+#elif defined TAA || defined VOXELRT_DLSS
     float i = float((frame + 16) % 16) + 1.0;
     return (fract(vec2(0.7548777, 0.5698403) * i) - 0.5) * 2.0 / vec2(viewWidth, viewHeight);
 #else

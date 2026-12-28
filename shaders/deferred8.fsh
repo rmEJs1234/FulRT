@@ -14,7 +14,7 @@ uniform sampler2D colortex2;
 uniform sampler2D colortex4;
 uniform sampler2D colortex5;
 uniform sampler2D colortex10;
-in vec2 uv;
+vec2 uv; // of the pixel in work
 uniform int heldItemId, heldItemId2, heldBlockLightValue, heldBlockLightValue2;
 uniform bool isRightHanded;
 uniform vec3 playerLookVector;
@@ -334,19 +334,35 @@ float lampPicture(vec3 pos, vec3 n) {
 }
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
-#ifdef VOXELRT_DLSS
-    if (px != rayPixel(px / RT_STRIDE)) discard; // DLSS only takes the traced pixels
+    uv = uvOf(px);
+#if defined SPARSE && !defined VOXELRT_DLSS // these two are for every pixel
+    float depth = texelFetch(depthtex0, px, 0).r;
+    outAlbedo = vec4(texelFetch(colortex0, px, 0).rgb, 1.0);
+    outClouds = depth >= 1.0 || fadesIntoSky(rayDir(uv), length(viewFromDepth(uv, depth))) ? gatherClouds(px, readLow(colortex10, depthtex0, px, depth, 1, false)) : vec4(-1.0);
+    outColor = vec4(0.0);
+    if (!fromCorner(px)) return; // deferred9.fsh puts them back in their places
+    depth = texelFetch(depthtex0, px, 0).r;
+#else
+#ifdef SPARSE
+    if (!fromCorner(px)) discard;
 #endif
     float depth = texelFetch(depthtex0, px, 0).r;
+#endif
+    uv = uvOf(px);
     vec3 base = texelFetch(colortex0, px, 0).rgb;
+#if defined VOXELRT_DLSS || !defined SPARSE
     outAlbedo = vec4(base, 1.0);
+#endif
 #ifdef VOXELRT_DLSS
     vec4 raw = texelFetch(colortex6, min(px / RT_STRIDE, textureSize(colortex6, 0) - 1), 0);
 #endif
     vec4 cloud = readLow(colortex10, depthtex0, px, depth, 1, false);
 #ifndef VOXELRT_DLSS
-    outClouds = vec4(-1.0);
-    if (depth >= 1.0 || fadesIntoSky(rayDir(uv), length(viewFromDepth(uv, depth)))) outClouds = cloud = gatherClouds(px, cloud);
+    bool open = depth >= 1.0 || fadesIntoSky(rayDir(uv), length(viewFromDepth(uv, depth)));
+    if (open) cloud = gatherClouds(px, cloud);
+#ifndef SPARSE
+    outClouds = open ? cloud : vec4(-1.0);
+#endif
 #endif
     if (depth >= 1.0) {
         vec3 dir = rayDir(uv);
@@ -401,16 +417,16 @@ void main() {
             }
         }
     }
-    float flash = flashNow(), open = texelFetch(colortex1, px, 0).w;
-    light += FLASH * sheetNow().w * 0.10 * open * open;
+    float flash = flashNow(), skyLight = texelFetch(colortex1, px, 0).w;
+    light += FLASH * sheetNow().w * 0.10 * skyLight * skyLight;
     if (flash > 0.002) { // the bolt is the light, high up in the middle of it, and throws real shadows
         vec3 d = bolt.xyz + vec3(0.0, 45.0, 0.0) - pos;
         float len = length(d), facing = dot(n, d) / len, away = 1.0 / (1.0 + len * len / 14000.0);
         vec3 strike = FLASH * flash * away;
-        light += strike * 0.45 * open * open * (0.7 + 0.3 * n.y);
-        if (open > 0.01 && facing > 0.0 && !trace(toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), d / len, len - 8.0, ivec3(-1), depth < 0.56).hit) light += dyed(strike) * 3.2 * facing;
+        light += strike * 0.45 * skyLight * skyLight * (0.7 + 0.3 * n.y);
+        if (skyLight > 0.01 && facing > 0.0 && !trace(toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), d / len, len - 8.0, ivec3(-1), depth < 0.56).hit) light += dyed(strike) * 3.2 * facing;
     }
-    light += vec3(0.010, 0.045, 0.024) * auroraNow() * open * open * (0.6 + 0.4 * n.y);
+    light += vec3(0.010, 0.045, 0.024) * auroraNow() * skyLight * skyLight * (0.6 + 0.4 * n.y);
     light += emission * emission * LIGHT_STRENGTH * (isEyes(material) ? vec3(1.0) : glowOf(base) * vivid(base / max(max(base.r, max(base.g, base.b)), 1e-3)) / max(base / max(max(base.r, max(base.g, base.b)), 1e-3), 1e-2));
     float dist = length(pos);
     vec3 color = base * light * (isMetal(material) ? 0.22 : 1.0); // metal has no colour of its own beside what it mirrors

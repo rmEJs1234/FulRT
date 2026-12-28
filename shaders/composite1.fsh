@@ -25,12 +25,12 @@ uniform sampler2D colortex3;
 #ifdef VOXELRT_RT
 #include "/lib/mirrored.glsl"
 #endif
-#define ALBEDO colortex3
+#define ALBEDO(px) texelFetch(colortex3, px / RT_STRIDE, 0).rgb // still gathered in the corner
 #else
 uniform sampler2D colortex5;
-#define ALBEDO colortex5
+#define ALBEDO(px) texelFetch(colortex5, px, 0).rgb
 #endif
-in vec2 uv;
+vec2 uv; // of the pixel in work
 /* RENDERTARGETS: 0,9 */
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outHistory; // rgb reflection, a = summed sample confidence
@@ -99,8 +99,8 @@ vec3 throughWater(ivec2 px, vec3 pos, vec3 n, vec4 material, float skyLight) {
     for (int i = 0; i < 4; i++) { // next to the shore bend less and less instead of tearing the picture there
         ivec2 at = px + ivec2(bend * size.y);
         if (at != clamp(at, ivec2(0), ivec2(size) - 1)) { bend *= 0.5; continue; } // nothing to see out there, and the last row would smear into stripes
-#ifdef VOXELRT_DLSS // only the traced pixels hold finished light
-        at = rayPixel(at / RT_STRIDE);
+#ifdef SPARSE // only these pixels hold finished light
+        at = shadedPixel(at);
 #endif
         float there = texelFetch(depthtex1, at, 0).r;
         if (there >= near && isWater(texelFetch(colortex2, at, 0))) { q = at; bent = there; break; }
@@ -142,7 +142,7 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
     vec2 bend = (mat3(gbufferModelView) * (n - side * dot(n, side))).xy * -0.07 / (1.0 + dist * 0.15) * viewHeight;
     float behind = texelFetch(depthtex1, px, 0).r, thick = behind >= 1.0 ? 40.0 : length(playerPos(px, behind) - pos);
     bend *= thick / (thick + 0.7); // what touches the glass is not moved
-    float blur = viewHeight * 0.011 * thick / (thick + 3.0) / (1.0 + dist * 0.06), turn = dither(gl_FragCoord.xy) * 6.2831853;
+    float blur = viewHeight * 0.011 * thick / (thick + 3.0) / (1.0 + dist * 0.06), turn = dither(vec2(px) + 0.5) * 6.2831853;
     vec4 sum = vec4(0.0), found = vec4(0.0);
     vec3 most = vec3(0.0), second = vec3(0.0);
     bool rays = false;
@@ -155,7 +155,7 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
         vec4 seen = gbufferModelView * (found.a > 0.0 ? vec4(end, 1.0) : vec4(look.way, 0.0)), clip = gbufferProjection * seen;
         vec2 size = vec2(viewWidth, viewHeight), at = (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
         bool shown = clip.w > 0.0 && all(greaterThan(at, vec2(0.0))) && all(lessThan(at, vec2(1.0)));
-        if (shown) bend = at * size - gl_FragCoord.xy;
+        if (shown) bend = at * size - (vec2(px) + 0.5);
         if (found.a > 0.0) {
             thick = found.a;
             if (shown) {
@@ -170,8 +170,8 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
     for (int i = 0; i < 12 && sum.a < 12.0; i++) {
         float at = turn + float(i) * 2.3999632;
         ivec2 q = clamp(px + ivec2(bend + vec2(cos(at), sin(at)) * sqrt((float(i) + 0.5) / 12.0) * blur), ivec2(0), ivec2(viewWidth, viewHeight) - 1);
-#ifdef VOXELRT_DLSS // only the traced pixels hold finished light
-        q = rayPixel(q / RT_STRIDE);
+#ifdef SPARSE // only these pixels hold finished light
+        q = shadedPixel(q);
 #endif
         vec4 there = texelFetch(colortex2, q, 0);
         if (isGlass(there) && !(rays && isPaint(there))) {
@@ -212,16 +212,37 @@ vec3 lightRoad(vec3 pos, vec3 n, float dist) {
     return trace(toVoxel(pos) + vec3(0.0, 0.02, 0.0), l, 1e9, ivec3(-1), false).hit ? vec3(0.0) : c;
 }
 
+#ifdef REFLECTIONS
+vec4 reflectionAt(ivec2 px, vec3 n, vec3 pos, float dist, vec4 material, bool water) {
+#ifdef VOXELRT_DLSS
+    vec4 c = texelFetch(colortex8, min(px / RT_STRIDE, textureSize(colortex8, 0) - 1), 0);
+    return c.a > 0.0 ? c : vec4(isEyeInWater == 1 ? waterScatter(WATER_TINT, eyeSkyLight()) : skyRadiance(reflect(pos / dist, n)), 0.0);
+#else
+    return resolveReflection(px, n, pos, dist, water ? 0.0 : 1.0 - material.a);
+#endif
+}
+#endif
+
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
-#ifdef VOXELRT_DLSS
-    if (px != rayPixel(px / RT_STRIDE)) discard; // DLSS only takes the traced pixels
+    outHistory = vec4(0.0);
+#ifdef SPARSE
+#if defined REFLECTIONS && !defined VOXELRT_DLSS // every pixel goes on gathering what it mirrors
+    vec4 m = texelFetch(colortex2, px, 0);
+    float z = texelFetch(depthtex0, px, 0).r;
+    if (z < 1.0 && m.g > 0.01 && (isEyeInWater == 0 || (isWater(m) && isEyeInWater == 1))) {
+        vec3 p = playerPos(px, z);
+        outHistory = reflectionAt(px, decodeNormal(texelFetch(colortex1, px, 0).xy), p, length(p), m, isWater(m));
+    }
 #endif
+    outColor = vec4(0.0);
+    if (!fromCorner(px)) return; // they stay in the corner, whatever rebuilds the picture takes them from there
+#endif
+    uv = uvOf(px);
     vec3 color = texelFetch(colortex0, px, 0).rgb;
     float depth = texelFetch(depthtex0, px, 0).r;
     vec3 view = viewFromDepth(uv, depth);
     float dist = length(view);
-    outHistory = vec4(0.0);
     vec4 material = texelFetch(colortex2, px, 0), g = texelFetch(colortex1, px, 0);
     vec3 pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz, n = decodeNormal(g.xy);
     float f0 = material.g;
@@ -237,16 +258,14 @@ void main() {
     else if (isEyeInWater == 1 && depth >= 0.56 && depth < 1.0) color = withCaustics(color, pos, px);
 #ifdef REFLECTIONS
     if (depth < 1.0 && f0 > 0.01 && (isEyeInWater == 0 || (water && isEyeInWater == 1))) {
-#ifdef VOXELRT_DLSS
-        outHistory = texelFetch(colortex8, min(px / RT_STRIDE, textureSize(colortex8, 0) - 1), 0);
-        if (outHistory.a <= 0.0) outHistory = vec4(isEyeInWater == 1 ? waterScatter(WATER_TINT, eyeSkyLight()) : skyRadiance(reflect(pos / dist, n)), 0.0);
-#else
-        outHistory = resolveReflection(px, n, pos, dist, water ? 0.0 : 1.0 - material.a);
+        vec4 mirrored = reflectionAt(px, n, pos, dist, material, water);
+#ifndef SPARSE
+        outHistory = mirrored;
 #endif
         float facing = min(abs(dot(n, pos / dist)), 1.0);
-        vec3 fresnel = water ? vec3(waterFresnel(facing, isEyeInWater == 1)) : specularOf(material, texelFetch(ALBEDO, px, 0).rgb, facing);
+        vec3 fresnel = water ? vec3(waterFresnel(facing, isEyeInWater == 1)) : specularOf(material, ALBEDO(px), facing);
         fresnel *= (1.0 - smoothstep(0.65, 1.0, dist / far));
-        color = color * (!water && isMetal(material) ? vec3(1.0) : 1.0 - fresnel) + outHistory.rgb * fresnel;
+        color = color * (!water && isMetal(material) ? vec3(1.0) : 1.0 - fresnel) + mirrored.rgb * fresnel;
         if (water && isEyeInWater == 0 && hasSkylight && n.y > 0.5 && g.w > 0.5) color += lightRoad(pos, n, dist) * (1.0 - smoothstep(0.65, 1.0, dist / far));
     }
 #endif

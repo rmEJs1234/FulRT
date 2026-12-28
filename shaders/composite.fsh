@@ -32,8 +32,8 @@ bool onScreen(vec3 p, out vec3 shown) {
     vec4 clip = gbufferProjection * view;
     vec2 hitUv = (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
     if (clip.w > 0.0 && all(greaterThan(hitUv, vec2(0.0))) && all(lessThan(hitUv, vec2(1.0)))) {
-#ifdef VOXELRT_DLSS // only the traced pixels hold finished light
-        hitUv = (vec2(rayPixel(ivec2(hitUv * vec2(viewWidth, viewHeight)) / RT_STRIDE)) + 0.5) / vec2(viewWidth, viewHeight);
+#ifdef SPARSE // only these pixels hold finished light
+        hitUv = (vec2(shadedPixel(ivec2(hitUv * vec2(viewWidth, viewHeight)))) + 0.5) / vec2(viewWidth, viewHeight);
 #endif
         float seen = length(viewFromDepth(hitUv, texture(depthtex1, hitUv).r));
         if (abs(seen - length(view.xyz)) < 0.1 + 0.02 * seen) {
@@ -101,7 +101,7 @@ vec3 waterShafts(vec3 dir, float dist) {
 vec4 airShafts(vec3 dir, float dist) {
     // Air in rooms and caves is dusty, so sun coming through a hole shows as a beam
     float dust = closedIn, c = dot(dir, lightDir());
-    bool rest = dust <= 0.0 && ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + frameCounter) & 1) == 1; // in the open every other pixel takes turns
+    bool rest = dust <= 0.0 && (hash(uint(gl_FragCoord.x) + hash(uint(gl_FragCoord.y) + hash(uint(frameCounter)))) & 1u) == 1u && texelFetch(colortex11, ivec2(gl_FragCoord.xy), 0).a > 0.0; // in the open half of the pixels rest, by chance: in turns, a moving picture would skip the same spot every time
     int n = dust > 0.0 ? 8 : rest ? 0 : 1;
     if (dust > 0.0) { // most of a cave never sees the sun: where no beam showed for a while, one ray a frame keeps watch
         ivec2 q = ivec2(gl_FragCoord.xy), last = textureSize(colortex11, 0) - 1;
@@ -159,8 +159,8 @@ vec4 airShafts(vec3 dir, float dist) {
             if (old.a > 0.0 && abs(old.b - wall) < 0.4 + 0.2 * wall) gathered = min(old.a, 47.0 / (1.0 + 60.0 * length(moved))); // while walking, beams slide past each other and would smear
         }
     }
-    outBeam.rgb = rest ? gathered > 0.0 ? oldBeams : vec3(0.0) : mix(oldBeams, beams, 1.0 / (gathered + 1.0));
-    if (rest) return gathered > 0.0 ? vec4(old.rg, min(dist, 96.0), gathered) : vec4(0.0);
+    outBeam.rgb = rest ? gathered > 0.0 ? oldBeams : texelFetch(colortex12, ivec2(gl_FragCoord.xy), 0).rgb : mix(oldBeams, beams, 1.0 / (gathered + 1.0));
+    if (rest) return gathered > 0.0 ? vec4(old.rg, min(dist, 96.0), gathered) : vec4(texelFetch(colortex11, ivec2(gl_FragCoord.xy), 0).rg, min(dist, 96.0), 1.0); // new in the picture: what was at this spot will do until the next frame
     return vec4(mix(old.rg, vec2(sum, far), 1.0 / (gathered + 1.0)), min(dist, 96.0), gathered + 1.0);
 }
 

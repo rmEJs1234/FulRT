@@ -50,7 +50,7 @@ void main() {
     ivec2 px = rayPixel(low), dst = ivec2(low.x, size.y - 1 - low.y);
     vec2 screen = vec2(viewWidth, viewHeight), uv = (vec2(px) + 0.5) / screen;
     float depth = texelFetch(depthtex0, px, 0).r;
-    vec3 color = texelFetch(colortex0, px, 0).rgb;
+    vec3 color = texelFetch(colortex0, px / RT_STRIDE, 0).rgb;
     if (any(isnan(color)) || any(isinf(color))) color = vec3(0.0);
     vec3 view = viewFromDepth(uv, depth);
     vec3 pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz;
@@ -61,7 +61,7 @@ void main() {
     float roughness = 0.0, z = far * 4.0, hit = 65504.0;
     if (depth < 1.0) {
         n = decodeNormal(texelFetch(colortex1, px, 0).xy);
-        diffuse = texelFetch(colortex3, px, 0).rgb;
+        diffuse = texelFetch(colortex3, px / RT_STRIDE, 0).rgb;
         if (water || texelFetch(depthtex1, px, 0).r >= 1.0) diffuse = vec3(0.3); // the colour of the ground says little about the water on it
         roughness = 1.0;
         z = -view.z;
