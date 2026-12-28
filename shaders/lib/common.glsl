@@ -1,5 +1,6 @@
 #define RT_RENDER_SCALE 33 // [25 33 50 100]
 #define TAA
+#define UPSCALE_WITH 1 // [0 1] 0 = FSR, 1 = DLSS. Read by the FulRT DLSS mod from 1.1.4 on, without it the pack always takes the first
 #define UPSCALER 2 // [0 1 2] only without the DLSS mod. 0 plain TAA, 1 and 2 work like FSR 3: 1 at full resolution, 2 finishes a quarter of the pixels each frame
 #define RT_SPP 1 // [1 2 4 8]
 #define RT_BOUNCES 2 // [1 2 3 4]

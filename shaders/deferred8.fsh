@@ -139,9 +139,13 @@ vec3 waterGlitter(vec3 pos, vec3 n) {
         uint faces = texelFetch(faceTex, cell, 0).r;
         if ((faces & 63u) != 0u) break; // inside a block
         if ((faces & WATER_TOP) == 0u) continue;
-        if (trace(o, d, t, ivec3(-1), false).hit) break;
-        vec3 dye = tint;
-        if (trace(q + vec3(0.0, 0.02, 0.0), l, 1e9, ivec3(-1), false).hit) break;
+        vec3 dye = vec3(1.0);
+        bool dark = false;
+        for (int leg = 0; leg < ROUNDS(2) && !dark; leg++) { // down to the water, and from there to the sun
+            dark = trace(leg == 0 ? o : q + vec3(0.0, 0.02, 0.0), leg == 0 ? d : l, leg == 0 ? t : 1e9, ivec3(-1), false).hit;
+            if (leg == 0) dye = tint;
+        }
+        if (dark) break;
         float net = mix(1.0, mirroredNet((fromVoxel(q) + cameraPosition).xz), smoothstep(0.0, 2.0, t) * mix(1.0, 0.4, smoothstep(8.0, REACH, t))); // waves need some way to focus the light, further on the lines run into each other
         // far more than real, a camera set for the sunny water would hardly show it
         return dyed(sun) * dye * net * facing * min(waterFresnel(l.y, false) * 12.0, 0.6) * smoothstep(REACH, REACH * 0.4, t) * cloudShadow(pos);
@@ -171,7 +175,7 @@ vec3 metalGlitter(vec3 pos, vec3 n) {
     const float REACH = 7.0; // less than a brick, so only the columns next to a polished block have to look
     vec3 o = toVoxel(pos) + n * (0.01 + length(pos) * 0.0005);
     if (texelFetch(brickTex, ivec3(int(o.x) >> 3, 16, int(o.z) >> 3), 0).r == 0u) return sum;
-    for (int axis = 0; axis < 3; axis++) { // the sun as each of the three kinds of faces shows it
+    for (int axis = 0; axis < ROUNDS(3); axis++) { // the sun as each of the three kinds of faces shows it
         vec3 d = l;
         d[axis] = -d[axis];
         float facing = dot(n, d);
@@ -219,7 +223,7 @@ vec3 portalPicture(vec3 pos, vec3 n) {
     vec3 o = toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), sum = vec3(0.0);
     ivec3 start = ivec3(floor(o));
     if (length(pos) > 64.0 || any(lessThan(start, ivec3(0))) || any(greaterThanEqual(start, VOL)) || (texelFetch(brickTex, ivec3(start.x >> 3, 17, start.z >> 3), 0).r & 1u) == 0u) return sum;
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < ROUNDS(4); k++) {
         vec3 ahead = vec3[4](vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, -1.0))[k], d = normalize(ahead + vec3(0.0, n.y > 0.7 ? 0.6 : 0.0, 0.0)); // it falls on the ground at an angle, like light out of a door
         float facing = dot(n, d);
         if (facing < 0.05) continue;
@@ -283,7 +287,7 @@ float lampPicture(vec3 pos, vec3 n) {
     ivec3 start = ivec3(floor(o));
     if (length(pos) > 56.0 || max(an.x, max(an.y, an.z)) < 0.9 || any(lessThan(start, ivec3(0))) || any(greaterThanEqual(start, VOL)) || (texelFetch(brickTex, ivec3(start.x >> 3, 17, start.z >> 3), 0).r & 2u) == 0u) return 1.0;
     int own = an.x > 0.9 ? 0 : an.y > 0.9 ? 1 : 2;
-    for (int k = 0; k < 3; k++) { // straight across, and for walls what lies in the floor and the ceiling in front of them
+    for (int k = 0; k < ROUNDS(3); k++) { // straight across, and for walls what lies in the floor and the ceiling in front of them
         if (k > 0 && own == 1) break;
         int axis = k == 0 ? own : 1, away = k == 0 ? n[own] > 0.0 ? 1 : -1 : k * 2 - 3;
         vec3 ahead = vec3(0.0);
@@ -416,37 +420,35 @@ void main() {
     if (depth > 0.56 && hasSkylight) light += waterGlitter(pos, n) + metalGlitter(pos, n);
     bool second = heldBlockLightValue2 > heldBlockLightValue;
     int held = second ? heldBlockLightValue2 : heldBlockLightValue, item = second ? heldItemId2 : heldItemId;
-    if (held > 0) { // shortcut: with a light in each hand only the brighter one shines, trace both if that is ever missed
-        vec3 d = handLight(second == isRightHanded) - pos;
-        float d2 = dot(d, d), level = float(held) / 15.0, window = max(1.0 - d2 / (LIGHT_RANGE * LIGHT_RANGE), 0.0), facing = dot(n, d) / sqrt(d2 + 1e-4);
-        if (window > 0.0 && (facing > -0.3 || depth < 0.56)) {
-            vec3 lamp = vec3[12](vec3(1.30, 0.42, 0.12), vec3(0.11, 0.55, 0.62), vec3(1.30, 0.03, 0.01), vec3(0.22, 1.0, 0.27), vec3(1.30, 0.72, 0.18), vec3(1.30, 0.38, 0.10), vec3(1.25, 0.92, 0.28),
+    // The light in the hand and the hearts of wardens, both with their own hard shadows. shortcut: with a light in each hand only the brighter one shines, trace both if that is ever missed
+    // Hearts are not lamps like others: averaged over many frames the beat would be gone
+    vec3 from = toVoxel(pos) + n * (0.01 + length(pos) * 0.0005);
+    for (int i = held > 0 ? 0 : 1; i < 1 + (depth > 0.56 ? int(min(heartCount, MAX_HEARTS)) : 0); i++) {
+        vec3 d, lamp;
+        float back, size; // back: a little comes back from what is around
+        if (i == 0) {
+            d = handLight(second == isRightHanded) - pos;
+            float d2 = dot(d, d), level = float(held) / 15.0, window = max(1.0 - d2 / (LIGHT_RANGE * LIGHT_RANGE), 0.0), facing = dot(n, d) / sqrt(d2 + 1e-4);
+            if (window <= 0.0 || (facing <= -0.3 && depth >= 0.56)) continue;
+            lamp = vec3[12](vec3(1.30, 0.42, 0.12), vec3(0.11, 0.55, 0.62), vec3(1.30, 0.03, 0.01), vec3(0.22, 1.0, 0.27), vec3(1.30, 0.72, 0.18), vec3(1.30, 0.38, 0.10), vec3(1.25, 0.92, 0.28),
                     vec3(0.36, 1.0, 0.30), vec3(1.15, 0.62, 0.74), vec3(0.42, 1.0, 0.76), vec3(0.45, 0.12, 1.0), vec3(1.15, 0.88, 0.62))[item >= 20 && item <= 31 ? item - 20 : 0]
                 * (depth < 0.56 ? 0.05 : max(facing, 0.0) * 0.7 + 0.3) * level * level * (item == 20 || item == 21 || item == 23 ? flicker(flameNow(0.0) << 28) : 1.0) * window * window * LIGHT_STRENGTH / (d2 + 1.5)
                 * mix(0.25, 1.0, smoothstep(0.2, 1.4, d2)); // eyes would get used to what is right beside the flame
-            if (depth < 0.56) light += lamp; // the hand itself
-            else {
-#ifdef VOXELRT_DLSS
-                initRng(px); // DLSS smooths soft edges, without it they stay hard and need no smoothing
-                d += randomSphere() * 0.05;
-#endif
-                float len = length(d);
-                bool dark = blockedToBody(toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), d / len, len);
-                light += (dark ? vec3(0.0) : dyed(lamp) * 0.95) + lamp * 0.05; // a little comes back from what is around
-            }
+            if (depth < 0.56) { light += lamp; continue; } // the hand itself
+            back = size = 0.05;
+        } else {
+            lamp = heartLight(uint(i - 1), pos, n, d);
+            if (lum(lamp) < 0.0005) continue;
+            back = 0.08;
+            size = 0.12;
         }
-    }
-    if (depth > 0.56) for (uint i = 0u; i < min(heartCount, MAX_HEARTS); i++) { // hearts of wardens. Not a lamp like others: averaged over many frames the beat would be gone
-        vec3 d = hearts[i].place.xyz - pos;
-        float d2 = dot(d, d), len = sqrt(d2 + 1e-4), window = max(1.0 - d2 / (18.0 * 18.0), 0.0), ahead = smoothstep(-0.25, 0.55, -dot(d, hearts[i].way.xyz) / len);
-        vec3 lamp = HEART * hearts[i].place.w * (max(dot(n, d) / len, 0.0) * 0.8 + 0.2) * ahead * window * window * LIGHT_STRENGTH * 0.9 / (d2 + 1.2);
-        if (lum(lamp) < 0.0005) continue;
 #ifdef VOXELRT_DLSS
-        initRng(px);
-        d += randomSphere() * 0.12;
-        len = length(d);
+        initRng(px); // DLSS smooths soft edges, without it they stay hard and need no smoothing
+        d += randomSphere() * size;
 #endif
-        light += (blockedToBody(toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), d / len, len) ? vec3(0.0) : dyed(lamp) * 0.92) + lamp * 0.08;
+        float len = length(d);
+        bool dark = blockedToBody(from, d / len, len);
+        light += (dark ? vec3(0.0) : dyed(lamp) * (1.0 - back)) + lamp * back;
     }
     float flash = flashNow(), skyLight = texelFetch(colortex1, px, 0).w;
     light += FLASH * sheetNow().w * 0.10 * skyLight * skyLight;

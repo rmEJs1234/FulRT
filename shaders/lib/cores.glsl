@@ -109,3 +109,8 @@ Hit ask(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities, uint flag
 }
 Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) { return ask(o, d, tMax, stopCell, skipEntities, 0u); }
 bool obstructed(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) { return ask(o, d, tMax, stopCell, skipEntities, gl_RayFlagsTerminateOnFirstHitEXT).hit; }
+bool bodyBefore(vec3 o, vec3 d, float len) { // solid parts of bodies only
+    rayQueryInitializeEXT(q, world, gl_RayFlagsCullBackFacingTrianglesEXT | gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 2u, o, 1e-4, d, len);
+    while (rayQueryProceedEXT(q)) {}
+    return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}

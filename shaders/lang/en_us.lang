@@ -1,0 +1,8 @@
+option.UPSCALE_WITH=Upscale with
+value.UPSCALE_WITH.0=FSR
+value.UPSCALE_WITH.1=DLSS
+option.UPSCALE_WITH.comment=DLSS needs an NVIDIA RTX card and the FulRT DLSS mod 1.1.4 or newer. Without them the pack uses FSR.
+option.UPSCALER=FSR quality
+value.UPSCALER.0=TAA
+value.UPSCALER.1=Full
+value.UPSCALER.2=Fast

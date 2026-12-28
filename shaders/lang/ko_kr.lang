@@ -1,0 +1,8 @@
+option.UPSCALE_WITH=업스케일 방식
+value.UPSCALE_WITH.0=FSR
+value.UPSCALE_WITH.1=DLSS
+option.UPSCALE_WITH.comment=DLSS는 NVIDIA RTX 그래픽카드랑 FulRT DLSS 모드 1.1.4 이상이 있어야 돼요. 없으면 FSR로 돌아가요.
+option.UPSCALER=FSR 품질
+value.UPSCALER.0=TAA
+value.UPSCALER.1=전체 계산
+value.UPSCALER.2=빠르게

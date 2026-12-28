@@ -8,16 +8,17 @@ vec3 mirrorDir(vec3 v, vec3 n, float a) {
 }
 // A ray that water, glass or a mirror sends out: in first person it does not see the own body, just like the player. mirrored = the way back from a mirror
 Hit look(vec3 o, vec3 d, float tMax, bool skipEntities, bool mirrored) {
-    Hit h = trace(o, d, tMax, ivec3(-1), skipEntities);
-    if (dot(relativeEyePosition, relativeEyePosition) > 0.25) return h;
+    Hit h;
+    vec3 dye = vec3(1.0), on = o;
+    bool own = dot(relativeEyePosition, relativeEyePosition) <= 0.25;
 #ifdef SELF_REFLECTION
-    if (mirrored) return h;
+    own = own && !mirrored;
 #endif
-    vec3 dye = tint;
-    for (int i = 0; i < 9 && h.hit && h.texel.x < 0 && (h.data >> 28) == 9u; i++) { // through the body, whatever is behind it still counts
-        vec3 on = h.pos - h.normal * 0.002 + d * 0.003;
-        h = trace(on, d, tMax - length(on - o), ivec3(-1), i == 8);
+    for (int i = 0; i < 10; i++) { // through the body, whatever is behind it still counts
+        h = trace(on, d, tMax - length(on - o), ivec3(-1), skipEntities || i == 9);
         dye *= tint;
+        if (!own || !h.hit || h.texel.x >= 0 || (h.data >> 28) != 9u) break;
+        on = h.pos - h.normal * 0.002 + d * 0.003;
     }
     tint = dye;
     return h;

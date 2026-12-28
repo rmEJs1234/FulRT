@@ -128,7 +128,7 @@ void glow(bool inSkin) {
     if (abs(det) < 1e-9) return;
     vec3 across = (a * ub.y - b * ua.y) / det * (hi.x - lo.x), down = (b * ua.x - a * ub.x) / det * (hi.y - lo.y); // sides of the picture in the world
     vec2 first = (vUv[0] - lo) / (hi - lo);
-    vec3 corner = vRest[0] - across * first.x - down * first.y, way = normalize(normalize(cross(a, b)) - vec3(0.0, 0.16, 0.0)); // a little down, or the beam would hardly touch the ground
+    vec3 corner = vRest[0] - across * first.x - down * first.y, way = normalize(normalize(cross(a, b)) - vec3(0.0, entityId == 55 ? 0.65 : 0.16, 0.0)); // a little down, or the beam would hardly touch the ground
     vec2 middle = (mid[0] + mid[1]) / sum.a;
     vec3 at = toVoxel(corner + across * middle.x + down * middle.y);
     uvec3 place = uvec3(fract(at) * 31.0 + 0.5);
@@ -162,15 +162,36 @@ bool addHeart() {
     vec2 size = vec2(textureSize(gtexture, 0)), lo = min(vUv[0], min(vUv[1], vUv[2])), hi = max(vUv[0], max(vUv[1], vUv[2]));
     if (distance(lo * 128.0, vec2(11.0)) > 1.0 || distance(hi * 128.0, vec2(29.0, 32.0)) > 1.0) return false;
     int filled = 0;
-    for (int i = 0; i < 378; i++) if (textureLod(gtexture, lo + (hi - lo) * (vec2(i % 18, i / 18) + 0.5) / vec2(18.0, 21.0), 0.0).a > 0.5) filled++;
+    ivec2 low = ivec2(99), high = ivec2(-1);
+    uint rows[21];
+    for (int y = 0; y < 21; y++) {
+        rows[y] = 0u;
+        for (int x = 0; x < 18; x++) if (textureLod(gtexture, lo + (hi - lo) * (vec2(x, y) + 0.5) / vec2(18.0, 21.0), 0.0).a > 0.5) {
+            filled++;
+            rows[y] |= 1u << x;
+            low = min(low, ivec2(x, y));
+            high = max(high, ivec2(x, y));
+        }
+    }
     if (filled == 0 || filled > 150) return false;
     if ((gl_PrimitiveIDIn & 1) == 1 || vColor[0].a < 0.02 || dot(vRest[0], vRest[0]) > 64.0 * 64.0) return true;
     uint slot = atomicAdd(heartCount, 1u);
     if (slot >= MAX_HEARTS) return true;
-    vec3 a = vRest[1] - vRest[0], b = vRest[2] - vRest[1], c = vRest[0] - vRest[2], way = normalize(cross(a, vRest[2] - vRest[0]));
-    float most = max(dot(a, a), max(dot(b, b), dot(c, c)));
-    vec3 middle = (most == dot(a, a) ? vRest[0] + vRest[1] : most == dot(b, b) ? vRest[1] + vRest[2] : vRest[2] + vRest[0]) * 0.5;
-    hearts[slot] = Stare(vec4(middle + way * 0.10, vColor[0].a), vec4(way, 0.0));
+    vec3 a = vRest[1] - vRest[0], b = vRest[2] - vRest[0], way = normalize(cross(a, b));
+    vec2 ua = vUv[1] - vUv[0], ub = vUv[2] - vUv[0], span = hi - lo;
+    float det = ua.x * ub.y - ua.y * ub.x;
+    vec3 across = (a * ub.y - b * ua.y) / det * span.x, down = (b * ua.x - a * ub.x) / det * span.y; // sides of the picture in the world
+    vec2 middle = (vec2(low + high) * 0.5 + 0.5) / vec2(18.0, 21.0) - (vUv[0] - lo) / span;
+    hearts[slot] = Stare(vec4(vRest[0] + across * middle.x + down * middle.y + way * 0.10, vColor[0].a), vec4(way, 0.0));
+    ivec2 n = high - low + 1, size8 = min(n, ivec2(8, 12));
+    bool turned = dot(across, vec3(way.z, 0.0, -way.x)) < 0.0;
+    uvec4 bits = uvec4(0u, 0u, 0u, uint(size8.y));
+    for (int y = 0; y < n.y; y++) for (int x = 0; x < n.x; x++) if ((rows[low.y + y] >> (low.x + x) & 1u) != 0u) {
+        ivec2 p = ivec2(x, y) * size8 / n;
+        p.x = (turned ? size8.x - 1 - p.x : p.x) + (8 - size8.x) / 2;
+        bits[p.y >> 2] |= 1u << ((p.y & 3) * 8 + p.x);
+    }
+    veins[slot] = bits;
     return true;
 }
 
@@ -230,7 +251,7 @@ void main() {
         addCarried(at, AFLAME | packWord(fract(at)), 14u, flameNow(0.0));
         return;
     }
-    if (!terrain && (entityId == 51 || entityId == 53) && addEyes(entityId == 53)) return; // that layer lies right on the skin, which shows the eyes as well
+    if (!terrain && (entityId == 51 || entityId == 53 || entityId == 55) && addEyes(entityId == 53)) return; // that layer lies right on the skin, which shows the eyes as well
     if (!terrain && entityId == 54 && addHeart()) return;
     if (!terrain && blockEntityId == 60 && renderStage == MC_RENDER_STAGE_BLOCK_ENTITIES) { // shortcut: in a mirror it has no stars
         ivec3 cell = ivec3(floor(toVoxel((vRest[0] + vRest[1] + vRest[2]) / 3.0 - vec3(0.0, 0.05, 0.0))));

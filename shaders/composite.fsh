@@ -98,10 +98,11 @@ vec3 waterShafts(vec3 dir, float dist) {
 
 // The same for air. A few samples a frame are far too noisy for a thin beam, so they are averaged over the last 48
 // frames, each frame continuing one evenly spread sequence instead of drawing new random numbers.
+vec4 sane(vec4 v) { return dot(abs(v), vec4(1.0)) < 1e6 ? v : vec4(0.0); } // also nothing for a NaN
 vec4 airShafts(vec3 dir, float dist) {
     // Air in rooms and caves is dusty, so sun coming through a hole shows as a beam
     float dust = closedIn, c = dot(dir, lightDir());
-    bool rest = dust <= 0.0 && (hash(uint(gl_FragCoord.x) + hash(uint(gl_FragCoord.y) + hash(uint(frameCounter)))) & 1u) == 1u && texelFetch(colortex11, ivec2(gl_FragCoord.xy), 0).a > 0.0; // in the open half of the pixels rest, by chance: in turns, a moving picture would skip the same spot every time
+    bool rest = dust <= 0.0 && (hash(uint(gl_FragCoord.x) + hash(uint(gl_FragCoord.y) + hash(uint(frameCounter)))) & 1u) == 1u && sane(texelFetch(colortex11, ivec2(gl_FragCoord.xy), 0)).a > 0.0; // in the open half of the pixels rest, by chance: in turns, a moving picture would skip the same spot every time
     int n = dust > 0.0 ? 8 : rest ? 0 : 1;
     if (dust > 0.0) { // most of a cave never sees the sun: where no beam showed for a while, one ray a frame keeps watch
         ivec2 q = ivec2(gl_FragCoord.xy), last = textureSize(colortex11, 0) - 1;
@@ -146,7 +147,8 @@ vec4 airShafts(vec3 dir, float dist) {
         sum += air;
         far += air * t;
     }
-    vec4 old = texelFetch(colortex11, ivec2(gl_FragCoord.xy), 0);
+    if (!(sum + far + dot(beams, vec3(1.0)) < 1e6)) { sum = far = 0.0; beams = vec3(0.0); }
+    vec4 old = sane(texelFetch(colortex11, ivec2(gl_FragCoord.xy), 0));
     far = sum > 0.0 ? max(far / sum, 3.0) : old.a > 0.0 ? old.g : reach * 0.5;
     // Follow the beam itself, not the wall behind it
     vec3 oldBeams = vec3(0.0), beam = dir * (old.a > 0.0 ? old.g : far), moved = cameraPosition - previousCameraPosition;
@@ -157,13 +159,13 @@ vec4 airShafts(vec3 dir, float dist) {
         // Reading the past a little off centre each time slowly smooths out what grain is left
         vec2 off = (fract(start.zw + float(frameCounter % 1024) * vec2(0.7548777, 0.5698403)) - 0.5) * 2.0 / vec2(textureSize(colortex11, 0));
         for (int i = dust > 0.0 ? 0 : 1; i < 2 && gathered == 0.0; i++) {
-            old = texture(colortex11, uv + (i == 0 ? off : vec2(0.0)));
-            oldBeams = texture(colortex12, uv + (i == 0 ? off : vec2(0.0))).rgb;
+            old = sane(texture(colortex11, uv + (i == 0 ? off : vec2(0.0))));
+            oldBeams = sane(texture(colortex12, uv + (i == 0 ? off : vec2(0.0)))).rgb;
             if (old.a > 0.0 && abs(old.b - wall) < 0.4 + 0.2 * wall) gathered = min(old.a, (body ? 11.0 : 47.0) / (1.0 + 60.0 * length(moved))); // while walking, beams slide past each other and would smear
         }
     }
-    outBeam.rgb = rest ? gathered > 0.0 ? oldBeams : texelFetch(colortex12, ivec2(gl_FragCoord.xy), 0).rgb : mix(oldBeams, beams, 1.0 / (gathered + 1.0));
-    if (rest) return gathered > 0.0 ? vec4(old.rg, min(dist, 96.0), gathered) : vec4(texelFetch(colortex11, ivec2(gl_FragCoord.xy), 0).rg, min(dist, 96.0), 1.0); // new in the picture: what was at this spot will do until the next frame
+    outBeam.rgb = rest ? gathered > 0.0 ? oldBeams : sane(texelFetch(colortex12, ivec2(gl_FragCoord.xy), 0)).rgb : mix(oldBeams, beams, 1.0 / (gathered + 1.0));
+    if (rest) return gathered > 0.0 ? vec4(old.rg, min(dist, 96.0), gathered) : vec4(sane(texelFetch(colortex11, ivec2(gl_FragCoord.xy), 0)).rg, min(dist, 96.0), 1.0); // new in the picture: what was at this spot will do until the next frame
     return vec4(mix(old.rg, vec2(sum, far), 1.0 / (gathered + 1.0)), min(dist, 96.0), gathered + 1.0);
 }
 
@@ -215,13 +217,16 @@ void main() {
 #endif
     if (!traced) {
         vec3 r = mirrorDir(v, n, a);
-        Hit h = look(o, r, 1e9, depth < 0.56, true);
-        vec3 glass = tint; // the rays for its light set it again
-        float first = length(h.pos - o) + 0.01;
-        for (int k = 1; k < 8 && h.hit && h.texel.x >= 0 && (texelFetch(faceTex, ivec3(floor(h.pos - h.normal * 0.01)), 0).r & SHINY) == SHINY; k++) { // a mirror in a mirror
-            r = reflect(r, h.normal);
-            h = look(h.pos + h.normal * 0.005, r, 1e9, false, true);
+        Hit h;
+        vec3 glass = vec3(1.0), from = o; // the rays for its light set tint again
+        float first = 0.0;
+        for (int k = 0; k < 8; k++) {
+            h = look(from, r, 1e9, k == 0 && depth < 0.56, true);
             glass *= tint;
+            if (k == 0) first = length(h.pos - o) + 0.01;
+            if (k == 7 || !h.hit || h.texel.x < 0 || (texelFetch(faceTex, ivec3(floor(h.pos - h.normal * 0.01)), 0).r & SHINY) != SHINY) break;
+            r = reflect(r, h.normal); // a mirror in a mirror
+            from = h.pos + h.normal * 0.005;
         }
         outRefl = h.hit ? vec4(shadeHit(h, skyVis, r), first) : beyond(r, pos, skyVis, a, fromBelow);
         outRefl.rgb *= glass;

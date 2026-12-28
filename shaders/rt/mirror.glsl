@@ -66,6 +66,7 @@ vec3 relativeEyePosition = frame.relativeEyePosition_.xyz;
 // The sky is left to composite.fsh. dlss-bridge/rtcore/build.py makes rt/mirror.glsl of it, the mod compiles that
 #define RT_RENDER_SCALE 33 // [25 33 50 100]
 #define TAA
+#define UPSCALE_WITH 1 // [0 1] 0 = FSR, 1 = DLSS. Read by the FulRT DLSS mod from 1.1.4 on, without it the pack always takes the first
 #define UPSCALER 2 // [0 1 2] only without the DLSS mod. 0 plain TAA, 1 and 2 work like FSR 3: 1 at full resolution, 2 finishes a quarter of the pixels each frame
 #define RT_SPP 1 // [1 2 4 8]
 #define RT_BOUNCES 2 // [1 2 3 4]
@@ -435,6 +436,8 @@ layout(std430, binding = 3) readonly buffer Nodes { uint nodes[]; };
 #else
 #define DYE(c) tint *= c
 #endif
+vec3 lampAt = vec3(0.0); // where lampDark looks for bodies
+#define ROUNDS(n) (n + min(frameCounter, 0))
 vec3 tint = vec3(1.0); // what coloured glass left of the light, set by every trace()
 // Light behind that glass. A lamp has little blue to let through, so part of its other light counts too: blue glass has to shine blue
 vec3 dyed(vec3 light) {
@@ -567,6 +570,11 @@ Hit ask(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities, uint flag
 }
 Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) { return ask(o, d, tMax, stopCell, skipEntities, 0u); }
 bool obstructed(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) { return ask(o, d, tMax, stopCell, skipEntities, gl_RayFlagsTerminateOnFirstHitEXT).hit; }
+bool bodyBefore(vec3 o, vec3 d, float len) { // solid parts of bodies only
+    rayQueryInitializeEXT(q, world, gl_RayFlagsCullBackFacingTrianglesEXT | gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 2u, o, 1e-4, d, len);
+    while (rayQueryProceedEXT(q)) {}
+    return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
 
 #else
 // Atlas texel under a point on a full block face
@@ -578,8 +586,12 @@ ivec2 cubeTexel(ivec3 cell, vec3 p, int axis) {
     return ivec2(tile & 8191u, (tile >> 13) & 8191u) * 2 - px / 2 + ivec2(st * float(px));
 }
 
+// For rays to a lamp, back to these after each: up to where bodies count, whether the ray goes on through them and only tells, whether they can hide the lamp from inside its block
+float bodiesUntil = 1e9;
+bool passBodies = false, metBody = false, bodiesHide = false;
+
 // Closest triangle of one voxel's list
-bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, inout Hit h) {
+bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, bool onlyEntities, inout Hit h) {
     bool found = false;
     uint node = texelFetch(headTex, cell, 0).r;
     for (int i = 0; i < 1024 && node != 0u; i++) {
@@ -587,7 +599,7 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
         node = nodes[(node - 1u) * 2u + 1u];
         uint word = tris[t + 9];
         bool entity = (word >> 31) != 0u;
-        if (entity && skipEntities) continue;
+        if (entity ? skipEntities : onlyEntities) continue;
         vec2 h0 = unpackHalf2x16(tris[t + 3]), h1 = unpackHalf2x16(tris[t + 4]), h2 = unpackHalf2x16(tris[t + 5]);
         vec3 e1 = vec3(h0, h1.x), e2 = vec3(h1.y, h2);
         vec3 pv = cross(d, e2);
@@ -600,7 +612,7 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
         float b2 = dot(d, qv) / det;
         if (b2 < -1e-4 || b1 + b2 > 1.0001) continue;
         float dist = dot(e2, qv) / det;
-        if (dist < 1e-4 || dist > tMax) continue;
+        if (dist < 1e-4 || dist > tMax || (entity && dist > bodiesUntil)) continue;
         if (!entity && (word & GLASS) == GLASS) { // a pane: in through one side, out through the other
             DYE(sqrt(voxelColor(word)));
             continue;
@@ -609,6 +621,10 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
         if (entity) {
             uint pixel = skinPixel(t, vec2(b1, b2));
             if (pixel == 0u) continue;
+            if (passBodies && !onlyEntities) {
+                metBody = true;
+                continue;
+            }
             word = skinned(word, pixel);
         } else {
             vec2 uv = unpackUnorm2x16(tris[t + 6]) * (1.0 - b1 - b2) + unpackUnorm2x16(tris[t + 7]) * b1 + unpackUnorm2x16(tris[t + 8]) * b2;
@@ -631,7 +647,7 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
     tint = vec3(1.0);
     uint glass = 0u;
     ivec3 cell = ivec3(floor(o));
-    if (cell == stopCell || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VOL))) return h;
+    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VOL))) return h;
     ivec3 stepDir = ivec3(d.x < 0.0 ? -1 : 1, d.y < 0.0 ? -1 : 1, d.z < 0.0 ? -1 : 1);
     vec3 inv = vec3(stepDir) / max(abs(d), vec3(1e-6));
     ivec3 ahead = max(stepDir, ivec3(0));
@@ -646,10 +662,12 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
         room = mask == 0u ? ivec3(2, 1, 2) : ivec3(0);
     }
     for (int i = 0; i < 384; i++) {
+        bool last = cell == stopCell;
+        if (last && (!bodiesHide || (faces & 0x3f3fu) != 0u)) return h;
         vec3 side = (vec3(((cell >> room) + ahead) << room) - o) * inv;
         float t = min(side.x, min(side.y, side.z));
-        if ((faces & HAS_TRIS) != 0u && hitTriangles(cell, o, d, min(t + 0.001, tMax), skipEntities, h)) return h;
-        if (t > tMax) return h;
+        if ((faces & HAS_TRIS) != 0u && hitTriangles(cell, o, last ? normalize(lampAt) : d, last ? length(lampAt) : min(t + 0.001, tMax), skipEntities, last, h)) return h;
+        if (last || t > tMax) return h;
         int axis = side.x < side.y && side.x < side.z ? 0 : side.y < side.z ? 1 : 2;
         if (room.x != 0) {
             ivec3 low = (cell >> room) << room, high = low + (ivec3(1) << room) - 1, next = clamp(ivec3(floor(o + d * t)), low, high);
@@ -658,7 +676,7 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
             cell = next;
         }
         cell[axis] += stepDir[axis];
-        if (cell == stopCell || cell[axis] < 0 || cell[axis] >= VOL[axis]) return h;
+        if (cell[axis] < 0 || cell[axis] >= VOL[axis]) return h;
         if (small != cell >> ivec3(2, 1, 2)) {
             small = cell >> ivec3(2, 1, 2);
             if (brick != cell >> 3) {
@@ -676,6 +694,7 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
             continue;
         }
         faces = texelFetch(faceTex, cell, 0).r;
+        if (cell == stopCell) continue; // a lamp is not in its own way
         if ((faces & TINTED) != 0u) { // blocks of one colour in a row dye only once, like one thick piece
             uint word = texelFetch(voxelTex, cell, 0).r;
             if (word != glass) { DYE(voxelColor(word)); }
@@ -715,6 +734,12 @@ vec3 cosineDir(vec3 n) { return normalize(n * 1.001 + randomSphere()); }
 
 // Something in the way of a light that a body carries: that body is all around it, so bodies only count from one block away
 bool blockedToBody(vec3 o, vec3 d, float len) {
+#ifndef RT_CORES
+    bodiesUntil = len - 1.0;
+    bool dark = trace(o, d, len, ivec3(-1), false).hit;
+    bodiesUntil = 1e9;
+    return dark;
+#else
     float far = max(len - 1.0, 0.0);
     vec3 dye = vec3(1.0);
     if (far > 0.0) {
@@ -724,6 +749,7 @@ bool blockedToBody(vec3 o, vec3 d, float len) {
     bool hit = obstructed(o + d * far, d, len - far, ivec3(-1), true);
     tint *= dye;
     return hit;
+#endif
 }
 
 vec3 lightPlace(ivec3 cell, uint word) {
@@ -783,7 +809,7 @@ int gridBase(vec3 p) {
 // To somewhere in the flame of a lamp
 vec3 towardsLamp(ivec3 chosen, uint picked, uint word, vec3 p, vec3 n) {
     bool burning = word >= BURNING;
-    vec3 d = lightPlace(chosen, word) + (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2) - p; // the size of a flame: a bigger light has softer shadows
+    vec3 off = (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2), d = lightPlace(chosen, word) + off - p; // the size of a flame: a bigger light has softer shadows
     if (isLantern(picked)) d.y -= 0.25;
     float lift = lightLift(picked, chosen, p, n);
     if (((word >> 28) & 1u) != 0u) { // its top is only drawn when no block is on it
@@ -791,10 +817,21 @@ vec3 towardsLamp(ivec3 chosen, uint picked, uint word, vec3 p, vec3 n) {
         if (isLavaLight(picked)) d.xz += (vec2(lampAim(chosen) & 255u, (lampAim(chosen) >> 8) & 255u) - 128.0) / 16.0 * min(lift * 2.0, 1.0); // see shadowcomp.csh
     }
     if ((picked >> 28) != 0u && !burning) d += flameSway(flamePhase(chosen + ivec3(floor(cameraPosition)))); // and the shadows move with it
+    lampAt = d - off * 0.7;
     return d;
 }
 
-#ifndef RT_CORES
+// Lava and open fire are bigger than a body, and what shines with 6 may be part of one
+bool canHide(uint l) { return !isLavaLight(l) && !((l >> 28) != 0u && !isLantern(l) && lightLevel(l) > 14.5) && lightLevel(l) != 6.0; } // shortcut: soul fire is listed like a soul torch and gets hidden too, give it a mark of its own if that shows
+#ifdef RT_CORES
+bool lampDark(vec3 p, vec3 way, float len, ivec3 cell, uint l) { return obstructed(p, way, len, cell, false) || (canHide(l) && (bodyBefore(p, way, max(len - 0.9, 0.01)) || bodyBefore(p, normalize(lampAt), length(lampAt)))); }
+#else
+bool lampDark(vec3 p, vec3 way, float len, ivec3 cell, uint l) {
+    bodiesHide = canHide(l);
+    bool dark = trace(p, way, len, cell, false).hit;
+    bodiesHide = false;
+    return dark;
+}
 bool splitBodies = false, bodyInWay = false; // sampleLights: leave bodies out and only tell that one is there, see bodyShade
 // Light of the lamps around that only a body keeps away. Always the same few lamps, so it hardly has noise
 vec3 bodyShade(vec3 p, vec3 n) {
@@ -817,8 +854,11 @@ vec3 bodyShade(vec3 p, vec3 n) {
         if (word >= BURNING) continue;
         vec3 d = towardsLamp(cells[k], picked[k], word, p, n);
         float len = length(d);
-        Hit h = trace(p, d / len, len, cells[k], false);
-        if (h.hit && h.texel.x < 0 && !trace(p, d / len, len, cells[k], true).hit) sum += dyed(lampColor(word)) * most[k];
+        passBodies = true;
+        metBody = false;
+        bool dark = lampDark(p, d / len, len, cells[k], picked[k]);
+        passBodies = false;
+        if (metBody && !dark) sum += dyed(lampColor(word)) * most[k];
     }
     return sum * float(grid[base] >> 8) / 256.0;
 }
@@ -851,13 +891,17 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
     vec3 d = towardsLamp(chosen, picked, word, p, n);
     float len = length(d);
 #ifndef RT_CORES
-    if (splitBodies && !burning) {
-        Hit h = trace(p, d / len, len, chosen, false);
-        if (h.hit && (h.texel.x >= 0 || trace(p, d / len, len, chosen, true).hit)) return vec3(0.0);
-        bodyInWay = bodyInWay || h.hit;
-    } else
+    bodiesUntil = burning ? len - 1.0 : 1e9;
+    passBodies = splitBodies && !burning;
+    metBody = false;
+    bool dark = lampDark(p, d / len, len, burning ? ivec3(-1) : chosen, picked);
+    bodiesUntil = 1e9;
+    passBodies = false;
+    if (dark) return vec3(0.0);
+    bodyInWay = bodyInWay || metBody;
+#else
+    if (burning ? blockedToBody(p, d / len, len) : lampDark(p, d / len, len, chosen, picked)) return vec3(0.0);
 #endif
-    if (burning ? blockedToBody(p, d / len, len) : obstructed(p, d / len, len, chosen, false)) return vec3(0.0);
     return dyed(lampColor(word)) * sum * float(count) / float(tries) * float(grid[base] >> 8) / 256.0;
 }
 
@@ -1014,7 +1058,7 @@ vec3 previousCloud(vec3 dir) {
 
 // The sky turns around this line, see sunPathRotation
 const vec3 SKY_AXIS = vec3(0.0, -0.5, 0.8660254);
-const float MOON_SIZE = 0.052; // radius, five times as big as the real one but smaller than the game's square
+const float MOON_SIZE = 0.064; // radius, six times as big as the real one but smaller than the game's square
 // The moon is a photograph: NASA's Scientific Visualization Studio, CGI Moon Kit, made of pictures from the Lunar Reconnaissance Orbiter.
 // textures/moon.png holds the side that faces the earth four times, each half as big as the one before
 #ifdef RT_CORES
@@ -1036,10 +1080,16 @@ vec3 moonPicture(vec2 p) {
 #endif
 // p from -1 to 1 across the disc, a = 0 full, half a turn = new. rgb light, a = how much it hides
 vec4 moonDisc(vec2 p, float a) {
-    float r = length(p);
-    if (r > 1.0) return vec4(0.0);
-    float z = sqrt(1.0 - r * r), sun = dot(vec3(p, z), vec3(-sin(a), 0.0, cos(a))), lit = sun > 0.0 ? 2.0 * sun / (sun + z + 1e-3) : 0.0; // dust throws light straight back: a full moon is as bright at its edge as in the middle
-    return vec4(moonPicture(p) * (1.45 * min(lit, 1.3) * smoothstep(0.0, 0.10, sun) + 0.008), 1.0) * smoothstep(1.0, 0.98, r);
+    float r = length(p), soft = max(1.6 / (gbufferProjection[1][1] * viewHeight * 0.5 * MOON_SIZE), 0.03); // the picture is not smoothed after this
+    if (r > 1.0 + soft) return vec4(0.0);
+    float z = sqrt(max(1.0 - r * r, 0.0)), sun = dot(vec3(p, z), vec3(-sin(a), 0.0, cos(a))), lit = 2.0 * max(sun, 0.0) / (max(sun, 0.0) + z + 0.02); // dust throws light straight back: a full moon is as bright at its edge as in the middle
+    vec3 c = moonPicture(p / max(r, 1.0));
+    float grey = lum(c);
+    c = mix(vec3(grey), c, 0.4) / max(grey, 1e-3) * 2.3 * pow(grey, 1.75) * vec3(0.84, 0.98, 1.28); // what the camera does to bright things would leave it flat and yellow
+    c *= mix(0.62, 1.0, smoothstep(0.0, 0.75, z)); // a ball, not a coin
+    float dusk = smoothstep(-0.02, 0.55, sun + 0.55 * max(cos(a), 0.0) * step(0.99, cos(a)));
+    float cover = smoothstep(1.0 + soft, 1.0 - soft, r);
+    return vec4(c * (1.6 * min(lit, 1.3) * dusk + 0.004) * cover * cover, cover * (0.5 + 0.5 * smoothstep(0.0, 0.5, dusk * lit))); // squared: this bright, half a pixel of it would look like a whole one
 }
 
 vec4 moonView(vec3 d) {
@@ -1105,9 +1155,9 @@ vec3 skyView(vec3 d, float sunDisc) {
     float high = smoothstep(0.0, 0.35, sun.y);
     vec3 tint = mix(vec3(1.4, 0.42, 0.08), vec3(1.0, 0.88, 0.70), high);
     c += tint * (mix(0.10, 0.06, high) * pow(s, 8.0) + mix(0.80, 0.30, high) * pow(s, 90.0) + 3.0 * pow(s, 1200.0)) * up;
-    float m = max(-dot(d, sun), 0.0);
+    float m = max(dot(d, normalize(cross(SKY_AXIS, -sun) * (-0.5 * MOON_SIZE * sin(float(moonPhase) * 0.7853982)) - sun)), 0.0); // from the middle of the part that shines
     float night = smoothstep(0.02, -0.12, sun.y) * smoothstep(-0.02, 0.02, d.y) * (1.0 - skyRain);
-    if (night > 0.0) c += (vec3(0.30, 0.42, 0.85) * (0.07 * pow(m, 60.0) + 0.16 * pow(m, 700.0)) * mix(0.1, 1.0, moonFull()) + (sunDisc < 20.0 ? moonView(d).rgb : vec3(0.0))) * night; // the sky itself gets its moon in final.fsh
+    if (night > 0.0) c += (vec3(0.44, 0.56, 0.88) * (0.09 * pow(m, 45.0) + 0.20 * pow(m, 260.0) + 0.34 * pow(m, 1100.0)) * mix(0.1, 1.0, moonFull()) + (sunDisc < 20.0 ? moonView(d).rgb : vec3(0.0))) * night; // the sky itself gets its moon in final.fsh
     vec4 veil = cirrus(d);
     c = mix(c, max(veil.rgb, c * 1.15), veil.a) + tint * smoothstep(0.99945, 0.99965, s) * sunDisc * up;
     return c;
@@ -1301,48 +1351,48 @@ vec3 sunTint(uint word, vec3 albedo) {
     return min(max(mix(vec3(lum(albedo)), albedo, 1.35 + 0.35 * colour), 0.0) / max(albedo, vec3(0.004)), vec3(1.8 + 0.8 * colour)) * (1.0 + 2.4 * colour) * mix(1.0, clamp(0.30 / max(most, 0.01), 1.0, 2.4), colour); // green and blue concrete are dark and would hardly show
 }
 
-// Light that comes to a surface over one more bounce or several, through = what of it will reach the eye
-vec3 laterBounces(vec3 o, vec3 n, float skyVis, vec3 seen) {
-    vec3 total = vec3(0.0), through = vec3(1.0);
-    for (int b = 1; b < RT_BOUNCES; b++) {
+// Light at a point that a ray found: rgb from everywhere else, a = share of the sun. seen = what of it will reach the eye
+vec4 lightOn(Hit h, float skyVis, vec3 seen) {
+    vec3 radiance = lightRadiance(), through = vec3(1.0);
+    int first = h.texel.x >= 0 ? recall(h.pos, h.normal, skyVis > 0.5) : -1; // mobs move on
+    if (first >= 0 && memory[first].count >= TRUSTED && rand() > 0.2) return vec4(unpackHalf2x16(memory[first].rg), unpackHalf2x16(memory[first].bs));
+    vec4 light = vec4(0.0);
+    int bounces = ROUNDS(RT_BOUNCES);
+    for (int b = 0; b < bounces; b++) {
+        vec3 dye = b == 0 ? vec3(1.0) : sunTint(h.data, hitAlbedo(h));
+        if (skyVis > 0.0 && radiance.x > 0.0) {
+            vec3 sun = sampleSun(h.pos, h.normal), share = sun / max(radiance, vec3(1e-6));
+            if (b == 0) light.a = min(share.r, min(share.g, share.b));
+            light.rgb += through * (sun - radiance * (b == 0 ? light.a : 0.0)) * skyVis * BOUNCE_LIGHT * dye; // of the first only what coloured glass added
+        }
+        light.rgb += through * sampleLights(h.pos, h.normal, 12u);
+        if (b + 1 >= bounces) break;
         // the darker the light has become, the fewer rays follow it, and those count for more
         vec3 left = seen * through;
         float go = clamp(max(left.r, max(left.g, left.b)), 0.12, 0.6);
         if (rand() > go) break;
-        through /= go;
-        vec3 dir = cosineDir(n);
-        Hit h = trace(o, dir, 64.0, ivec3(-1), false);
-        through *= tint;
-        if (!h.hit) return total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis;
-        if (isLava(h.data)) return total + through * emittedLight(h.data) * (1.0 - 0.75 * lavaShare(h.pos));
+        vec3 dir = cosineDir(h.normal);
+        h = trace(h.pos, dir, 64.0, ivec3(-1), false);
+        through *= tint / go;
+        if (!h.hit) {
+            light.rgb += through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis;
+            break;
+        }
+        if (isLava(h.data)) {
+            light.rgb += through * emittedLight(h.data) * (1.0 - 0.75 * lavaShare(h.pos));
+            break;
+        }
         vec3 albedo = hitAlbedo(h);
         through *= albedo;
-        o = h.pos;
-        n = h.normal;
-        int slot = h.texel.x >= 0 ? recall(o, n, skyVis > 0.5) : -1;
+        int slot = h.texel.x >= 0 ? recall(h.pos, h.normal, skyVis > 0.5) : -1;
         if (slot >= 0 && memory[slot].count >= TRUSTED) { // what is remembered came over all bounces before it, so light goes on for ever
-            vec4 light = vec4(unpackHalf2x16(memory[slot].rg), unpackHalf2x16(memory[slot].bs));
-            vec3 dye = sunTint(h.data, albedo);
-            return total + through * (lightRadiance() * light.a * skyVis * BOUNCE_LIGHT * dye + light.rgb * mix(vec3(1.0), dye, 0.4));
+            vec4 known = vec4(unpackHalf2x16(memory[slot].rg), unpackHalf2x16(memory[slot].bs));
+            dye = sunTint(h.data, albedo);
+            light.rgb += through * (radiance * known.a * skyVis * BOUNCE_LIGHT * dye + known.rgb * mix(vec3(1.0), dye, 0.4));
+            break;
         }
-        total += through * ((skyVis > 0.0 ? sampleSun(o, n) * skyVis * BOUNCE_LIGHT * sunTint(h.data, albedo) : vec3(0.0)) + sampleLights(o, n, 12u));
     }
-    return total;
-}
-
-// Light at a point that a ray found: rgb from everywhere else, a = share of the sun
-vec4 lightOn(Hit h, float skyVis, vec3 through) {
-    vec3 radiance = lightRadiance();
-    int slot = h.texel.x >= 0 ? recall(h.pos, h.normal, skyVis > 0.5) : -1; // mobs move on
-    if (slot >= 0 && memory[slot].count >= TRUSTED && rand() > 0.2) return vec4(unpackHalf2x16(memory[slot].rg), unpackHalf2x16(memory[slot].bs));
-    vec4 light = vec4(0.0);
-    if (skyVis > 0.0 && radiance.x > 0.0) {
-        vec3 sun = sampleSun(h.pos, h.normal), share = sun / max(radiance, vec3(1e-6));
-        light.a = min(share.r, min(share.g, share.b));
-        light.rgb = (sun - radiance * light.a) * skyVis * BOUNCE_LIGHT; // what coloured glass added
-    }
-    light.rgb += sampleLights(h.pos, h.normal, 12u) + laterBounces(h.pos, h.normal, skyVis, through);
-    if (slot >= 0 && !any(isnan(light))) remember(slot, light);
+    if (first >= 0 && !any(isnan(light))) remember(first, light);
     return light;
 }
 
@@ -1425,16 +1475,17 @@ vec3 mirrorDir(vec3 v, vec3 n, float a) {
 }
 // A ray that water, glass or a mirror sends out: in first person it does not see the own body, just like the player. mirrored = the way back from a mirror
 Hit look(vec3 o, vec3 d, float tMax, bool skipEntities, bool mirrored) {
-    Hit h = trace(o, d, tMax, ivec3(-1), skipEntities);
-    if (dot(relativeEyePosition, relativeEyePosition) > 0.25) return h;
+    Hit h;
+    vec3 dye = vec3(1.0), on = o;
+    bool own = dot(relativeEyePosition, relativeEyePosition) <= 0.25;
 #ifdef SELF_REFLECTION
-    if (mirrored) return h;
+    own = own && !mirrored;
 #endif
-    vec3 dye = tint;
-    for (int i = 0; i < 9 && h.hit && h.texel.x < 0 && (h.data >> 28) == 9u; i++) { // through the body, whatever is behind it still counts
-        vec3 on = h.pos - h.normal * 0.002 + d * 0.003;
-        h = trace(on, d, tMax - length(on - o), ivec3(-1), i == 8);
+    for (int i = 0; i < 10; i++) { // through the body, whatever is behind it still counts
+        h = trace(on, d, tMax - length(on - o), ivec3(-1), skipEntities || i == 9);
         dye *= tint;
+        if (!own || !h.hit || h.texel.x >= 0 || (h.data >> 28) != 9u) break;
+        on = h.pos - h.normal * 0.002 + d * 0.003;
     }
     tint = dye;
     return h;

@@ -45,9 +45,9 @@ vec4 starView(vec3 d) {
     float sun = sunDir().y, dark = smoothstep(-0.03, -0.22, sun) * smoothstep(0.0, 0.22, d.y);
     if (!hasSkylight || sun > 0.02 || d.y < -0.02 || skyRain > 0.99) return vec4(0.0);
     vec4 moon = moonView(d);
-    float up = smoothstep(0.02, -0.12, sun) * smoothstep(-0.02, 0.02, d.y), hides = smoothstep(0.01, 0.08, lum(moon.rgb)) * up * 0.95 * (1.0 - skyRain);
+    float up = smoothstep(0.02, -0.12, sun) * smoothstep(-0.02, 0.02, d.y), hides = max(moon.a * 2.0 - 1.0, 0.0) * up * 0.95 * (1.0 - skyRain);
     moon.rgb *= up;
-    if (moon.a > 0.99 || dark <= 0.0) return vec4(moon.rgb * (1.0 - skyRain), hides);
+    if (moon.a > 0.499 || dark <= 0.0) return vec4(moon.rgb * (1.0 - skyRain), hides);
     vec3 u = sunDir(), q = vec3(dot(d, u), dot(d, cross(SKY_AXIS, u)), dot(d, SKY_AXIS)); // turns with the sky
     // The Milky Way: a band of faint light, brighter towards its middle, with dark dust in it
     float lat = dot(q, vec3(0.40, 0.75, -0.53)), band = exp(-lat * lat * 26.0);
@@ -59,5 +59,5 @@ vec4 starView(vec3 d) {
         sum += mix(vec3(0.45, 0.62, 1.0), vec3(0.80, 0.80, 1.0), band) * band * 0.055 * mix(1.0, 0.45, moonFull());
     } else band = 0.0;
     sum += starField(q, band, mix(0.45, 0.10, d.y));
-    return vec4(((sum + meteor(d)) * dark * (1.0 - moon.a) + moon.rgb) * (1.0 - skyRain), hides);
+    return vec4(((sum + meteor(d)) * dark * (1.0 - moon.a * 2.0) + moon.rgb) * (1.0 - skyRain), hides);
 }

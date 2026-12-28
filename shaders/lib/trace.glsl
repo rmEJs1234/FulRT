@@ -17,6 +17,8 @@ layout(std430, binding = 3) readonly buffer Nodes { uint nodes[]; };
 #else
 #define DYE(c) tint *= c
 #endif
+vec3 lampAt = vec3(0.0); // where lampDark looks for bodies
+#define ROUNDS(n) (n + min(frameCounter, 0))
 vec3 tint = vec3(1.0); // what coloured glass left of the light, set by every trace()
 // Light behind that glass. A lamp has little blue to let through, so part of its other light counts too: blue glass has to shine blue
 vec3 dyed(vec3 light) {
@@ -49,8 +51,12 @@ ivec2 cubeTexel(ivec3 cell, vec3 p, int axis) {
     return ivec2(tile & 8191u, (tile >> 13) & 8191u) * 2 - px / 2 + ivec2(st * float(px));
 }
 
+// For rays to a lamp, back to these after each: up to where bodies count, whether the ray goes on through them and only tells, whether they can hide the lamp from inside its block
+float bodiesUntil = 1e9;
+bool passBodies = false, metBody = false, bodiesHide = false;
+
 // Closest triangle of one voxel's list
-bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, inout Hit h) {
+bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, bool onlyEntities, inout Hit h) {
     bool found = false;
     uint node = texelFetch(headTex, cell, 0).r;
     for (int i = 0; i < 1024 && node != 0u; i++) {
@@ -58,7 +64,7 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
         node = nodes[(node - 1u) * 2u + 1u];
         uint word = tris[t + 9];
         bool entity = (word >> 31) != 0u;
-        if (entity && skipEntities) continue;
+        if (entity ? skipEntities : onlyEntities) continue;
         vec2 h0 = unpackHalf2x16(tris[t + 3]), h1 = unpackHalf2x16(tris[t + 4]), h2 = unpackHalf2x16(tris[t + 5]);
         vec3 e1 = vec3(h0, h1.x), e2 = vec3(h1.y, h2);
         vec3 pv = cross(d, e2);
@@ -71,7 +77,7 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
         float b2 = dot(d, qv) / det;
         if (b2 < -1e-4 || b1 + b2 > 1.0001) continue;
         float dist = dot(e2, qv) / det;
-        if (dist < 1e-4 || dist > tMax) continue;
+        if (dist < 1e-4 || dist > tMax || (entity && dist > bodiesUntil)) continue;
         if (!entity && (word & GLASS) == GLASS) { // a pane: in through one side, out through the other
             DYE(sqrt(voxelColor(word)));
             continue;
@@ -80,6 +86,10 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, ino
         if (entity) {
             uint pixel = skinPixel(t, vec2(b1, b2));
             if (pixel == 0u) continue;
+            if (passBodies && !onlyEntities) {
+                metBody = true;
+                continue;
+            }
             word = skinned(word, pixel);
         } else {
             vec2 uv = unpackUnorm2x16(tris[t + 6]) * (1.0 - b1 - b2) + unpackUnorm2x16(tris[t + 7]) * b1 + unpackUnorm2x16(tris[t + 8]) * b2;
@@ -102,7 +112,7 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
     tint = vec3(1.0);
     uint glass = 0u;
     ivec3 cell = ivec3(floor(o));
-    if (cell == stopCell || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VOL))) return h;
+    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VOL))) return h;
     ivec3 stepDir = ivec3(d.x < 0.0 ? -1 : 1, d.y < 0.0 ? -1 : 1, d.z < 0.0 ? -1 : 1);
     vec3 inv = vec3(stepDir) / max(abs(d), vec3(1e-6));
     ivec3 ahead = max(stepDir, ivec3(0));
@@ -117,10 +127,12 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
         room = mask == 0u ? ivec3(2, 1, 2) : ivec3(0);
     }
     for (int i = 0; i < 384; i++) {
+        bool last = cell == stopCell;
+        if (last && (!bodiesHide || (faces & 0x3f3fu) != 0u)) return h;
         vec3 side = (vec3(((cell >> room) + ahead) << room) - o) * inv;
         float t = min(side.x, min(side.y, side.z));
-        if ((faces & HAS_TRIS) != 0u && hitTriangles(cell, o, d, min(t + 0.001, tMax), skipEntities, h)) return h;
-        if (t > tMax) return h;
+        if ((faces & HAS_TRIS) != 0u && hitTriangles(cell, o, last ? normalize(lampAt) : d, last ? length(lampAt) : min(t + 0.001, tMax), skipEntities, last, h)) return h;
+        if (last || t > tMax) return h;
         int axis = side.x < side.y && side.x < side.z ? 0 : side.y < side.z ? 1 : 2;
         if (room.x != 0) {
             ivec3 low = (cell >> room) << room, high = low + (ivec3(1) << room) - 1, next = clamp(ivec3(floor(o + d * t)), low, high);
@@ -129,7 +141,7 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
             cell = next;
         }
         cell[axis] += stepDir[axis];
-        if (cell == stopCell || cell[axis] < 0 || cell[axis] >= VOL[axis]) return h;
+        if (cell[axis] < 0 || cell[axis] >= VOL[axis]) return h;
         if (small != cell >> ivec3(2, 1, 2)) {
             small = cell >> ivec3(2, 1, 2);
             if (brick != cell >> 3) {
@@ -147,6 +159,7 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
             continue;
         }
         faces = texelFetch(faceTex, cell, 0).r;
+        if (cell == stopCell) continue; // a lamp is not in its own way
         if ((faces & TINTED) != 0u) { // blocks of one colour in a row dye only once, like one thick piece
             uint word = texelFetch(voxelTex, cell, 0).r;
             if (word != glass) { DYE(voxelColor(word)); }
@@ -186,6 +199,12 @@ vec3 cosineDir(vec3 n) { return normalize(n * 1.001 + randomSphere()); }
 
 // Something in the way of a light that a body carries: that body is all around it, so bodies only count from one block away
 bool blockedToBody(vec3 o, vec3 d, float len) {
+#ifndef RT_CORES
+    bodiesUntil = len - 1.0;
+    bool dark = trace(o, d, len, ivec3(-1), false).hit;
+    bodiesUntil = 1e9;
+    return dark;
+#else
     float far = max(len - 1.0, 0.0);
     vec3 dye = vec3(1.0);
     if (far > 0.0) {
@@ -195,6 +214,7 @@ bool blockedToBody(vec3 o, vec3 d, float len) {
     bool hit = obstructed(o + d * far, d, len - far, ivec3(-1), true);
     tint *= dye;
     return hit;
+#endif
 }
 
 vec3 lightPlace(ivec3 cell, uint word) {
@@ -254,7 +274,7 @@ int gridBase(vec3 p) {
 // To somewhere in the flame of a lamp
 vec3 towardsLamp(ivec3 chosen, uint picked, uint word, vec3 p, vec3 n) {
     bool burning = word >= BURNING;
-    vec3 d = lightPlace(chosen, word) + (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2) - p; // the size of a flame: a bigger light has softer shadows
+    vec3 off = (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2), d = lightPlace(chosen, word) + off - p; // the size of a flame: a bigger light has softer shadows
     if (isLantern(picked)) d.y -= 0.25;
     float lift = lightLift(picked, chosen, p, n);
     if (((word >> 28) & 1u) != 0u) { // its top is only drawn when no block is on it
@@ -262,10 +282,21 @@ vec3 towardsLamp(ivec3 chosen, uint picked, uint word, vec3 p, vec3 n) {
         if (isLavaLight(picked)) d.xz += (vec2(lampAim(chosen) & 255u, (lampAim(chosen) >> 8) & 255u) - 128.0) / 16.0 * min(lift * 2.0, 1.0); // see shadowcomp.csh
     }
     if ((picked >> 28) != 0u && !burning) d += flameSway(flamePhase(chosen + ivec3(floor(cameraPosition)))); // and the shadows move with it
+    lampAt = d - off * 0.7;
     return d;
 }
 
-#ifndef RT_CORES
+// Lava and open fire are bigger than a body, and what shines with 6 may be part of one
+bool canHide(uint l) { return !isLavaLight(l) && !((l >> 28) != 0u && !isLantern(l) && lightLevel(l) > 14.5) && lightLevel(l) != 6.0; } // shortcut: soul fire is listed like a soul torch and gets hidden too, give it a mark of its own if that shows
+#ifdef RT_CORES
+bool lampDark(vec3 p, vec3 way, float len, ivec3 cell, uint l) { return obstructed(p, way, len, cell, false) || (canHide(l) && (bodyBefore(p, way, max(len - 0.9, 0.01)) || bodyBefore(p, normalize(lampAt), length(lampAt)))); }
+#else
+bool lampDark(vec3 p, vec3 way, float len, ivec3 cell, uint l) {
+    bodiesHide = canHide(l);
+    bool dark = trace(p, way, len, cell, false).hit;
+    bodiesHide = false;
+    return dark;
+}
 bool splitBodies = false, bodyInWay = false; // sampleLights: leave bodies out and only tell that one is there, see bodyShade
 // Light of the lamps around that only a body keeps away. Always the same few lamps, so it hardly has noise
 vec3 bodyShade(vec3 p, vec3 n) {
@@ -288,8 +319,11 @@ vec3 bodyShade(vec3 p, vec3 n) {
         if (word >= BURNING) continue;
         vec3 d = towardsLamp(cells[k], picked[k], word, p, n);
         float len = length(d);
-        Hit h = trace(p, d / len, len, cells[k], false);
-        if (h.hit && h.texel.x < 0 && !trace(p, d / len, len, cells[k], true).hit) sum += dyed(lampColor(word)) * most[k];
+        passBodies = true;
+        metBody = false;
+        bool dark = lampDark(p, d / len, len, cells[k], picked[k]);
+        passBodies = false;
+        if (metBody && !dark) sum += dyed(lampColor(word)) * most[k];
     }
     return sum * float(grid[base] >> 8) / 256.0;
 }
@@ -322,13 +356,17 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
     vec3 d = towardsLamp(chosen, picked, word, p, n);
     float len = length(d);
 #ifndef RT_CORES
-    if (splitBodies && !burning) {
-        Hit h = trace(p, d / len, len, chosen, false);
-        if (h.hit && (h.texel.x >= 0 || trace(p, d / len, len, chosen, true).hit)) return vec3(0.0);
-        bodyInWay = bodyInWay || h.hit;
-    } else
+    bodiesUntil = burning ? len - 1.0 : 1e9;
+    passBodies = splitBodies && !burning;
+    metBody = false;
+    bool dark = lampDark(p, d / len, len, burning ? ivec3(-1) : chosen, picked);
+    bodiesUntil = 1e9;
+    passBodies = false;
+    if (dark) return vec3(0.0);
+    bodyInWay = bodyInWay || metBody;
+#else
+    if (burning ? blockedToBody(p, d / len, len) : lampDark(p, d / len, len, chosen, picked)) return vec3(0.0);
 #endif
-    if (burning ? blockedToBody(p, d / len, len) : obstructed(p, d / len, len, chosen, false)) return vec3(0.0);
     return dyed(lampColor(word)) * sum * float(count) / float(tries) * float(grid[base] >> 8) / 256.0;
 }
 
