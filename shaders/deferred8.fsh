@@ -439,15 +439,15 @@ void main() {
         } else {
             lamp = heartLight(uint(i - 1), pos, n, d);
             if (lum(lamp) < 0.0005) continue;
-            back = 0.08;
-            size = 0.12;
+            back = 0.015;
+            size = 0.05;
         }
 #ifdef VOXELRT_DLSS
         initRng(px); // DLSS smooths soft edges, without it they stay hard and need no smoothing
         d += randomSphere() * size;
 #endif
         float len = length(d);
-        bool dark = blockedToBody(from, d / len, len);
+        bool dark = blockedToBody(from, d / len, len, i == 0 ? 1.0 : EYES_OUT);
         light += (dark ? vec3(0.0) : dyed(lamp) * (1.0 - back)) + lamp * back;
     }
     float flash = flashNow(), skyLight = texelFetch(colortex1, px, 0).w;

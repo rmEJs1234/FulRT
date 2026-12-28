@@ -433,6 +433,7 @@ layout(std430, binding = 3) readonly buffer Nodes { uint nodes[]; };
 #else
 #define DYE(c) tint *= c
 #endif
+const float EYES_OUT = 0.05;
 vec3 lampAt = vec3(0.0); // where lampDark looks for bodies
 #define ROUNDS(n) (n + min(frameCounter, 0))
 vec3 tint = vec3(1.0); // what coloured glass left of the light, set by every trace()
@@ -729,15 +730,15 @@ vec3 randomSphere() {
 }
 vec3 cosineDir(vec3 n) { return normalize(n * 1.001 + randomSphere()); }
 
-// Something in the way of a light that a body carries: that body is all around it, so bodies only count from one block away
-bool blockedToBody(vec3 o, vec3 d, float len) {
+// Something in the way of a light that a body carries. own = how close to it bodies do not count: one that burns is all around its light, eyes lie on the outside
+bool blockedToBody(vec3 o, vec3 d, float len, float own) {
 #ifndef RT_CORES
-    bodiesUntil = len - 1.0;
+    bodiesUntil = len - own;
     bool dark = trace(o, d, len, ivec3(-1), false).hit;
     bodiesUntil = 1e9;
     return dark;
 #else
-    float far = max(len - 1.0, 0.0);
+    float far = max(len - own, 0.0);
     vec3 dye = vec3(1.0);
     if (far > 0.0) {
         if (obstructed(o, d, far, ivec3(-1), false)) return true;
@@ -806,7 +807,7 @@ int gridBase(vec3 p) {
 // To somewhere in the flame of a lamp
 vec3 towardsLamp(ivec3 chosen, uint picked, uint word, vec3 p, vec3 n) {
     bool burning = word >= BURNING;
-    vec3 off = (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2), d = lightPlace(chosen, word) + off - p; // the size of a flame: a bigger light has softer shadows
+    vec3 off = (vec3(rand(), rand(), rand()) - 0.5) * (!burning ? 0.2 : (word & AFLAME) != 0u ? 0.4 : 0.1), d = lightPlace(chosen, word) + off - p; // the size of a flame: a bigger light has softer shadows
     if (isLantern(picked)) d.y -= 0.25;
     float lift = lightLift(picked, chosen, p, n);
     if (((word >> 28) & 1u) != 0u) { // its top is only drawn when no block is on it
@@ -818,13 +819,13 @@ vec3 towardsLamp(ivec3 chosen, uint picked, uint word, vec3 p, vec3 n) {
     return d;
 }
 
-// Lava and open fire are bigger than a body, and what shines with 6 may be part of one
-bool canHide(uint l) { return !isLavaLight(l) && !((l >> 28) != 0u && !isLantern(l) && lightLevel(l) > 14.5) && lightLevel(l) != 6.0; } // shortcut: soul fire is listed like a soul torch and gets hidden too, give it a mark of its own if that shows
+// A pool of lava is bigger than a body, only a single block of it can be covered. The portal in the End is a body itself
+bool canHide(uint l, ivec3 cell, uint word) { return isLavaLight(l) ? (lampAim(cell) & 0xffffu) == 0x8080u : (word & 0xffffffu) != 0x9e99ffu; }
 #ifdef RT_CORES
-bool lampDark(vec3 p, vec3 way, float len, ivec3 cell, uint l) { return obstructed(p, way, len, cell, false) || (canHide(l) && (bodyBefore(p, way, max(len - 0.9, 0.01)) || bodyBefore(p, normalize(lampAt), length(lampAt)))); }
+bool lampDark(vec3 p, vec3 way, float len, ivec3 cell, uint l, uint word) { return obstructed(p, way, len, cell, false) || (canHide(l, cell, word) && (bodyBefore(p, way, max(len - 0.9, 0.01)) || bodyBefore(p, normalize(lampAt), length(lampAt)))); }
 #else
-bool lampDark(vec3 p, vec3 way, float len, ivec3 cell, uint l) {
-    bodiesHide = canHide(l);
+bool lampDark(vec3 p, vec3 way, float len, ivec3 cell, uint l, uint word) {
+    bodiesHide = canHide(l, cell, word);
     bool dark = trace(p, way, len, cell, false).hit;
     bodiesHide = false;
     return dark;
@@ -853,7 +854,7 @@ vec3 bodyShade(vec3 p, vec3 n) {
         float len = length(d);
         passBodies = true;
         metBody = false;
-        bool dark = lampDark(p, d / len, len, cells[k], picked[k]);
+        bool dark = lampDark(p, d / len, len, cells[k], picked[k], word);
         passBodies = false;
         if (metBody && !dark) sum += dyed(lampColor(word)) * most[k];
     }
@@ -888,16 +889,16 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
     vec3 d = towardsLamp(chosen, picked, word, p, n);
     float len = length(d);
 #ifndef RT_CORES
-    bodiesUntil = burning ? len - 1.0 : 1e9;
+    bodiesUntil = burning ? len - ((word & AFLAME) != 0u ? 1.0 : EYES_OUT) : 1e9;
     passBodies = splitBodies && !burning;
     metBody = false;
-    bool dark = lampDark(p, d / len, len, burning ? ivec3(-1) : chosen, picked);
+    bool dark = lampDark(p, d / len, len, burning ? ivec3(-1) : chosen, picked, word);
     bodiesUntil = 1e9;
     passBodies = false;
     if (dark) return vec3(0.0);
     bodyInWay = bodyInWay || metBody;
 #else
-    if (burning ? blockedToBody(p, d / len, len) : lampDark(p, d / len, len, chosen, picked)) return vec3(0.0);
+    if (burning ? blockedToBody(p, d / len, len, (word & AFLAME) != 0u ? 1.0 : EYES_OUT) : lampDark(p, d / len, len, chosen, picked, word)) return vec3(0.0);
 #endif
     return dyed(lampColor(word)) * sum * float(count) / float(tries) * float(grid[base] >> 8) / 256.0;
 }

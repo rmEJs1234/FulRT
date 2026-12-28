@@ -130,7 +130,7 @@ void glow(bool inSkin) {
     vec2 first = (vUv[0] - lo) / (hi - lo);
     vec3 corner = vRest[0] - across * first.x - down * first.y, way = normalize(normalize(cross(a, b)) - vec3(0.0, entityId == 55 ? 0.65 : 0.16, 0.0)); // a little down, or the beam would hardly touch the ground
     vec2 middle = (mid[0] + mid[1]) / sum.a;
-    vec3 at = toVoxel(corner + across * middle.x + down * middle.y);
+    vec3 at = toVoxel(corner + across * middle.x + down * middle.y + way * 0.08); // just in front of the face, or it would be in its way
     uvec3 place = uvec3(fract(at) * 31.0 + 0.5);
     addCarried(at, (place.x << 19) | (place.y << 14) | (place.z << 9) | eyeTone(sum.rgb), 14u, 0u); // both eyes are one light for what is around
     if (inVolume(ivec3(floor(at)))) {
