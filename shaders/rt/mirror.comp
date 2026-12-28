@@ -8,6 +8,7 @@
 #include "/lib/room.glsl"
 #include "/lib/light.glsl"
 #include "/lib/mirror.glsl"
+#include "/lib/portal.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, binding = 10) writeonly buffer Mirrored { uvec4 mirrored[]; }; // see lib/mirrored.glsl
 layout(push_constant) uniform Push { uint width, height, room, pad; };
@@ -19,7 +20,9 @@ const int LOOKS = 4;   // rays for the light of what they show. Nothing averages
 const vec2 SHINE[8] = vec2[8](vec2(0.0), vec2(1.0, 0.26), vec2(1.0, 0.34), vec2(1.0, 0.50), vec2(0.04, 0.36), vec2(0.06, 0.16), vec2(0.06, 0.16), vec2(1.0, 0.0));
 
 // focus = how the waves above bundle the sunlight
-vec3 shade(Hit h, float skyVis, vec3 through, float focus) {
+vec3 shade(Hit h, vec3 way, float skyVis, vec3 through, float focus) {
+    vec4 portal;
+    if (portalSeen(h.data, fromVoxel(h.pos), h.normal, way, portal)) return portal.rgb;
     vec3 albedo = hitAlbedo(h);
     float clear = skyVis * focus * cloudShadow(fromVoxel(h.pos));
     vec3 sun = vec3(0.0), rest = vec3(0.0), most = vec3(0.0), second = vec3(0.0);
@@ -63,7 +66,7 @@ void main() {
             vec3 dye = tint;
             float focus = mix(1.0, caustic(alongLight(fromVoxel(h.pos) + cameraPosition)), 0.68 * smoothstep(0.0, 2.5, way) * smoothstep(0.0, 0.1, lightDir().y));
             float deep = hasSkylight ? smoothstep(0.0, 0.2, g.w - (start.y - h.pos.y) / 15.0) : 1.0; // the game's skylight loses a level per block of water, what is on the screen is lit by that
-            vec3 c = shade(h, deep, vec3(1.0), focus) * dye;
+            vec3 c = shade(h, d, deep, vec3(1.0), focus) * dye;
             mirrored[slot + 2u] = floatBitsToUint(vec4(any(isnan(c)) ? vec3(0.0) : c, h.texel.x < 0 ? -way : way));
         }
     }
@@ -84,7 +87,7 @@ void main() {
             way = view.len + length(h.pos - start);
         }
         if (h.hit) {
-            vec3 dye = tint, c = shade(h, skyVis, vec3(1.0), 1.0) * dye;
+            vec3 dye = tint, c = shade(h, view.way, skyVis, vec3(1.0), 1.0) * dye;
             mirrored[slot + 2u] = floatBitsToUint(vec4(any(isnan(c)) ? vec3(0.0) : c, way));
         }
     }
@@ -113,11 +116,11 @@ void main() {
         } else {
             bool mirror = shiny == 7u, metal = !mirror && SHINE[shiny].x > 0.5, last = k == MIRRORS - 1 || (k >= 2 && !mirror);
             if (shiny == 0u) {
-                sum += through * shade(h, skyVis, through, 1.0);
+                sum += through * shade(h, r, skyVis, through, 1.0);
                 break;
             }
             vec3 f0 = metal ? hitAlbedo(h) : vec3(SHINE[shiny].x), f = f0 + (max(vec3(1.0 - SHINE[shiny].y), f0) - f0) * pow(1.0 - min(-dot(h.normal, r), 1.0), 5.0);
-            if (!mirror || last) sum += through * shade(h, skyVis, through, 1.0) * (metal ? last ? 0.6 : 0.22 : 1.0); // the last metal has nothing to mirror
+            if (!mirror || last) sum += through * shade(h, r, skyVis, through, 1.0) * (metal ? last ? 0.6 : 0.22 : 1.0); // the last metal has nothing to mirror
             if (last) break;
             through *= f;
             if (max(through.r, max(through.g, through.b)) < 0.03) break;

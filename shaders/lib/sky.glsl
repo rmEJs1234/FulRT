@@ -155,23 +155,29 @@ vec4 cirrus(vec3 d) {
 #endif
 }
 
-// The End: clouds of glowing gas all around, and a galaxy seen from the side
+// The End: curtains of light stand around the horizon, and all of it is drawn up into one point high above
 vec3 endSky(vec3 d) {
-    vec3 q = d * 2.1, w = vec3(noise3(q * 1.3 + 7.0), noise3(q * 1.3 + 31.0), noise3(q * 1.3 + 57.0)) - 0.5;
-    q += w * 1.7;
-    float gas = noise3(q) * 0.50 + noise3(q * 2.3 + 11.0) * 0.27 + noise3(q * 5.1 + 3.0) * 0.15 + noise3(q * 11.0 + 5.0) * 0.08;
-    float dust = noise3(q * 1.7 + 40.0) * 0.6 + noise3(q * 4.6 + 21.0) * 0.4, hue = noise3(d * 1.6 + 70.0);
-    vec3 glow = mix(mix(vec3(0.20, 0.06, 0.52), vec3(0.62, 0.10, 0.48), smoothstep(0.40, 0.70, hue)), vec3(0.05, 0.30, 0.42), smoothstep(0.42, 0.22, hue));
-    vec3 c = skyRadiance(d) * 0.55 + glow * pow(smoothstep(0.42, 0.82, gas), 1.6) * (1.0 - 0.75 * smoothstep(0.45, 0.70, dust)) * 0.75;
-    float ahead = dot(d, GALAXY);
-    if (ahead > 0.3) {
-        const vec3 LONG = normalize(cross(GALAXY, vec3(0.45, 0.85, 0.20))), WIDE = cross(LONG, GALAXY);
-        vec2 p = vec2(dot(d, LONG), dot(d, WIDE) * 2.7) / ahead;
-        float r = length(p), a = atan(p.y, p.x) + log(r + 0.03) * 2.6 - cloudTime() * 0.0015; // arms wound around the middle, turning very slowly
-        float arms = 0.5 + 0.5 * cos(a * 2.0), grain = noise3(vec3(p * 9.0, 3.0)) * 0.55 + noise3(vec3(p * 23.0, 9.0)) * 0.30 + noise3(vec3(p * 55.0, 5.0)) * 0.15;
-        float disc = exp(-r * 4.6) * mix(0.25, 1.0, arms * arms) * smoothstep(0.15, 0.75, grain + 0.28 * arms);
-        c += mix(vec3(1.0, 0.78, 0.95), mix(vec3(0.62, 0.30, 1.05), vec3(0.95, 0.25, 0.70), smoothstep(0.45, 0.65, noise3(vec3(p * 5.0, 12.0)))), smoothstep(0.02, 0.28, r)) * disc * 2.1;
-        c += vec3(1.0, 0.86, 1.0) * (2.6 * exp(-r * r * 260.0) + 0.55 * exp(-r * 15.0)) + vec3(0.40, 0.20, 0.72) * 0.16 * exp(-acos(min(ahead, 1.0)) * 4.0);
+    const vec3 LONG = normalize(cross(GALAXY, vec3(0.45, 0.35, 0.80))), WIDE = cross(LONG, GALAXY);
+    float t = frameTimeCounter, away = 2.0 * asin(min(distance(d, GALAXY) * 0.5, 1.0)), close = log(away + 0.004), around = atan(dot(d, WIDE), dot(d, LONG));
+    // Gas, wound up towards that point and always moving in
+    float turn = around + 1.7 * close - t * 0.008, flow = close * 1.5 + t * 0.025;
+    vec2 u = vec2(cos(turn), sin(turn));
+    vec4 fine = smoothstep(vec4(0.000, 0.000, 0.008, 0.035), vec4(0.022, 0.035, 0.075, 0.22), vec4(away)); // rays get narrower towards the middle: the finest ones end first, or all would meet there as wedges
+    float gas = 0.5 + dot(vec4(noise3(vec3(u * 1.5, flow)), noise3(vec3(u * 3.4, flow * 1.8 + 11.0)), noise3(vec3(u * 7.5, flow * 3.1 + 3.0)), noise3(vec3(u * 16.0, flow * 5.7 + 5.0))) - 0.5, vec4(0.48, 0.28, 0.16, 0.08) * fine);
+    float hue = noise3(vec3(u * 1.1, flow * 0.6 + 20.0)), near = exp(-away * 1.9);
+    vec3 c = skyRadiance(d) * 0.55 + mix(vec3(0.02, 0.10, 0.55), vec3(0.02, 0.42, 0.55), smoothstep(0.42, 0.68, hue)) * pow(smoothstep(0.40, 0.82, gas), 1.9) * (0.07 + 1.0 * near) + vec3(0.10, 0.42, 0.62) * (0.30 * near * near * near + 0.20 * exp(-away * 11.0) + 0.9 * exp(-away * 60.0));
+    // The curtains. Their lower edge is sharp and bright, from there rays run up along the pull
+    float high = asin(clamp(d.y, -1.0, 1.0));
+    if (high > -0.25) for (int i = 0; i < 4; i++) {
+        float k = float(i) * 9.0, w = around + 1.15 * close + t * (0.004 + 0.003 * float(i)) * (i % 2 == 0 ? 1.0 : -1.0) + float(i) * 1.9;
+        vec2 v = vec2(cos(w), sin(w));
+        float edge = float[4](0.02, 0.20, 0.42, 0.72)[i] + (noise3(vec3(v * 1.3, k + t * 0.012)) - 0.5) * 0.55 + (noise3(vec3(v * 4.5, k + 3.0 + t * 0.03)) - 0.5) * 0.20 + (noise3(vec3(v * 13.0, k + 5.0 + t * 0.05)) - 0.5) * 0.05;
+        float up = high - edge, there = smoothstep(0.36, 0.62, noise3(vec3(v * 1.6, k + 40.0 + t * 0.015)));
+        if (up < -0.03 || there <= 0.0) continue;
+        float rays = 0.5 + (noise3(vec3(v * 55.0, k + t * 0.12)) - 0.5) * 0.5 * fine.w + (noise3(vec3(v * 19.0, k + 7.0 + t * 0.07)) - 0.5) * 0.5 * fine.z, tall = 0.10 + 0.42 * noise3(vec3(v * 7.0, k + 60.0 + t * 0.06));
+        float pulse = 0.65 + 0.7 * noise3(vec3(v * 5.0, high * 3.5 - t * 0.22 + k)); // light that travels up the rays
+        float shine = smoothstep(-0.03, 0.025, up) * (0.55 * exp(-max(up, 0.0) * 16.0) + exp(-max(up, 0.0) / tall)) * (0.22 + 1.7 * rays * rays) * pulse * there * fine.y;
+        c += mix(mix(vec3(0.10, 1.00, 0.74), vec3(0.03, 0.42, 1.00), smoothstep(0.02, 0.34, up)), vec3(0.22, 0.10, 0.95), smoothstep(0.25, 0.75, up)) * shine * float[4](0.27, 0.23, 0.18, 0.13)[i];
     }
     return c;
 }

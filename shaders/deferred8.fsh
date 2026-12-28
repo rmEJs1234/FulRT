@@ -6,6 +6,7 @@
 #include "/lib/weather.glsl"
 #include "/lib/room.glsl"
 #include "/lib/water.glsl"
+#include "/lib/portal.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
@@ -173,6 +174,90 @@ vec3 metalGlitter(vec3 pos, vec3 n) {
     }
     return sum.r + sum.g + sum.b > 0.0 ? sum * 1.4 * cloudShadow(pos) * smoothstep(48.0, 40.0, length(pos)) : sum;
 }
+// A portal to the Nether throws its own picture at the walls across from it and at the ground in front, with the shadows of whoever stands in between
+vec3 portalPicture(vec3 pos, vec3 n) {
+    const float REACH = 8.0; // a brick, so only the columns next to one have to look
+    vec3 o = toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), sum = vec3(0.0);
+    ivec3 start = ivec3(floor(o));
+    if (length(pos) > 64.0 || any(lessThan(start, ivec3(0))) || any(greaterThanEqual(start, VOL)) || (texelFetch(brickTex, ivec3(start.x >> 3, 17, start.z >> 3), 0).r & 1u) == 0u) return sum;
+    for (int k = 0; k < 4; k++) {
+        vec3 ahead = vec3[4](vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, -1.0))[k], d = normalize(ahead + vec3(0.0, n.y > 0.7 ? 0.6 : 0.0, 0.0)); // it falls on the ground at an angle, like light out of a door
+        float facing = dot(n, d);
+        if (facing < 0.05) continue;
+        bool near = false;
+        for (float t = 0.0; t < REACH && !near; t += 0.45) near = portalAt(ivec3(floor(o + d * t)), NETHER);
+        if (!near) continue;
+        Hit h = trace(o, d, REACH, ivec3(-1), false);
+        if (!h.hit || !isPortal(h.data, NETHER) || abs(dot(h.normal, ahead)) < 0.9) continue;
+        Opening hole = openingAt(fromVoxel(h.pos), h.normal, NETHER);
+        if (n.y > 0.7 && trace(h.pos + h.normal * 0.05 - hole.across * hole.at.x - hole.along * hole.at.y, h.normal, REACH, ivec3(-1), true).hit) continue; // it stands on the wall across already
+        float t = length(h.pos - o);
+        vec2 rim = hole.size - abs(hole.at), soft = smoothstep(vec2(0.0), vec2(0.05 + 0.035 * t), rim); // the further away the softer its outline
+        vec3 whirl = netherPortal(hole.at, hole.size, vec2(0.0)).rgb;
+        sum += mix(whirl, vec3(0.55, 0.16, 1.00) * (0.35 + 0.65 * lum(whirl)), 0.40 + 0.045 * t) * soft.x * soft.y * facing * smoothstep(REACH, REACH * 0.4, t) / (1.0 + 0.10 * t);
+    }
+    return sum * 4.0;
+}
+// Every block that glows does the same more softly: its light is a little stronger across from its bright pixels and weaker across from the dark ones,
+// less and less so further away. On average nothing changes, so it has no outline. Returns what to multiply the light here with
+float glowAt(ivec3 cell, vec3 p, int axis) { // -1 = nothing that glows
+    uint word = lampWord(cell);
+    ivec2 texel = cubeTexel(cell, p, axis);
+    if (((word >> 30) & 3u) != 1u || texel.x < 0) return -1.0;
+    vec3 a = toLinear(atlasColor(texel));
+    return float((word >> 24) & 15u) <= ORE_LEVEL ? oreSpeck(hasSkylight ? 24 : 25, a) : a.b > 2.0 * a.g ? smoothstep(0.08, 0.30, a.b) : glowOf(a);
+}
+float lampPicture(vec3 pos, vec3 n) {
+    const int REACH = 6;
+    vec3 o = toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), an = abs(n);
+    float sum = 0.0;
+    ivec3 start = ivec3(floor(o));
+    if (length(pos) > 56.0 || max(an.x, max(an.y, an.z)) < 0.9 || any(lessThan(start, ivec3(0))) || any(greaterThanEqual(start, VOL)) || (texelFetch(brickTex, ivec3(start.x >> 3, 17, start.z >> 3), 0).r & 2u) == 0u) return 1.0;
+    for (int k = 0; k < 6; k++) {
+        int axis = k >> 1, away = (k & 1) * 2 - 1;
+        vec3 ahead = vec3(0.0);
+        ahead[axis] = float(away);
+        float square = dot(n, ahead);
+        if (square < -0.5 || (square < 0.5 && axis != 1)) continue; // lamps in a wall only show on the wall across, those in the floor and the ceiling on the walls beside them too
+        vec3 d = square > 0.5 ? ahead : normalize(ahead + n * 0.32); // steep, so that every bright pixel draws a long ray up the wall
+        float first = (away > 0 ? 1.0 - fract(o[axis]) : fract(o[axis])) / abs(d[axis]);
+        for (int i = 0; i < REACH; i++) {
+            float t = first + float(i) / abs(d[axis]);
+            vec3 p = o + d * t;
+            ivec3 cell = ivec3(floor(p + ahead * 0.5));
+            if (t > float(REACH) || any(lessThan(cell, ivec3(1))) || any(greaterThanEqual(cell, VOL - 1))) break;
+            uint faces = texelFetch(faceTex, cell, 0).r, front = 1u << (axis * 2 + (away > 0 ? 0 : 1));
+            if ((faces & (front | front << 8)) == 0u) continue;
+            uint word = lampWord(cell);
+            if (((word >> 30) & 3u) == 1u && !isPortal(word, NETHER)) {
+                int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                float all = 0.0, seen = 0.0, total = 0.0, blur = min(0.9 + 0.2 * t, 1.5); // in pixels of the texture
+                for (int s = 0; s < 32; s++) { // how much it glows as a whole
+                    vec3 q = p;
+                    q[u] = float(cell[u]) + (float(s) * 0.5 + 0.25) / 16.0; // spread evenly over all rows and columns
+                    q[v] = float(cell[v]) + fract(float(s) * 0.6180340 + 0.03);
+                    all += max(glowAt(cell, q, axis), 0.0) / 32.0;
+                }
+                for (int s = 0; s < 25; s++) {
+                    vec2 at = vec2(p[u], p[v]) * 16.0, to = floor(at) + vec2(s % 5, s / 5) - 1.5, off = to - at, fall = max(1.0 - off * off / 6.25, 0.0);
+                    vec3 q = p;
+                    q[u] = to.x / 16.0;
+                    q[v] = to.y / 16.0;
+                    ivec3 c = ivec3(floor(q + ahead * 0.5));
+                    float w = exp(-dot(off, off) / (2.0 * blur * blur)) * fall.x * fall.y, g = glowAt(c, q, axis); // runs out right where the samples do
+                    seen += (g < 0.0 ? all : g) * w;
+                    total += w;
+                }
+                if (all > 0.002 && !trace(o, d, t - 0.02, ivec3(-1), false).hit) {
+                    float more = min(seen / total / all, 2.2) - 1.0;
+                    sum += (more > 0.0 ? more : more * 0.6) * smoothstep(float(REACH), 0.0, t) / (1.0 + 0.45 * t); // rays of light on the wall, not dark spots
+                }
+            }
+            if ((faces & front) != 0u) break;
+        }
+    }
+    return max(1.0 + sum * 0.85 * smoothstep(56.0, 44.0, length(pos)), 0.25);
+}
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
 #ifdef VOXELRT_DLSS
@@ -218,6 +303,7 @@ void main() {
         if (leaf) seen += max(mix(vec3(1.0), base / max(lum(base), 0.01), 0.25), 0.0) * mix(vec3(2.2, 1.0, 0.45), vec3(1.15, 1.0, 0.75), smoothstep(0.05, 0.40, sunDir().y)) * (0.18 + 1.2 * pow(against, 4.0));
         light += lightRadiance() * seen * sunSeen * cloudShadow(pos);
     }
+    if (depth > 0.56) light = light * lampPicture(pos, n) + portalPicture(pos, n);
     if (depth > 0.56 && hasSkylight) light += waterGlitter(pos, n) + metalGlitter(pos, n);
     bool second = heldBlockLightValue2 > heldBlockLightValue;
     int held = second ? heldBlockLightValue2 : heldBlockLightValue, item = second ? heldItemId2 : heldItemId;

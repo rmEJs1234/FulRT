@@ -7,6 +7,7 @@
 #include "/lib/water.glsl"
 #include "/lib/room.glsl"
 #include "/lib/mist.glsl"
+#include "/lib/portal.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
@@ -43,7 +44,9 @@ bool onScreen(vec3 p, out vec3 shown) {
     return false;
 }
 
-vec3 shadeHit(Hit h, float skyVis) {
+vec3 shadeHit(Hit h, float skyVis, vec3 way) {
+    vec4 portal;
+    if (portalSeen(h.data, fromVoxel(h.pos), h.normal, way, portal)) return portal.rgb;
     vec3 shown;
     if (h.texel.x >= 0 && onScreen(fromVoxel(h.pos), shown)) return shown; // the screen shows a mob from the other side
     vec3 light = skyRadiance(h.normal) * 0.5 * skyVis + sampleSun(h.pos, h.normal) * skyVis + 0.02;
@@ -217,7 +220,7 @@ void main() {
             h = look(h.pos + h.normal * 0.005, r, 1e9, false, true);
             glass *= tint;
         }
-        outRefl = h.hit ? vec4(shadeHit(h, skyVis), first) : beyond(r, pos, skyVis, a, fromBelow);
+        outRefl = h.hit ? vec4(shadeHit(h, skyVis, r), first) : beyond(r, pos, skyVis, a, fromBelow);
         outRefl.rgb *= glass;
     }
     if (a > 0.0025) outRefl.rgb = capped(outRefl.rgb, 5.0); // one lucky ray must not make a spark

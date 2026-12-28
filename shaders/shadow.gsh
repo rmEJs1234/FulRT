@@ -9,7 +9,7 @@ layout(r32ui) uniform uimage3D faceImg;
 layout(r32ui) uniform uimage3D headImg;
 layout(r32ui) uniform uimage3D uvSideImg;
 layout(r32ui) uniform uimage3D uvTopImg;
-layout(r32ui) writeonly uniform uimage3D brickImg;
+layout(r32ui) uniform uimage3D brickImg;
 layout(r8) writeonly uniform image3D heatImg;
 layout(r32ui) uniform uimage3D maskImg;
 layout(std430, binding = 0) buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
@@ -228,7 +228,7 @@ void main() {
         }
         return;
     }
-    if (!terrain && area < 0.0042) return; // mods build skins out of thousands of single pixels, every ray close by would have to test them all. The body below them stays
+    if (!terrain && area < (textureSize(gtexture, 0) == ivec2(256) && dot(vRest[0], vRest[0]) < 20.0 * 20.0 ? 0.0025 : 0.0042)) return; // letters on signs are small as well and come from a picture of this size, nobody can read them from afar. // mods build skins out of thousands of single pixels, every ray close by would have to test them all. The body below them stays
     if (!terrain) {
         vec3 mean;
         if (!bakeSkin(mean)) return;
@@ -251,8 +251,14 @@ void main() {
     bool ore = (id == 24 || id == 25) && dot(vRest[0], vRest[0]) < 48.0 * 48.0; // further away their little light is out of sight and only fills the list
     if (ore) level = max(level, ORE_LEVEL);
     if (id == 12) level = ORE_LEVEL; // caves are full of it, with its own 7 it lights them up like lamps
+    if (id == 37) level = 6.0;
     if (id == 29) level = 8.0; // the game gives magma hardly any light
     ivec3 cell = ivec3(floor(toVoxel(vRest[0] + vMidBlock[0].xyz)));
+
+    if (id == 37) for (int i = 0; i < 9; i++) { // the columns of bricks that its picture can fall into
+        ivec2 b = (cell.xz >> 3) + ivec2(i % 3, i / 3) - 1;
+        if (all(greaterThanEqual(b, ivec2(0))) && all(lessThan(b, ivec2(32)))) imageAtomicOr(brickImg, ivec3(b.x, 17, b.y), 1u);
+    }
 
     // A triangle whose corners are all block corners is half of a full block face
     vec3 corner = min(abs(vMidBlock[0].xyz), min(abs(vMidBlock[1].xyz), abs(vMidBlock[2].xyz)));
@@ -280,7 +286,7 @@ void main() {
     bool dark = false; // the obsidian under a beacon: any other part tells the colour better, see the atomic max below
     if (level > 0.5) {
         // Fire is drawn nearly white, so these have their colours here. All others tell it themselves
-        vec3 fire = lava ? vec3(1.0, 0.45, 0.14) : id == 20 || id == 18 || id == 27 ? vec3(1.0, 0.60, 0.30) : id == 29 ? vec3(1.0, 0.46, 0.18) : id == 35 ? vec3(0.68, 0.22, 1.0)
+        vec3 fire = lava ? vec3(1.0, 0.45, 0.14) : id == 20 || id == 18 || id == 27 ? vec3(1.0, 0.60, 0.30) : id == 29 ? vec3(1.0, 0.46, 0.18) : id == 35 ? vec3(0.68, 0.22, 1.0) : id == 37 ? vec3(0.62, 0.22, 1.0)
             : id == 21 || id == 19 || id == 28 ? vec3(0.35, 0.85, 1.0) : id == 22 ? vec3(1.0, 0.18, 0.09) : id == 23 || id == 17 ? vec3(0.50, 1.0, 0.55) : vec3(0.0);
         if (fire.b > 0.0) col = fire;
         else { // the average of its texture. Bright and colourful pixels count more than the frame around them, for ores only the mineral counts
@@ -311,6 +317,10 @@ void main() {
         int axis = an.x > 0.99 ? 0 : an.y > 0.99 ? 1 : 2;
         int face = axis * 2 + (n[axis] > 0.0 ? 1 : 0);
         bool opaque = tex.a > 2.92;
+        if (listed && id != 37) for (int i = 0; i < 9; i++) { // the columns of bricks that its picture can fall into
+            ivec2 b = (cell.xz >> 3) + ivec2(i % 3, i / 3) - 1;
+            if (all(greaterThanEqual(b, ivec2(0))) && all(lessThan(b, ivec2(32)))) imageAtomicOr(brickImg, ivec3(b.x, 17, b.y), 2u);
+        }
         if (id >= 30 && id <= 36 && id != 33 && id != 35) for (int i = 0; i < 9; i++) { // this column of bricks and those around it have something that throws sunlight back, see metalGlitter. Row 0 is taken by other notes
             ivec2 b = (cell.xz >> 3) + ivec2(i % 3, i / 3) - 1;
             if (b.x >= 0 && b.x < 32 && b.y > 0 && b.y < 32) imageStore(brickImg, ivec3(b.x, 16, b.y), uvec4(1u));

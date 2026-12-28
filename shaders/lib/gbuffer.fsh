@@ -22,6 +22,8 @@ flat in float emission;
 #endif
 #ifdef BLOCK_ENTITY
 uniform int blockEntityId;
+uniform usampler3D voxelTex;
+uint lampWord(ivec3 cell) { return texelFetch(voxelTex, cell, 0).r; }
 #include "/lib/sky.glsl"
 #include "/lib/portal.glsl"
 #endif
@@ -32,6 +34,9 @@ in vec2 leafSpeed;
 #include "/lib/sky.glsl"
 #include "/lib/water.glsl"
 uniform float damp; // see lib/weather.glsl
+#ifdef WATER
+#include "/lib/portal.glsl"
+#endif
 #ifndef FORWARD
 uniform usampler3D faceTex;
 #endif
@@ -104,7 +109,9 @@ void main() {
     if (blockEntityId == 60) {
         n = normalize(cross(px, py)); // the game gives it none
         if (dot(n, playerPos) > 0.0) n = -n;
-        outColor = vec4(insidePortal(playerPos + cameraPosition, normalize(playerPos), n) / LIGHT_STRENGTH, 1.0);
+        vec4 seen;
+        portalSeen((1u << 24) | END, playerPos, n, normalize(playerPos), seen);
+        outColor = vec4(seen.rgb / LIGHT_STRENGTH, 1.0);
         outNormal = vec4(encodeNormal(n), lm);
         outMaterial = vec4(1.0, 0.0, 1.0, 0.5); // see isEyes
         return;
@@ -116,6 +123,14 @@ void main() {
 
 #ifdef FORWARD
 #ifdef WATER
+    if (blockId == 37) {
+        vec4 seen;
+        portalSeen((1u << 24) | NETHER, playerPos, n, normalize(playerPos), seen);
+        outColor = vec4(applyFog(seen.rgb, normalize(playerPos), length(playerPos)), seen.a);
+        outNormal = vec4(encodeNormal(n), lm);
+        outMaterial = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
     if (blockId == 1) {
         albedo = waterBody(color.rgb);
         // composite1 colours the water by its depth. Falling water has no depth to speak of, so it keeps some body here
@@ -194,7 +209,7 @@ void main() {
 #if defined TERRAIN && !defined FORWARD
     if (blockId == 29 || blockId == 35) { // brighter and darker waves run through the cracks of magma, and slowly down crying obsidian
         float t = frameTimeCounter, wave = blockId == 29 ? noise3(grain * 1.5 + t * vec3(0.12, -0.18, 0.10)) : noise3(grain * vec3(3.0, 1.2, 3.0) + vec3(0.0, t * 0.55, 0.0));
-        float lit = blockId == 29 ? smoothstep(0.20, 0.50, albedo.r) * mix(0.18, 0.45, smoothstep(0.25, 0.75, wave)) : smoothstep(0.10, 0.18, albedo.b) * mix(0.35, 1.0, smoothstep(0.30, 0.70, wave));
+        float lit = blockId == 29 ? smoothstep(0.20, 0.50, albedo.r) * mix(1.2, 2.6, smoothstep(0.25, 0.75, wave)) : smoothstep(0.10, 0.18, albedo.b) * mix(0.35, 1.0, smoothstep(0.30, 0.70, wave));
         if (blockId == 35) { outColor.rgb = mix(albedo, albedo * vec3(2.0, 3.0, 1.1), lit); lit *= 1.8; } // tears, a warmer violet than the texture
         glow = min(sqrt(lit * 0.55 / max(glowOf(albedo), 0.03)), 1.0);
     }

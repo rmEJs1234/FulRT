@@ -196,14 +196,14 @@ vec3 rayDir(vec2 uv) {
     return mat3(gbufferModelViewInverse) * normalize(p.xyz / p.w);
 }
 
-const vec3 GALAXY = vec3(0.6276, 0.5000, -0.5968); // the light of the End comes from there, see endSky in lib/sky.glsl
+const vec3 GALAXY = vec3(0.48027, 0.79043, -0.38018); // the light of the End comes from there, see endSky in lib/sky.glsl
 vec3 sunDir() { if (inEnd) return GALAXY; return normalize(mat3(gbufferModelViewInverse) * sunPosition); }
 float moonFull() { return 0.5 + 0.5 * cos(float(moonPhase) * 0.7853982); }
 vec3 lightDir() { if (inEnd) return GALAXY; return normalize(mat3(gbufferModelViewInverse) * shadowLightPosition); }
 
 vec3 lightRadiance() {
     if (!hasSkylight) return vec3(0.0);
-    if (inEnd) return vec3(0.86, 0.66, 1.12);
+    if (inEnd) return vec3(0.40, 0.41, 0.64);
     float s = sunDir().y;
     vec3 day = mix(vec3(2.5, 1.05, 0.32), vec3(2.9, 2.38, 1.80), smoothstep(0.0, 0.42, s));
     vec3 c = s > 0.0 ? day : vec3(0.300, 0.355, 0.490) * mix(0.45, 1.0, moonFull());
@@ -213,7 +213,7 @@ vec3 lightRadiance() {
 
 vec3 skyRadiance(vec3 d) {
     if (!hasSkylight) return toLinear(fogColor) * 0.6 + vec3(0.034, 0.026, 0.023);
-    if (inEnd) return mix(vec3(0.020, 0.012, 0.052), vec3(0.092, 0.042, 0.165), exp(-3.2 * abs(d.y)));
+    if (inEnd) return mix(vec3(0.004, 0.009, 0.030), vec3(0.010, 0.028, 0.078), exp(-3.2 * abs(d.y)));
     vec3 sun = sunDir();
     float day = smoothstep(-0.12, 0.25, sun.y);
     vec3 zenith = mix(vec3(0.002, 0.006, 0.028), vec3(0.070, 0.19, 0.66), day);

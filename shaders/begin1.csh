@@ -13,7 +13,7 @@ layout(std430, binding = 4) readonly buffer Eyes { vec4 eyes, eyesNext; float in
 
 void main() {
     ivec3 brick = ivec3(gl_WorkGroupID), cell = ivec3(gl_GlobalInvocationID);
-    if (gl_WorkGroupID.y == 0u && gl_LocalInvocationID.y == 0u) imageStore(brickImg, ivec3(cell.x >> 3, 16, cell.z >> 3), uvec4(0u)); // notes for the whole volume
+    if (gl_WorkGroupID.y == 0u && gl_LocalInvocationID.y < 2u) imageStore(brickImg, ivec3(cell.x >> 3, 16 + cell.y, cell.z >> 3), uvec4(0u)); // notes for the whole volume
     if (fresh == 0u && imageLoad(brickImg, brick).r == 0u) return;
     imageStore(voxelImg, cell, uvec4(0u));
     imageStore(faceImg, cell, uvec4(0u));
