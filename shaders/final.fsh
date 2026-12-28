@@ -241,8 +241,11 @@ void main() {
         ivec2 px = ivec2(clamp(p, 0.0, 0.9999) * vec2(viewWidth, viewHeight));
         bool glass = isGlass(texelFetch(colortex2, px, 0));
         if ((glass ? texelFetch(depthtex1, px, 0) : texelFetch(depthtex0, px, 0)).r >= 1.0) {
-            vec3 stars = starView(rayDir(p + taaJitter(frameCounter) * 0.5)); // the picture does not shake any more
-            if (stars.r > 0.0) c += stars * readLow(colortex10, depthtex1, px, 1.0, 1, false).a * (glass ? 0.6 : 1.0) * throughMist(rayDir(p), 1e9);
+            vec4 stars = starView(rayDir(p + taaJitter(frameCounter) * 0.5)); // the picture does not shake any more
+            if (stars.r > 0.0) {
+                float clear = readLow(colortex10, depthtex1, px, 1.0, 1, false).a * (glass ? 0.6 : 1.0) * throughMist(rayDir(p), 1e9);
+                c = c * (1.0 - stars.a * clear) + stars.rgb * clear;
+            }
         }
     }
     if (boltAge > 0.0 && isEyeInWater == 0) {

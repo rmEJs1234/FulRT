@@ -35,9 +35,9 @@ bool onScreen(vec3 p, out vec3 shown) {
 #ifdef SPARSE // only these pixels hold finished light
         hitUv = (vec2(shadedPixel(ivec2(hitUv * vec2(viewWidth, viewHeight)))) + 0.5) / vec2(viewWidth, viewHeight);
 #endif
-        float seen = length(viewFromDepth(hitUv, texture(depthtex1, hitUv).r));
+        float seen = length(viewFromDepth(hitUv, textureLod(depthtex1, hitUv, 0.0).r));
         if (abs(seen - length(view.xyz)) < 0.1 + 0.02 * seen) {
-            shown = texture(colortex0, hitUv).rgb;
+            shown = textureLod(colortex0, hitUv, 0.0).rgb;
             return true;
         }
     }
@@ -118,6 +118,7 @@ vec4 airShafts(vec3 dir, float dist) {
     uint seed = hash(uint(gl_FragCoord.x) + hash(uint(gl_FragCoord.y)));
     vec4 start = vec4(seed & 255u, (seed >> 8) & 255u, (seed >> 16) & 255u, seed >> 24) / 256.0;
     float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + 0.6180340 * float(frameCounter % 1024));
+    bool body = false;
     float sum = 0.0, far = 0.0;
     vec3 beams = vec3(0.0), sunlight = lightRadiance();
     for (int i = 0; i < n; i++) {
@@ -128,7 +129,9 @@ vec4 airShafts(vec3 dir, float dist) {
             float z = u.x * 2.0 - 1.0, a = 6.2831853 * u.y;
             to = normalize(to + vec3(sqrt(1.0 - z * z) * vec2(cos(a), sin(a)), z) * 0.03);
         }
-        if (trace(o, to, 1e9, ivec3(-1), dust <= 0.0).hit) continue; // players and mobs stand in the beams of a room
+        Hit block = trace(o, to, 1e9, ivec3(-1), dust <= 0.0);
+        body = body || (block.hit && block.texel.x < 0);
+        if (block.hit) continue; // players and mobs stand in the beams of a room
         float air = open;
         vec3 dye = min(tint.r, min(tint.g, tint.b)) > 0.99 ? vec3(1.0) : min(dyed(sunlight) / max(sunlight, vec3(1e-4)), vec3(4.0)) * 0.7; // before the next trace() sets it again
         if (dust > 0.0) {
@@ -156,7 +159,7 @@ vec4 airShafts(vec3 dir, float dist) {
         for (int i = dust > 0.0 ? 0 : 1; i < 2 && gathered == 0.0; i++) {
             old = texture(colortex11, uv + (i == 0 ? off : vec2(0.0)));
             oldBeams = texture(colortex12, uv + (i == 0 ? off : vec2(0.0))).rgb;
-            if (old.a > 0.0 && abs(old.b - wall) < 0.4 + 0.2 * wall) gathered = min(old.a, 47.0 / (1.0 + 60.0 * length(moved))); // while walking, beams slide past each other and would smear
+            if (old.a > 0.0 && abs(old.b - wall) < 0.4 + 0.2 * wall) gathered = min(old.a, (body ? 11.0 : 47.0) / (1.0 + 60.0 * length(moved))); // while walking, beams slide past each other and would smear
         }
     }
     outBeam.rgb = rest ? gathered > 0.0 ? oldBeams : texelFetch(colortex12, ivec2(gl_FragCoord.xy), 0).rgb : mix(oldBeams, beams, 1.0 / (gathered + 1.0));

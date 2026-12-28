@@ -55,7 +55,13 @@ vec4 lightOn(Hit h, float skyVis, vec3 through) {
 }
 
 vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
+#if !defined RT_CORES && !defined VOXELRT_DLSS // DLSS follows moving shadows by itself
+    splitBodies = true;
+#endif
     vec3 total = sampleLights(o, n, 32u), dir = cosineDir(n);
+#if !defined RT_CORES && !defined VOXELRT_DLSS
+    splitBodies = false;
+#endif
     Hit h = trace(o, dir, 64.0, ivec3(-1), hand);
     vec3 through = tint;
     if (!h.hit) return capped(total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis, 12.0);

@@ -157,6 +157,23 @@ bool addEyes(bool inSkin) {
     return !inSkin;
 }
 
+// The heart of a warden is a picture of its own over the chest, the only one with just a few pixels there. The game fades it with every beat
+bool addHeart() {
+    vec2 size = vec2(textureSize(gtexture, 0)), lo = min(vUv[0], min(vUv[1], vUv[2])), hi = max(vUv[0], max(vUv[1], vUv[2]));
+    if (distance(lo * 128.0, vec2(11.0)) > 1.0 || distance(hi * 128.0, vec2(29.0, 32.0)) > 1.0) return false;
+    int filled = 0;
+    for (int i = 0; i < 378; i++) if (textureLod(gtexture, lo + (hi - lo) * (vec2(i % 18, i / 18) + 0.5) / vec2(18.0, 21.0), 0.0).a > 0.5) filled++;
+    if (filled == 0 || filled > 150) return false;
+    if ((gl_PrimitiveIDIn & 1) == 1 || vColor[0].a < 0.02 || dot(vRest[0], vRest[0]) > 64.0 * 64.0) return true;
+    uint slot = atomicAdd(heartCount, 1u);
+    if (slot >= MAX_HEARTS) return true;
+    vec3 a = vRest[1] - vRest[0], b = vRest[2] - vRest[1], c = vRest[0] - vRest[2], way = normalize(cross(a, vRest[2] - vRest[0]));
+    float most = max(dot(a, a), max(dot(b, b), dot(c, c)));
+    vec3 middle = (most == dot(a, a) ? vRest[0] + vRest[1] : most == dot(b, b) ? vRest[1] + vRest[2] : vRest[2] + vRest[0]) * 0.5;
+    hearts[slot] = Stare(vec4(middle + way * 0.10, vColor[0].a), vec4(way, 0.0));
+    return true;
+}
+
 uint packWord(vec3 c) {
     uvec3 q = uvec3(clamp(c, 0.0, 1.0) * 255.0 + 0.5);
     return (q.r << 16) | (q.g << 8) | q.b;
@@ -214,6 +231,7 @@ void main() {
         return;
     }
     if (!terrain && (entityId == 51 || entityId == 53) && addEyes(entityId == 53)) return; // that layer lies right on the skin, which shows the eyes as well
+    if (!terrain && entityId == 54 && addHeart()) return;
     if (!terrain && blockEntityId == 60 && renderStage == MC_RENDER_STAGE_BLOCK_ENTITIES) { // shortcut: in a mirror it has no stars
         ivec3 cell = ivec3(floor(toVoxel((vRest[0] + vRest[1] + vRest[2]) / 3.0 - vec3(0.0, 0.05, 0.0))));
         uint word = packWord(vec3(0.62, 0.60, 1.00));

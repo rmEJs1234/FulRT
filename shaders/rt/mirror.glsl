@@ -398,6 +398,24 @@ float rand() {
     return float((w >> 22) ^ w) * (1.0 / 4294967296.0);
 }
 
+// 9-tap Catmull-Rom, keeps the history sharp while it is resampled
+vec3 sampleHistory(sampler2D from, vec2 p, vec2 size) {
+    vec2 c = floor(p * size - 0.5) + 0.5;
+    vec2 f = p * size - c;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w2 = 1.0 - w0 - w1 - w3;
+    vec2 w12 = w1 + w2;
+    vec2 t0 = (c - 1.0) / size, t12 = (c + w2 / w12) / size, t3 = (c + 2.0) / size;
+    vec3 r = textureLod(from, vec2(t0.x, t0.y), 0.0).rgb * w0.x * w0.y + textureLod(from, vec2(t12.x, t0.y), 0.0).rgb * w12.x * w0.y
+        + textureLod(from, vec2(t3.x, t0.y), 0.0).rgb * w3.x * w0.y + textureLod(from, vec2(t0.x, t12.y), 0.0).rgb * w0.x * w12.y
+        + textureLod(from, vec2(t12.x, t12.y), 0.0).rgb * w12.x * w12.y + textureLod(from, vec2(t3.x, t12.y), 0.0).rgb * w3.x * w12.y
+        + textureLod(from, vec2(t0.x, t3.y), 0.0).rgb * w0.x * w3.y + textureLod(from, vec2(t12.x, t3.y), 0.0).rgb * w12.x * w3.y
+        + textureLod(from, vec2(t3.x, t3.y), 0.0).rgb * w3.x * w3.y;
+    return max(r, vec3(0.0));
+}
+
 layout(std430, binding = 2) readonly buffer Triangles { uint tris[]; };
 #ifndef RT_CORES
 
@@ -762,6 +780,50 @@ int gridBase(vec3 p) {
     return (g.x + GRID.x * (g.y + GRID.y * g.z)) * GRID_STRIDE;
 }
 
+// To somewhere in the flame of a lamp
+vec3 towardsLamp(ivec3 chosen, uint picked, uint word, vec3 p, vec3 n) {
+    bool burning = word >= BURNING;
+    vec3 d = lightPlace(chosen, word) + (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2) - p; // the size of a flame: a bigger light has softer shadows
+    if (isLantern(picked)) d.y -= 0.25;
+    float lift = lightLift(picked, chosen, p, n);
+    if (((word >> 28) & 1u) != 0u) { // its top is only drawn when no block is on it
+        d.y += lift;
+        if (isLavaLight(picked)) d.xz += (vec2(lampAim(chosen) & 255u, (lampAim(chosen) >> 8) & 255u) - 128.0) / 16.0 * min(lift * 2.0, 1.0); // see shadowcomp.csh
+    }
+    if ((picked >> 28) != 0u && !burning) d += flameSway(flamePhase(chosen + ivec3(floor(cameraPosition)))); // and the shadows move with it
+    return d;
+}
+
+#ifndef RT_CORES
+bool splitBodies = false, bodyInWay = false; // sampleLights: leave bodies out and only tell that one is there, see bodyShade
+// Light of the lamps around that only a body keeps away. Always the same few lamps, so it hardly has noise
+vec3 bodyShade(vec3 p, vec3 n) {
+    int base = gridBase(p);
+    if (base < 0) return vec3(0.0);
+    uint count = min(grid[base] & 255u, 64u), picked[3] = uint[3](0u, 0u, 0u);
+    vec3 most = vec3(0.0), sum = vec3(0.0); // shortcut: the three strongest lamps, a shadow from a fourth one is too faint to miss
+    ivec3 cells[3];
+    for (uint i = 0u; i < count; i++) {
+        ivec3 cell;
+        uint l = grid[base + 1 + int(i)];
+        float w = lightWeight(l, p, n, cell);
+        int at = w > most.x ? 0 : w > most.y ? 1 : w > most.z ? 2 : 3;
+        for (int k = 2; k > at; k--) { most[k] = most[k - 1]; picked[k] = picked[k - 1]; cells[k] = cells[k - 1]; }
+        if (at < 3) { most[at] = w; picked[at] = l; cells[at] = cell; }
+    }
+    for (int k = 0; k < 3; k++) {
+        if (most[k] <= most.x * 0.05) break;
+        uint word = lampWord(cells[k]);
+        if (word >= BURNING) continue;
+        vec3 d = towardsLamp(cells[k], picked[k], word, p, n);
+        float len = length(d);
+        Hit h = trace(p, d / len, len, cells[k], false);
+        if (h.hit && h.texel.x < 0 && !trace(p, d / len, len, cells[k], true).hit) sum += dyed(lampColor(word)) * most[k];
+    }
+    return sum * float(grid[base] >> 8) / 256.0;
+}
+#endif
+
 // Resampled importance sampling over nearby light blocks, then one shadow ray to the winner
 vec3 sampleLights(vec3 p, vec3 n, uint most) {
     int base = gridBase(p);
@@ -771,7 +833,6 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
     uint tries = min(count, most);
     float sum = 0.0;
     ivec3 chosen = ivec3(-1);
-    bool flame = false, lantern = false;
     uint picked = 0u;
     for (uint i = 0u; i < tries; i++) {
         uint k = count <= most ? i : min(uint((float(i) + rand()) * float(count) / float(tries)), count - 1u);
@@ -782,22 +843,20 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
         if (w > 0.0 && rand() * sum <= w) {
             chosen = cell;
             picked = l;
-            flame = (l >> 28) != 0u;
-            lantern = isLantern(l);
         }
     }
     if (chosen.x < 0) return vec3(0.0);
     uint word = lampWord(chosen);
     bool burning = word >= BURNING;
-    vec3 d = lightPlace(chosen, word) + (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2) - p; // the size of a flame: a bigger light has softer shadows
-    if (lantern) d.y -= 0.25;
-    float lift = lightLift(picked, chosen, p, n);
-    if (((word >> 28) & 1u) != 0u) { // its top is only drawn when no block is on it
-        d.y += lift;
-        if (isLavaLight(picked)) d.xz += (vec2(lampAim(chosen) & 255u, (lampAim(chosen) >> 8) & 255u) - 128.0) / 16.0 * min(lift * 2.0, 1.0); // see shadowcomp.csh
-    }
-    if (flame && !burning) d += flameSway(flamePhase(chosen + ivec3(floor(cameraPosition)))); // and the shadows move with it
+    vec3 d = towardsLamp(chosen, picked, word, p, n);
     float len = length(d);
+#ifndef RT_CORES
+    if (splitBodies && !burning) {
+        Hit h = trace(p, d / len, len, chosen, false);
+        if (h.hit && (h.texel.x >= 0 || trace(p, d / len, len, chosen, true).hit)) return vec3(0.0);
+        bodyInWay = bodyInWay || h.hit;
+    } else
+#endif
     if (burning ? blockedToBody(p, d / len, len) : obstructed(p, d / len, len, chosen, false)) return vec3(0.0);
     return dyed(lampColor(word)) * sum * float(count) / float(tries) * float(grid[base] >> 8) / 256.0;
 }
@@ -956,45 +1015,31 @@ vec3 previousCloud(vec3 dir) {
 // The sky turns around this line, see sunPathRotation
 const vec3 SKY_AXIS = vec3(0.0, -0.5, 0.8660254);
 const float MOON_SIZE = 0.052; // radius, five times as big as the real one but smaller than the game's square
-// The real moon as seen without a telescope: its dark seas where they are, and the bright rays of its young craters.
-// x to the right, y to the north, z the size of each sea
-const vec3 SEAS[12] = vec3[12](vec3(-0.24, 0.50, 0.31), vec3(0.27, 0.46, 0.18), vec3(0.45, 0.15, 0.22), vec3(0.82, 0.29, 0.10), vec3(0.75, -0.10, 0.16), vec3(0.53, -0.27, 0.09),
-    vec3(-0.70, 0.27, 0.26), vec3(-0.60, 0.00, 0.24), vec3(-0.33, 0.10, 0.18), vec3(-0.25, -0.35, 0.18), vec3(-0.58, -0.41, 0.11), vec3(0.06, 0.22, 0.08));
-float moonHeight(vec2 p) { // craters, they only show where the light comes in low
-    float h = 0.0;
-    for (int i = 0; i < 3; i++) {
-        float s = float[3](3.2, 6.5, 12.0)[i];
-        vec2 q = p * s + float(i) * 5.73 + 40.3;
-        for (int k = 0; k < 4; k++) {
-            ivec3 cell = ivec3(ivec2(floor(q - 0.5)) + ivec2(k & 1, k >> 1), 7 + i);
-            float have = hashCell(cell), r = 0.18 + 0.30 * hashCell(cell + ivec3(0, 0, 20));
-            if (have > 0.38) continue;
-            float a = length(q - vec2(cell.xy) - vec2(hashCell(cell + ivec3(0, 0, 40)), hashCell(cell + ivec3(0, 0, 60)))) / r;
-            h += (exp(-(a - 1.0) * (a - 1.0) * 14.0) * 0.35 - smoothstep(1.0, 0.2, a) * 0.6) * r / s;
-        }
-    }
-    return h;
+// The moon is a photograph: NASA's Scientific Visualization Studio, CGI Moon Kit, made of pictures from the Lunar Reconnaissance Orbiter.
+// textures/moon.png holds the side that faces the earth four times, each half as big as the one before
+#ifdef RT_CORES
+vec3 moonPicture(vec2 p) { return vec3(0.4); }
+#else
+
+vec3 moonTexel(ivec2 q, int size, ivec2 at) { return texelFetch(moonTex, at + clamp(q, ivec2(0), ivec2(size - 1)), 0).rgb; }
+vec3 moonLevel(vec2 p, int k) {
+    int size = 512 >> k;
+    ivec2 at = k == 0 ? ivec2(0) : ivec2(512, 512 - (1024 >> k));
+    vec2 q = vec2(p.x, -p.y) * 0.5 * float(size) + 0.5 * float(size) - 0.5, f = fract(q);
+    ivec2 b = ivec2(floor(q));
+    return mix(mix(moonTexel(b, size, at), moonTexel(b + ivec2(1, 0), size, at), f.x), mix(moonTexel(b + ivec2(0, 1), size, at), moonTexel(b + 1, size, at), f.x), f.y);
 }
+vec3 moonPicture(vec2 p) {
+    float fine = clamp(log2(512.0 / (gbufferProjection[1][1] * viewHeight * MOON_SIZE)) - 0.5, 0.0, 2.999); // as many pixels as the screen has for it
+    return toLinear(mix(moonLevel(p, int(fine)), moonLevel(p, int(fine) + 1), fract(fine)));
+}
+#endif
 // p from -1 to 1 across the disc, a = 0 full, half a turn = new. rgb light, a = how much it hides
 vec4 moonDisc(vec2 p, float a) {
     float r = length(p);
     if (r > 1.0) return vec4(0.0);
-    float z = sqrt(1.0 - r * r), fine = noise2(p * 9.0 + 5.0) * 0.5 + noise2(p * 21.0) * 0.3 + noise2(p * 47.0) * 0.2;
-    vec2 w = p + 0.13 * (vec2(noise2(p * 4.0 + 1.0), noise2(p * 4.0 + 9.0)) - 0.5) + 0.07 * (vec2(noise2(p * 11.0 + 3.0), noise2(p * 11.0 + 13.0)) - 0.5);
-    float dry = 1.0 - 0.6 * exp(-pow(length((w - vec2(0.02, 0.80)) / vec2(0.42, 0.045)), 2.0)); // what is left of the bright ground
-    for (int i = 0; i < 12; i++) dry *= 1.0 - smoothstep(1.35, 0.62, length((w - SEAS[i].xy) / vec2(SEAS[i].z * mix(1.0, 0.72, smoothstep(0.5, 0.9, abs(SEAS[i].x))), SEAS[i].z))) * (0.72 + 0.2 * hashCell(ivec3(i, 3, 3)));
-    float sea = smoothstep(0.05, 0.85, (1.0 - dry) * (0.75 + 0.5 * fine)), albedo = mix(0.74 + 0.36 * fine, 0.40 + 0.22 * fine, sea);
-    for (int i = 0; i < 3; i++) { // Tycho, Copernicus, Kepler
-        vec2 d = p - vec2[3](vec2(-0.13, -0.68), vec2(-0.33, 0.17), vec2(-0.61, 0.14))[i];
-        float l = length(d), size = float[3](1.0, 0.5, 0.35)[i], ang = atan(d.y, d.x);
-        float ray = pow(noise2(vec2(ang * 3.5 + 30.0, float(i) * 7.0)) * 0.6 + noise2(vec2(ang * 9.0 + 60.0, float(i) * 7.0 + 3.0)) * 0.4, 3.0) * 2.6;
-        albedo += (ray * exp(-l / (0.36 * size)) * smoothstep(0.02, 0.16 * size, l) * 0.34 * size + exp(-l * l / (0.0035 * size)) * 0.26);
-    }
-    float h = moonHeight(p);
-    vec3 n = normalize(vec3(p - vec2(moonHeight(p + vec2(0.008, 0.0)) - h, moonHeight(p + vec2(0.0, 0.008)) - h) / 0.008 * 0.13, z));
-    float lit = smoothstep(-0.03, 0.55, dot(n, vec3(-sin(a), 0.0, cos(a)))) * smoothstep(-0.10, 0.06, dot(vec3(p, z), vec3(-sin(a), 0.0, cos(a))));
-    vec3 tone = mix(vec3(1.0, 0.95, 0.87), vec3(0.88, 0.92, 1.0), sea * 0.7);
-    return vec4(tone * albedo * albedo * (0.95 * lit * (0.80 + 0.20 * z) + 0.008), 1.0) * smoothstep(1.0, 0.965, r);
+    float z = sqrt(1.0 - r * r), sun = dot(vec3(p, z), vec3(-sin(a), 0.0, cos(a))), lit = sun > 0.0 ? 2.0 * sun / (sun + z + 1e-3) : 0.0; // dust throws light straight back: a full moon is as bright at its edge as in the middle
+    return vec4(moonPicture(p) * (1.45 * min(lit, 1.3) * smoothstep(0.0, 0.10, sun) + 0.008), 1.0) * smoothstep(1.0, 0.98, r);
 }
 
 vec4 moonView(vec3 d) {
@@ -1302,7 +1347,13 @@ vec4 lightOn(Hit h, float skyVis, vec3 through) {
 }
 
 vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
+#if !defined RT_CORES && !defined VOXELRT_DLSS // DLSS follows moving shadows by itself
+    splitBodies = true;
+#endif
     vec3 total = sampleLights(o, n, 32u), dir = cosineDir(n);
+#if !defined RT_CORES && !defined VOXELRT_DLSS
+    splitBodies = false;
+#endif
     Hit h = trace(o, dir, 64.0, ivec3(-1), hand);
     vec3 through = tint;
     if (!h.hit) return capped(total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis, 12.0);

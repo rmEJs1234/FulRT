@@ -31,14 +31,19 @@ uniform sampler2D colortex5;
 #define ALBEDO(px) texelFetch(colortex5, px, 0).rgb
 #endif
 vec2 uv; // of the pixel in work
+const float MIRROR_TRUST = 12.0; // how many rays of the past count
 /* RENDERTARGETS: 0,9 */
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outHistory; // rgb reflection, a = summed sample confidence
 
-vec4 resolveReflection(ivec2 px, vec3 n, vec3 pos, float dist, float rough) {
-    vec4 sum = vec4(0.0);
+// at = where it is wanted, from the middle of the pixel: the past lies there, this frame's picture is off by the camera's shift
+#include "/lib/self.glsl"
+vec4 resolveReflection(ivec2 px, vec2 at, vec3 n, vec3 pos, float dist, float rough) {
+    vec2 size = vec2(viewWidth, viewHeight), shift = taaJitter(frameCounter) * 0.5 * size;
+    vec4 sum = vec4(0.0), wide = vec4(0.0);
     vec3 mean = vec3(0.0), sq = vec3(0.0);
-    float count = 0.0, best = 0.0, reach = 0.0;
+    float count = 0.0, best = 0.0, reach = 1e9, own = 0.0, wrong = 0.0;
+    vec4 near[9];
     ivec2 lowLimit = textureSize(colortex8, 0) - 1;
     const int R = RT_STRIDE == 1 ? 0 : 1;
     for (int y = -R; y <= R; y++) {
@@ -47,30 +52,59 @@ vec4 resolveReflection(ivec2 px, vec3 n, vec3 pos, float dist, float rough) {
             ivec2 q = rayPixel(low);
             vec4 s = texelFetch(colortex8, low, 0);
             if (s.a <= 0.0) continue;
-            vec2 d = vec2(q - px);
-            float w = exp(-dot(d, d) * 1.5) + 1e-5;
-            vec3 qp = (gbufferModelViewInverse * vec4(viewFromDepth((vec2(q) + 0.5) / vec2(viewWidth, viewHeight), texelFetch(depthtex0, q, 0).r), 1.0)).xyz;
-            if (dot(decodeNormal(texelFetch(colortex1, q, 0).xy), n) < (rough > 0.05 ? 0.85 : 0.97) || abs(dot(n, qp - pos)) > 0.05 + 0.01 * dist) w *= 1e-3;
-            else { mean += s.rgb; sq += s.rgb * s.rgb; count += 1.0; best = max(best, w); }
+            vec2 d = vec2(q - px) - shift - at;
+            float w = exp(-dot(d, d) * 1.5), far = exp(-dot(d, d) * 2.0 / float(RT_STRIDE * RT_STRIDE)) + 1e-5;
+            vec3 qp = (gbufferModelViewInverse * vec4(viewFromDepth((vec2(q) + 0.5) / size, texelFetch(depthtex0, q, 0).r), 1.0)).xyz;
+            if (dot(decodeNormal(texelFetch(colortex1, q, 0).xy), n) < (rough > 0.05 ? 0.85 : 0.97) || abs(dot(n, qp - pos)) > 0.05 + 0.01 * dist) w = far = far * 1e-3;
+            else {
+                mean += s.rgb;
+                sq += s.rgb * s.rgb;
+                reach = min(reach, s.a);
+                if (w >= best) { best = w; own = s.a; }
+                if (rough <= 0.05) { // does the past know what this ray found?
+                    vec4 c = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(qp * (1.0 + s.a / length(qp)) + cameraPosition - previousCameraPosition + ownImage(qp * (1.0 + s.a / length(qp)), qp, n), 1.0));
+                    vec4 h = textureLod(colortex9, c.xy / c.w * 0.5 + 0.5, 0.0);
+                    vec3 miss = abs((h.a > 0.01 ? h.rgb : vec3(1e3)) - s.rgb);
+                    wrong += (miss.r + miss.g + miss.b) * far;
+                }
+                near[int(count)] = vec4(s.rgb, far);
+                count += 1.0;
+            }
             sum += vec4(s.rgb, 1.0) * w;
-            reach += s.a * w;
+            wide += vec4(s.rgb, 1.0) * far;
         }
     }
-    if (sum.a <= 0.0) return vec4(skyRadiance(reflect(pos / dist, n)), 0.0);
-    vec3 now = sum.rgb / sum.a;
-    if (count == 0.0) return vec4(now, 0.0);
+    if (wide.a <= 0.0) return vec4(skyRadiance(reflect(pos / dist, n)), 0.0);
+    vec3 first = wide.rgb / wide.a; // softer than the nearest ray, for where there is no past
+    if (count == 0.0) return vec4(first, 0.0);
+    vec3 now = mix(first, sum.rgb / max(sum.a, 1e-6), smoothstep(0.0, 0.3, best));
     mean /= count;
     vec3 dev = sqrt(max(sq / count - mean * mean, vec3(0.0))) * 1.5;
-    // What a mirror shows moves like an object that far behind its surface
-    vec3 virtualPos = pos * (1.0 + (rough > 0.05 ? 0.0 : reach / sum.a / dist)) + cameraPosition - previousCameraPosition;
-    vec4 clip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(virtualPos, 1.0));
-    vec2 prevUv = (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
+    // What a mirror shows moves like an object that far behind its surface. At the edge of things it is not clear which one a pixel
+    // belongs to, so look where both the nearest thing and what the closest ray found would have been, and take what fits
     vec4 hist = vec4(0.0);
-    if (clip.w > 0.0 && all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0)))) hist = texture(colortex9, prevUv);
-    if (!(hist.a > 0.01)) return vec4(now, best);
-    float trust = min(hist.a, rough > 0.05 ? 24.0 : 6.0);
+    float fits = 1e9;
+    for (int i = 0; i < (rough > 0.05 || own < reach * 1.05 ? 1 : 2); i++) {
+        vec3 virtualPos = pos * (1.0 + (rough > 0.05 ? 0.0 : (i == 0 ? own : reach) / dist)) + cameraPosition - previousCameraPosition;
+        if (rough <= 0.05) virtualPos += ownImage(virtualPos - cameraPosition + previousCameraPosition, pos, n);
+        vec4 clip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(virtualPos, 1.0));
+        vec2 prevUv = clip.xy / clip.w * 0.5 + 0.5 + (shift + at) / size;
+        if (clip.w <= 0.0 || any(lessThan(prevUv, vec2(0.0))) || any(greaterThan(prevUv, vec2(1.0)))) continue;
+        vec4 h = vec4(sampleHistory(colortex9, prevUv, size), textureLod(colortex9, prevUv, 0.0).a);
+        vec3 off = abs(h.rgb - now);
+        float differs = off.r + off.g + off.b;
+        if (h.a > 0.01 && differs < fits) { hist = h; fits = differs; }
+    }
+    if (!(hist.a > 0.01)) return vec4(first, best);
+    float trust = min(hist.a, rough > 0.05 ? 24.0 : MIRROR_TRUST);
     if (rough > 0.05) dev = dev * 2.0 + 0.05;
-    return vec4(mix(clamp(hist.rgb, mean - dev, mean + dev), now, best / (trust + best)), trust + best);
+    else {
+        float differ = 0.01;
+        for (int i = 0; i < int(count); i++) { vec3 d = abs(near[i].rgb - mean); differ += (d.r + d.g + d.b) * near[i].a; }
+        dev *= mix(1.0, 8.0, smoothstep(1.7, 0.9, wrong / differ)); // a past that is right may keep what no ray of this frame shows
+    }
+    vec3 off = abs(hist.rgb - mean) / max(dev, vec3(1e-4)); // towards the middle in a straight line: one colour channel alone would turn clouds pink
+    return vec4(mix(mean + (hist.rgb - mean) / max(1.0, max(off.r, max(off.g, off.b))), now, best / (trust + best)), trust + best);
 }
 
 vec3 playerPos(ivec2 px, float depth) {
@@ -78,7 +112,8 @@ vec3 playerPos(ivec2 px, float depth) {
 }
 // Wave-focused sunlight on something under water
 vec3 withCaustics(vec3 color, vec3 pos, ivec2 px) {
-    float sun = clamp(texelFetch(colortex6, min(px / RT_STRIDE, textureSize(colortex6, 0) - 1), 0).a - 1.0, 0.0, 1.0);
+    float sun = texelFetch(colortex6, min(px / RT_STRIDE, textureSize(colortex6, 0) - 1), 0).a - 1.0;
+    sun = clamp(sun > 1.5 ? sun - 2.0 : sun, 0.0, 1.0);
     return hasSkylight ? color * mix(1.0, caustic(alongLight(pos + cameraPosition)), sun * smoothstep(0.0, 0.1, lightDir().y) * 0.85) : color;
 }
 // How much water there is up to what is behind it. Only water that falls or flows shows a side, and that is a block thick. Water with the sky behind it hangs in the air, unless it is at sea level: there the ground is just not loaded
@@ -213,12 +248,12 @@ vec3 lightRoad(vec3 pos, vec3 n, float dist) {
 }
 
 #ifdef REFLECTIONS
-vec4 reflectionAt(ivec2 px, vec3 n, vec3 pos, float dist, vec4 material, bool water) {
+vec4 reflectionAt(ivec2 px, vec2 at, vec3 n, vec3 pos, float dist, vec4 material, bool water) {
 #ifdef VOXELRT_DLSS
     vec4 c = texelFetch(colortex8, min(px / RT_STRIDE, textureSize(colortex8, 0) - 1), 0);
     return c.a > 0.0 ? c : vec4(isEyeInWater == 1 ? waterScatter(WATER_TINT, eyeSkyLight()) : skyRadiance(reflect(pos / dist, n)), 0.0);
 #else
-    return resolveReflection(px, n, pos, dist, water ? 0.0 : 1.0 - material.a);
+    return resolveReflection(px, at, n, pos, dist, water ? 0.0 : 1.0 - material.a);
 #endif
 }
 #endif
@@ -226,15 +261,15 @@ vec4 reflectionAt(ivec2 px, vec3 n, vec3 pos, float dist, vec4 material, bool wa
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
     outHistory = vec4(0.0);
-#ifdef SPARSE
 #if defined REFLECTIONS && !defined VOXELRT_DLSS // every pixel goes on gathering what it mirrors
     vec4 m = texelFetch(colortex2, px, 0);
     float z = texelFetch(depthtex0, px, 0).r;
     if (z < 1.0 && m.g > 0.01 && (isEyeInWater == 0 || (isWater(m) && isEyeInWater == 1))) {
         vec3 p = playerPos(px, z);
-        outHistory = reflectionAt(px, decodeNormal(texelFetch(colortex1, px, 0).xy), p, length(p), m, isWater(m));
+        outHistory = reflectionAt(px, vec2(0.0), decodeNormal(texelFetch(colortex1, px, 0).xy), p, length(p), m, isWater(m));
     }
 #endif
+#ifdef SPARSE
     outColor = vec4(0.0);
     if (!fromCorner(px)) return; // they stay in the corner, whatever rebuilds the picture takes them from there
 #endif
@@ -258,10 +293,7 @@ void main() {
     else if (isEyeInWater == 1 && depth >= 0.56 && depth < 1.0) color = withCaustics(color, pos, px);
 #ifdef REFLECTIONS
     if (depth < 1.0 && f0 > 0.01 && (isEyeInWater == 0 || (water && isEyeInWater == 1))) {
-        vec4 mirrored = reflectionAt(px, n, pos, dist, material, water);
-#ifndef SPARSE
-        outHistory = mirrored;
-#endif
+        vec4 mirrored = reflectionAt(px, -taaJitter(frameCounter) * 0.5 * vec2(viewWidth, viewHeight), n, pos, dist, material, water);
         float facing = min(abs(dot(n, pos / dist)), 1.0);
         vec3 fresnel = water ? vec3(waterFresnel(facing, isEyeInWater == 1)) : specularOf(material, ALBEDO(px), facing);
         fresnel *= (1.0 - smoothstep(0.65, 1.0, dist / far));

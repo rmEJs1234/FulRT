@@ -51,4 +51,5 @@ void main() {
     }
 #endif
     outLight = lightAt(px, texelFetch(depthtex0, px, 0).r, texelFetch(colortex1, px, 0), texelFetch(colortex2, px, 0));
+    if (bodyInWay && outLight.a > 0.0) outLight.a += 2.0; // see deferred1.fsh
 }

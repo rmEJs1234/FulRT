@@ -15,6 +15,7 @@ uniform sampler2D colortex4;
 uniform sampler2D colortex5;
 uniform sampler2D colortex10;
 vec2 uv; // of the pixel in work
+#include "/lib/stare.glsl"
 uniform int heldItemId, heldItemId2, heldBlockLightValue, heldBlockLightValue2;
 uniform bool isRightHanded;
 uniform vec3 playerLookVector;
@@ -51,6 +52,21 @@ vec4 gatherClouds(ivec2 px, vec4 smoothed) {
 }
 #endif
 layout(location = 0) out vec4 outColor;
+
+#ifndef VOXELRT_DLSS
+vec3 shadeAt(ivec2 px) { vec4 s = texelFetch(colortex13, px, 0); return s.r < 0.0 ? s.gba : vec3(0.0); }
+// Share of the lamplight that gets past bodies
+vec3 pastBodies(ivec2 px) {
+    vec4 c = texelFetch(colortex4, px, 0), sum = vec4(shadeAt(px), 1.0);
+    for (int i = 0; i < 9; i++) {
+        ivec2 d = ivec2(i % 3, i / 3) - 1, q = px + d;
+        if (i == 4) continue;
+        float w = exp(-float(d.x * d.x + d.y * d.y) * 0.7);
+        if (abs(texelFetch(colortex4, q, 0).z - c.z) < 0.02 * c.z + 0.05) sum += vec4(shadeAt(q), 1.0) * w;
+    }
+    return 1.0 - clamp(sum.rgb / sum.a, vec3(0.0), vec3(1.0));
+}
+#endif
 
 // Cleans the last noise out of soft shadow edges, leaves hard ones alone
 float sunVisibility(ivec2 px, vec3 n) {
@@ -341,7 +357,7 @@ void main() {
 #if defined SPARSE && !defined VOXELRT_DLSS // these two are for every pixel
     float depth = texelFetch(depthtex0, px, 0).r;
     outAlbedo = vec4(texelFetch(colortex0, px, 0).rgb, 1.0);
-    outClouds = depth >= 1.0 || fadesIntoSky(rayDir(uv), length(viewFromDepth(uv, depth))) ? gatherClouds(px, readLow(colortex10, depthtex0, px, depth, 1, false)) : vec4(-1.0);
+    outClouds = depth >= 1.0 || fadesIntoSky(rayDir(uv), length(viewFromDepth(uv, depth))) ? gatherClouds(px, readLow(colortex10, depthtex0, px, depth, 1, false)) : vec4(-1.0, shadeAt(px));
     outColor = vec4(0.0);
     if (!fromCorner(px)) return; // deferred9.fsh puts them back in their places
     depth = texelFetch(depthtex0, px, 0).r;
@@ -364,7 +380,7 @@ void main() {
     bool open = depth >= 1.0 || fadesIntoSky(rayDir(uv), length(viewFromDepth(uv, depth)));
     if (open) cloud = gatherClouds(px, cloud);
 #ifndef SPARSE
-    outClouds = open ? cloud : vec4(-1.0);
+    outClouds = open ? cloud : vec4(-1.0, shadeAt(px));
 #endif
 #endif
     if (depth >= 1.0) {
@@ -380,7 +396,7 @@ void main() {
     vec3 light = raw.rgb;
     float sunSeen = max(raw.a - 1.0, 0.0);
 #else
-    vec3 light = texelFetch(colortex5, px, 0).rgb;
+    vec3 light = texelFetch(colortex5, px, 0).rgb * pastBodies(px);
     float sunSeen = sunVisibility(px, n);
 #endif
     if (depth > 0.56 && material.b < 0.9 && length(pos) < 60.0) light *= 1.0 - 0.8 * crowded(toVoxel(pos), n) * smoothstep(60.0, 45.0, length(pos)); // the volume ends at 64
@@ -419,6 +435,18 @@ void main() {
                 light += (dark ? vec3(0.0) : dyed(lamp) * 0.95) + lamp * 0.05; // a little comes back from what is around
             }
         }
+    }
+    if (depth > 0.56) for (uint i = 0u; i < min(heartCount, MAX_HEARTS); i++) { // hearts of wardens. Not a lamp like others: averaged over many frames the beat would be gone
+        vec3 d = hearts[i].place.xyz - pos;
+        float d2 = dot(d, d), len = sqrt(d2 + 1e-4), window = max(1.0 - d2 / (18.0 * 18.0), 0.0), ahead = smoothstep(-0.25, 0.55, -dot(d, hearts[i].way.xyz) / len);
+        vec3 lamp = HEART * hearts[i].place.w * (max(dot(n, d) / len, 0.0) * 0.8 + 0.2) * ahead * window * window * LIGHT_STRENGTH * 0.9 / (d2 + 1.2);
+        if (lum(lamp) < 0.0005) continue;
+#ifdef VOXELRT_DLSS
+        initRng(px);
+        d += randomSphere() * 0.12;
+        len = length(d);
+#endif
+        light += (blockedToBody(toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), d / len, len) ? vec3(0.0) : dyed(lamp) * 0.92) + lamp * 0.08;
     }
     float flash = flashNow(), skyLight = texelFetch(colortex1, px, 0).w;
     light += FLASH * sheetNow().w * 0.10 * skyLight * skyLight;

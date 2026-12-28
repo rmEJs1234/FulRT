@@ -251,6 +251,50 @@ int gridBase(vec3 p) {
     return (g.x + GRID.x * (g.y + GRID.y * g.z)) * GRID_STRIDE;
 }
 
+// To somewhere in the flame of a lamp
+vec3 towardsLamp(ivec3 chosen, uint picked, uint word, vec3 p, vec3 n) {
+    bool burning = word >= BURNING;
+    vec3 d = lightPlace(chosen, word) + (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2) - p; // the size of a flame: a bigger light has softer shadows
+    if (isLantern(picked)) d.y -= 0.25;
+    float lift = lightLift(picked, chosen, p, n);
+    if (((word >> 28) & 1u) != 0u) { // its top is only drawn when no block is on it
+        d.y += lift;
+        if (isLavaLight(picked)) d.xz += (vec2(lampAim(chosen) & 255u, (lampAim(chosen) >> 8) & 255u) - 128.0) / 16.0 * min(lift * 2.0, 1.0); // see shadowcomp.csh
+    }
+    if ((picked >> 28) != 0u && !burning) d += flameSway(flamePhase(chosen + ivec3(floor(cameraPosition)))); // and the shadows move with it
+    return d;
+}
+
+#ifndef RT_CORES
+bool splitBodies = false, bodyInWay = false; // sampleLights: leave bodies out and only tell that one is there, see bodyShade
+// Light of the lamps around that only a body keeps away. Always the same few lamps, so it hardly has noise
+vec3 bodyShade(vec3 p, vec3 n) {
+    int base = gridBase(p);
+    if (base < 0) return vec3(0.0);
+    uint count = min(grid[base] & 255u, 64u), picked[3] = uint[3](0u, 0u, 0u);
+    vec3 most = vec3(0.0), sum = vec3(0.0); // shortcut: the three strongest lamps, a shadow from a fourth one is too faint to miss
+    ivec3 cells[3];
+    for (uint i = 0u; i < count; i++) {
+        ivec3 cell;
+        uint l = grid[base + 1 + int(i)];
+        float w = lightWeight(l, p, n, cell);
+        int at = w > most.x ? 0 : w > most.y ? 1 : w > most.z ? 2 : 3;
+        for (int k = 2; k > at; k--) { most[k] = most[k - 1]; picked[k] = picked[k - 1]; cells[k] = cells[k - 1]; }
+        if (at < 3) { most[at] = w; picked[at] = l; cells[at] = cell; }
+    }
+    for (int k = 0; k < 3; k++) {
+        if (most[k] <= most.x * 0.05) break;
+        uint word = lampWord(cells[k]);
+        if (word >= BURNING) continue;
+        vec3 d = towardsLamp(cells[k], picked[k], word, p, n);
+        float len = length(d);
+        Hit h = trace(p, d / len, len, cells[k], false);
+        if (h.hit && h.texel.x < 0 && !trace(p, d / len, len, cells[k], true).hit) sum += dyed(lampColor(word)) * most[k];
+    }
+    return sum * float(grid[base] >> 8) / 256.0;
+}
+#endif
+
 // Resampled importance sampling over nearby light blocks, then one shadow ray to the winner
 vec3 sampleLights(vec3 p, vec3 n, uint most) {
     int base = gridBase(p);
@@ -260,7 +304,6 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
     uint tries = min(count, most);
     float sum = 0.0;
     ivec3 chosen = ivec3(-1);
-    bool flame = false, lantern = false;
     uint picked = 0u;
     for (uint i = 0u; i < tries; i++) {
         uint k = count <= most ? i : min(uint((float(i) + rand()) * float(count) / float(tries)), count - 1u);
@@ -271,22 +314,20 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
         if (w > 0.0 && rand() * sum <= w) {
             chosen = cell;
             picked = l;
-            flame = (l >> 28) != 0u;
-            lantern = isLantern(l);
         }
     }
     if (chosen.x < 0) return vec3(0.0);
     uint word = lampWord(chosen);
     bool burning = word >= BURNING;
-    vec3 d = lightPlace(chosen, word) + (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2) - p; // the size of a flame: a bigger light has softer shadows
-    if (lantern) d.y -= 0.25;
-    float lift = lightLift(picked, chosen, p, n);
-    if (((word >> 28) & 1u) != 0u) { // its top is only drawn when no block is on it
-        d.y += lift;
-        if (isLavaLight(picked)) d.xz += (vec2(lampAim(chosen) & 255u, (lampAim(chosen) >> 8) & 255u) - 128.0) / 16.0 * min(lift * 2.0, 1.0); // see shadowcomp.csh
-    }
-    if (flame && !burning) d += flameSway(flamePhase(chosen + ivec3(floor(cameraPosition)))); // and the shadows move with it
+    vec3 d = towardsLamp(chosen, picked, word, p, n);
     float len = length(d);
+#ifndef RT_CORES
+    if (splitBodies && !burning) {
+        Hit h = trace(p, d / len, len, chosen, false);
+        if (h.hit && (h.texel.x >= 0 || trace(p, d / len, len, chosen, true).hit)) return vec3(0.0);
+        bodyInWay = bodyInWay || h.hit;
+    } else
+#endif
     if (burning ? blockedToBody(p, d / len, len) : obstructed(p, d / len, len, chosen, false)) return vec3(0.0);
     return dyed(lampColor(word)) * sum * float(count) / float(tries) * float(grid[base] >> 8) / 256.0;
 }

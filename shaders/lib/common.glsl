@@ -331,3 +331,21 @@ float rand() {
     uint w = ((rngState >> ((rngState >> 28) + 4u)) ^ rngState) * 277803737u;
     return float((w >> 22) ^ w) * (1.0 / 4294967296.0);
 }
+
+// 9-tap Catmull-Rom, keeps the history sharp while it is resampled
+vec3 sampleHistory(sampler2D from, vec2 p, vec2 size) {
+    vec2 c = floor(p * size - 0.5) + 0.5;
+    vec2 f = p * size - c;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w2 = 1.0 - w0 - w1 - w3;
+    vec2 w12 = w1 + w2;
+    vec2 t0 = (c - 1.0) / size, t12 = (c + w2 / w12) / size, t3 = (c + 2.0) / size;
+    vec3 r = textureLod(from, vec2(t0.x, t0.y), 0.0).rgb * w0.x * w0.y + textureLod(from, vec2(t12.x, t0.y), 0.0).rgb * w12.x * w0.y
+        + textureLod(from, vec2(t3.x, t0.y), 0.0).rgb * w3.x * w0.y + textureLod(from, vec2(t0.x, t12.y), 0.0).rgb * w0.x * w12.y
+        + textureLod(from, vec2(t12.x, t12.y), 0.0).rgb * w12.x * w12.y + textureLod(from, vec2(t3.x, t12.y), 0.0).rgb * w3.x * w12.y
+        + textureLod(from, vec2(t0.x, t3.y), 0.0).rgb * w0.x * w3.y + textureLod(from, vec2(t12.x, t3.y), 0.0).rgb * w12.x * w3.y
+        + textureLod(from, vec2(t3.x, t3.y), 0.0).rgb * w3.x * w3.y;
+    return max(r, vec3(0.0));
+}
