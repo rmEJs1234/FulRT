@@ -162,15 +162,35 @@ vec3 metalGlitter(vec3 pos, vec3 n) {
         float shine = float[8](0.0, 1.0, 1.0, 0.6, 0.0, 0.5, 0.0, 1.0)[(texelFetch(faceTex, ivec3(floor(h.pos - h.normal * 0.01)), 0).r & SHINY) >> 19];
         float t = length(h.pos - o);
         if (shine <= 0.0) continue;
-        vec3 c = hitAlbedo(h), dye = tint;
+        vec3 dye = tint;
         if (trace(h.pos, l, 1e9, ivec3(-1), false).hit) continue;
-        // a face is never quite flat, the further it throws the light the more that runs together in lines
-        vec3 w = fromVoxel(h.pos) + cameraPosition;
-        vec2 q = axis == 0 ? w.zy : axis == 1 ? w.xz : w.xy;
-        q += (vec2(noise2(q * 2.3), noise2(q * 2.3 + 31.0)) - 0.5) * 0.55;
-        vec2 lines = 1.0 - abs(vec2(noise2(q * vec2(5.0, 3.1)), noise2(q * vec2(3.7, 7.3) + 9.0)) * 2.0 - 1.0);
-        lines *= lines * lines * lines;
-        sum += dyed(lightRadiance()) * dye * c * shine * facing * mix(1.0, 0.25 + 1.9 * lines.x * lines.x + 1.6 * lines.y * lines.y + 1.5 * lines.x * lines.y, smoothstep(0.0, 0.7, t)) * smoothstep(REACH, REACH * 0.3, t);
+        // The bright parts of its picture throw more than the dark ones, whatever block it is: measured against how much they differ on it
+        ivec3 cell = ivec3(floor(h.pos - h.normal * 0.01));
+        int u = (axis + 1) % 3, v = (axis + 2) % 3;
+        float mean = 0.0, square = 0.0;
+        for (int s = 0; s < 32; s++) {
+            vec3 q = h.pos;
+            q[u] = float(cell[u]) + (float(s) * 0.5 + 0.25) / 16.0; // spread evenly over all rows and columns
+            q[v] = float(cell[v]) + fract(float(s) * 0.6180340 + 0.03);
+            float b = lum(toLinear(atlasColor(cubeTexel(cell, q, axis))));
+            mean += b / 32.0;
+            square += b * b / 32.0;
+        }
+        vec4 seen = vec4(0.0);
+        float total = 0.0, blur = min(1.5 + 0.25 * t, 2.4); // in pixels of the texture, the further it throws the light the softer
+        for (int s = 0; s < 49; s++) {
+            vec2 at = vec2(h.pos[u], h.pos[v]) * 16.0, to = floor(at) + vec2(s % 7, s / 7) - 2.5, off = to - at, fall = max(1.0 - off * off / 12.25, 0.0);
+            vec3 q = h.pos - h.normal * 0.01;
+            q[u] = to.x / 16.0;
+            q[v] = to.y / 16.0;
+            ivec3 there = ivec3(floor(q));
+            float w = exp(-dot(off, off) / (2.0 * blur * blur)) * fall.x * fall.y; // runs out right where the samples do
+            total += w;
+            if ((texelFetch(faceTex, there, 0).r & SHINY) != 0u) seen += vec4(toLinear(atlasColor(cubeTexel(there, q, axis))), 1.0) * w;
+        }
+        vec3 c = seen.rgb / max(seen.a, 1e-4);
+        float spread = max(sqrt(max(square - mean * mean, 0.0)), 0.06 * mean), shape = clamp(1.0 + 1.5 * (lum(c) - mean) / spread, 0.05, 3.5) * seen.a / total;
+        sum += dyed(lightRadiance()) * dye * c * shine * facing * shape * smoothstep(REACH, REACH * 0.3, t);
     }
     return sum.r + sum.g + sum.b > 0.0 ? sum * 1.4 * cloudShadow(pos) * smoothstep(48.0, 40.0, length(pos)) : sum;
 }
@@ -207,54 +227,108 @@ float glowAt(ivec3 cell, vec3 p, int axis) { // -1 = nothing that glows
     vec3 a = toLinear(atlasColor(texel));
     return float((word >> 24) & 15u) <= ORE_LEVEL ? oreSpeck(hasSkylight ? 24 : 25, a) : a.b > 2.0 * a.g ? smoothstep(0.08, 0.30, a.b) : glowOf(a);
 }
+bool lampFace(ivec3 cell, uint front) {
+    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VOL)) || (texelFetch(faceTex, cell, 0).r & (front | front << 8)) == 0u) return false;
+    uint word = lampWord(cell);
+    return ((word >> 30) & 3u) == 1u && !isPortal(word, NETHER);
+}
+// How much more or less than on average leaves the lamps around p, a place on their faces, for what is t blocks away
+float ripple(vec3 p, vec3 ahead, int axis, float t) {
+    const float REACH = 6.0;
+    ivec3 cell = ivec3(floor(p + ahead * 0.5));
+    if (t > REACH || glowAt(cell, p, axis) < 0.0) return 0.0;
+    int u = (axis + 1) % 3, v = (axis + 2) % 3;
+    float all = 0.0, seen = 0.0, total = 0.0, blur = min(0.9 + 0.2 * t, 1.5); // in pixels of the texture
+    for (int s = 0; s < 32; s++) { // how much it glows as a whole
+        vec3 q = p;
+        q[u] = float(cell[u]) + (float(s) * 0.5 + 0.25) / 16.0; // spread evenly over all rows and columns
+        q[v] = float(cell[v]) + fract(float(s) * 0.6180340 + 0.03);
+        all += max(glowAt(cell, q, axis), 0.0) / 32.0;
+    }
+    if (all < 0.002) return 0.0;
+    for (int s = 0; s < 25; s++) {
+        vec2 at = vec2(p[u], p[v]) * 16.0, to = floor(at) + vec2(s % 5, s / 5) - 1.5, off = to - at, fall = max(1.0 - off * off / 6.25, 0.0);
+        vec3 q = p;
+        q[u] = to.x / 16.0;
+        q[v] = to.y / 16.0;
+        float w = exp(-dot(off, off) / (2.0 * blur * blur)) * fall.x * fall.y, g = glowAt(ivec3(floor(q + ahead * 0.5)), q, axis); // runs out right where the samples do
+        seen += (g < 0.0 ? all : g) * w;
+        total += w;
+    }
+    float more = min(seen / total / all, 2.2) - 1.0;
+    return (more > 0.0 ? more : more * 0.6) * smoothstep(REACH, 0.0, t) / (1.0 + 0.45 * t); // rays of light on the wall, not dark spots
+}
 float lampPicture(vec3 pos, vec3 n) {
-    const int REACH = 6;
     vec3 o = toVoxel(pos) + n * (0.01 + length(pos) * 0.0005), an = abs(n);
     float sum = 0.0;
     ivec3 start = ivec3(floor(o));
     if (length(pos) > 56.0 || max(an.x, max(an.y, an.z)) < 0.9 || any(lessThan(start, ivec3(0))) || any(greaterThanEqual(start, VOL)) || (texelFetch(brickTex, ivec3(start.x >> 3, 17, start.z >> 3), 0).r & 2u) == 0u) return 1.0;
-    for (int k = 0; k < 6; k++) {
-        int axis = k >> 1, away = (k & 1) * 2 - 1;
+    int own = an.x > 0.9 ? 0 : an.y > 0.9 ? 1 : 2;
+    for (int k = 0; k < 3; k++) { // straight across, and for walls what lies in the floor and the ceiling in front of them
+        if (k > 0 && own == 1) break;
+        int axis = k == 0 ? own : 1, away = k == 0 ? n[own] > 0.0 ? 1 : -1 : k * 2 - 3;
         vec3 ahead = vec3(0.0);
         ahead[axis] = float(away);
-        float square = dot(n, ahead);
-        if (square < -0.5 || (square < 0.5 && axis != 1)) continue; // lamps in a wall only show on the wall across, those in the floor and the ceiling on the walls beside them too
-        vec3 d = square > 0.5 ? ahead : normalize(ahead + n * 0.32); // steep, so that every bright pixel draws a long ray up the wall
-        float first = (away > 0 ? 1.0 - fract(o[axis]) : fract(o[axis])) / abs(d[axis]);
-        for (int i = 0; i < REACH; i++) {
-            float t = first + float(i) / abs(d[axis]);
-            vec3 p = o + d * t;
-            ivec3 cell = ivec3(floor(p + ahead * 0.5));
-            if (t > float(REACH) || any(lessThan(cell, ivec3(1))) || any(greaterThanEqual(cell, VOL - 1))) break;
-            uint faces = texelFetch(faceTex, cell, 0).r, front = 1u << (axis * 2 + (away > 0 ? 0 : 1));
-            if ((faces & (front | front << 8)) == 0u) continue;
-            uint word = lampWord(cell);
-            if (((word >> 30) & 3u) == 1u && !isPortal(word, NETHER)) {
-                int u = (axis + 1) % 3, v = (axis + 2) % 3;
-                float all = 0.0, seen = 0.0, total = 0.0, blur = min(0.9 + 0.2 * t, 1.5); // in pixels of the texture
-                for (int s = 0; s < 32; s++) { // how much it glows as a whole
-                    vec3 q = p;
-                    q[u] = float(cell[u]) + (float(s) * 0.5 + 0.25) / 16.0; // spread evenly over all rows and columns
-                    q[v] = float(cell[v]) + fract(float(s) * 0.6180340 + 0.03);
-                    all += max(glowAt(cell, q, axis), 0.0) / 32.0;
-                }
-                for (int s = 0; s < 25; s++) {
-                    vec2 at = vec2(p[u], p[v]) * 16.0, to = floor(at) + vec2(s % 5, s / 5) - 1.5, off = to - at, fall = max(1.0 - off * off / 6.25, 0.0);
-                    vec3 q = p;
-                    q[u] = to.x / 16.0;
-                    q[v] = to.y / 16.0;
-                    ivec3 c = ivec3(floor(q + ahead * 0.5));
-                    float w = exp(-dot(off, off) / (2.0 * blur * blur)) * fall.x * fall.y, g = glowAt(c, q, axis); // runs out right where the samples do
-                    seen += (g < 0.0 ? all : g) * w;
-                    total += w;
-                }
-                if (all > 0.002 && !trace(o, d, t - 0.02, ivec3(-1), false).hit) {
-                    float more = min(seen / total / all, 2.2) - 1.0;
-                    sum += (more > 0.0 ? more : more * 0.6) * smoothstep(float(REACH), 0.0, t) / (1.0 + 0.45 * t); // rays of light on the wall, not dark spots
+        uint front = 1u << (axis * 2 + (away > 0 ? 0 : 1));
+        float t = away > 0 ? 1.0 - fract(o[axis]) : fract(o[axis]);
+        ivec3 cell = start;
+        bool wall = false;
+        for (int i = 0; i < 6 && !wall; i++) {
+            cell[axis] += away;
+            if (cell[axis] < 0 || cell[axis] >= VOL[axis]) break;
+            wall = (texelFetch(faceTex, cell, 0).r & (front | front << 8)) != 0u;
+            if (!wall) t += 1.0;
+        }
+        if (!wall) continue;
+        vec3 p = o + ahead * t;
+        float strength = 1.0;
+        if (t > 5.4) continue; // too faint to see
+        if (k == 0) { // the picture grows with the distance, from the middle of all lamps that touch each other
+            if (!lampFace(cell, front)) continue;
+            for (int m = 1; m < 3; m++) {
+                int side = (axis + m) % 3;
+                ivec3 low = cell, high = cell;
+                for (int i = 0; i < 5; i++) { low[side]--; if (!lampFace(low, front)) { low[side]++; break; } }
+                for (int i = 0; i < 5; i++) { high[side]++; if (!lampFace(high, front)) { high[side]--; break; } }
+                float middle = float(low[side] + high[side] + 1) * 0.5, wide = float(high[side] - low[side] + 1) * 0.5, off = p[side] - middle;
+                strength *= smoothstep(0.0, 0.4, wide - abs(off));
+                p[side] = middle + off * wide / (wide + 0.35 * t);
+            }
+        } else { // rays that fan out: the lamps closest to the foot of the wall, seen from a point below their middle
+            int side = 2 - own, found = 99;
+            float gap = 9.0; // how much closer the closest lamps are than those on the other side
+            ivec3 lamp = cell;
+            for (int row = 0; row < 2 && found == 99; row++) for (int i = 0; i < 13; i++) {
+                int j = (i + 1) / 2 * (i % 2 * 2 - 1);
+                if (float(abs(j)) > 0.9 * t + 1.0 + (found == 99 ? 0.0 : 1.0)) break; // its rays do not fan out that far
+                if (found == 0 || found != 99 && found * j > 0) continue;
+                ivec3 c = cell;
+                c[own] += row * (n[own] > 0.0 ? 1 : -1);
+                c[side] += j;
+                if (!lampFace(c, front)) continue;
+                if (found == 99) { found = j; lamp = c; }
+                else {
+                    gap = abs(p[side] - float(c[side]) - 0.5) - abs(p[side] - float(lamp[side]) - 0.5);
+                    if (gap < 0.0) lamp = c; // as many blocks away, but closer
+                    gap = abs(gap);
+                    break;
                 }
             }
-            if ((faces & front) != 0u) break;
+            if (found == 99) continue;
+            ivec3 low = lamp, high = lamp;
+            for (int i = 0; i < 6; i++) { low[side]--; if (!lampFace(low, front)) { low[side]++; break; } }
+            for (int i = 0; i < 6; i++) { high[side]++; if (!lampFace(high, front)) { high[side]--; break; } }
+            float middle = float(low[side] + high[side] + 1) * 0.5, wide = float(high[side] - low[side] + 1) * 0.5, off = p[side] - middle, spread = wide + 0.9 * t;
+            strength = smoothstep(1.0, 0.55, abs(off) / spread) * smoothstep(0.0, 1.0, gap); // no seam where one takes over from the other
+            if (strength <= 0.0) continue;
+            p[side] = middle + off * wide / spread;
+            p[own] = float(lamp[own]) + (n[own] > 0.0 ? 0.0 : 1.0) + n[own] * (0.03 + 0.30 * t);
         }
+        float more = ripple(p, ahead, axis, t) * strength;
+        if (abs(more) < 0.004) continue;
+        vec3 d = p - o;
+        float len = length(d);
+        if (!trace(o, d / len, len - 0.02, ivec3(-1), false).hit) sum += more;
     }
     return max(1.0 + sum * 0.85 * smoothstep(56.0, 44.0, length(pos)), 0.25);
 }

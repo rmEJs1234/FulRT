@@ -221,6 +221,12 @@ float lanternShape(vec3 v) {
     float side = max(max(a.x, a.y), 1e-3), across = min(a.x, a.y) / side, rise = v.y / side;
     return 0.17 + 1.20 * smoothstep(0.84, 0.60, across) * smoothstep(1.00, 0.66, rise) * smoothstep(-1.25, -0.85, rise);
 }
+// The middle of a lamp in the ground is below the ground, so for what is above it the light comes from over it
+float lightLift(uint l, ivec3 cell, vec3 p, vec3 n) {
+    float above = p.y - float(cell.y);
+    if (above < 0.55 || (l >> 27) != 0u || isLantern(l) || lightLevel(l) <= ORE_LEVEL || cell == ivec3(floor(p - n * 0.5))) return 0.0;
+    return (n.y > 0.5 ? 1.0 : 0.65) * smoothstep(0.55, 0.98, above);
+}
 float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     cell = ivec3(l & 255u, (l >> 8) & 127u, (l >> 15) & 255u);
     bool moves = (l & MOVES) != 0u;
@@ -228,10 +234,14 @@ float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     uint word = moves ? lampWord(cell) : 0u;
     vec3 d = lightPlace(cell, word) - p;
     if (isLantern(l)) d.y -= 0.25;
+    float lift = lightLift(l, cell, p, n);
+    d.y += lift;
     float d2 = dot(d, d);
     float reach = lightReach(l), window = max(1.0 - d2 / (reach * reach), 0.0);
     if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.03, 0.80, eyeShape(cell, -d)); // and a little light beside it
     if (isLantern(l)) window *= sqrt(lanternShape(-d)); // it counts twice below
+    if (lift > 0.0) window *= mix(1.0, n.y > 0.5 ? hasSkylight ? 0.65 : 0.45 : 0.8, min(lift * 1.55, 1.0)); // only its top shines there, and the Nether is red enough
+    if (isLavaLight(l)) window *= sqrt((hasSkylight ? 0.35 : 0.2) * lavaShare(vec3(cell) + 0.5)); // there is mostly a lot of it
     return max(dot(n, d) / sqrt(d2 + 1e-4), moves && d2 < 1.2 ? 0.25 : 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6) * flicker(l);
 }
 
@@ -251,6 +261,7 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
     float sum = 0.0;
     ivec3 chosen = ivec3(-1);
     bool flame = false, lantern = false;
+    uint picked = 0u;
     for (uint i = 0u; i < tries; i++) {
         uint k = count <= most ? i : min(uint((float(i) + rand()) * float(count) / float(tries)), count - 1u);
         ivec3 cell;
@@ -259,6 +270,7 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
         sum += w;
         if (w > 0.0 && rand() * sum <= w) {
             chosen = cell;
+            picked = l;
             flame = (l >> 28) != 0u;
             lantern = isLantern(l);
         }
@@ -268,6 +280,11 @@ vec3 sampleLights(vec3 p, vec3 n, uint most) {
     bool burning = word >= BURNING;
     vec3 d = lightPlace(chosen, word) + (vec3(rand(), rand(), rand()) - 0.5) * (burning ? 0.4 : 0.2) - p; // the size of a flame: a bigger light has softer shadows
     if (lantern) d.y -= 0.25;
+    float lift = lightLift(picked, chosen, p, n);
+    if (((word >> 28) & 1u) != 0u) { // its top is only drawn when no block is on it
+        d.y += lift;
+        if (isLavaLight(picked)) d.xz += (vec2(lampAim(chosen) & 255u, (lampAim(chosen) >> 8) & 255u) - 128.0) / 16.0 * min(lift * 2.0, 1.0); // see shadowcomp.csh
+    }
     if (flame && !burning) d += flameSway(flamePhase(chosen + ivec3(floor(cameraPosition)))); // and the shadows move with it
     float len = length(d);
     if (burning ? blockedToBody(p, d / len, len) : obstructed(p, d / len, len, chosen, false)) return vec3(0.0);

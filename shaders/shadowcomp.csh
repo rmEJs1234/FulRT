@@ -8,6 +8,8 @@ layout(std430, binding = 0) readonly buffer LightList { uint lightCount; uint tr
 layout(std430, binding = 1) writeonly buffer LightGrid { uint grid[]; };
 
 layout(r32ui) uniform uimage3D brickImg;
+layout(r32ui) uniform writeonly uimage3D uvSideImg;
+uniform usampler3D voxelTex;
 
 const uint KEEP = uint(GRID_STRIDE - 1);
 
@@ -16,14 +18,35 @@ int rankOf(uint l, vec3 lo, out float strength) {
     ivec3 c = ivec3(l & 255u, (l >> 8) & 127u, (l >> 15) & 255u);
     vec3 p = vec3(c) + 0.5, d = p - clamp(p, lo, lo + 16.0);
     float d2 = dot(d, d), reach = lightReach(l), level = lightLevel(l) / 15.0;
-    strength = level * level / (d2 + 16.0);
+    strength = level * level / (d2 + 16.0) * (isLavaLight(l) ? 0.3 : 1.0);
     if (d2 >= reach * reach) return 0;
     ivec3 world = c + ivec3(floor(cameraPosition));
     float chance = float(hash(uint(world.x) + hash(uint(world.y) + hash(uint(world.z)))) >> 24) / 256.0;
     return clamp(int((log2(strength) + 12.0) * 5.0 + chance * 16.0), 1, 63);
 }
 
+// A pool of lava shines from its middle, or every block of it casts its own shadow and nothing is left of any. In a lake that is only so for the shore
+// The lava keeps how far that is where a full block has the texture of its sides
+void gather(uint l) {
+    if (!isLavaLight(l)) return;
+    ivec3 c = ivec3(l & 255u, (l >> 8) & 127u, (l >> 15) & 255u);
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 81; i++) {
+        ivec2 off = ivec2(i % 9, i / 9) - 4;
+        ivec3 at = c + ivec3(off.x, 0, off.y);
+        if (any(lessThan(at.xz, ivec2(0))) || any(greaterThanEqual(at.xz, VOL.xz))) continue;
+        if (off == ivec2(0) || (texelFetch(voxelTex, at, 0).r >> 29) == 1u) sum += vec3(off, 1.0);
+    }
+    vec2 middle = sum.xy / sum.z;
+    ivec3 over = c + ivec3(round(middle.x), 1, round(middle.y));
+    if (over.y < VOL.y && texelFetch(voxelTex, over, 0).r != 0u) middle = vec2(0.0);
+    uvec2 q = uvec2(clamp(middle * 16.0 + 128.5, 0.0, 255.0));
+    imageStore(uvSideImg, c, uvec4(q.x | (q.y << 8)));
+}
 void main() {
+    uint mine = gl_GlobalInvocationID.x + 16u * (gl_GlobalInvocationID.y + 8u * gl_GlobalInvocationID.z); // 2048 of these run
+    if (mine < min(lightCount, MAX_LIGHTS)) gather(lights[mine]);
+    if (mine + 2048u < min(lightCount, MAX_LIGHTS)) gather(lights[mine + 2048u]);
     ivec3 g = ivec3(gl_GlobalInvocationID);
     int base = (g.x + GRID.x * (g.y + GRID.y * g.z)) * GRID_STRIDE;
     vec3 lo = vec3(g * 16);

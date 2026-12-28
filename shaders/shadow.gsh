@@ -309,7 +309,7 @@ void main() {
     }
     bool listed = level > 0.5 && !lava, lantern = id >= 17 && id <= 19, flame = lantern || id == 20 || id == 21 || id == 23 || id == 27 || id == 28;
     if (level > 0.5 && (id == 27 || id == 28 || ((lava || id == 29) && n.y > 0.5))) addHeat(vec3(cell) + 0.5);
-    uint word = (listed ? 1u << 30 : 0u) | (lava ? 1u << 29 : 0u) | (n.y > 0.9 && !dark ? 1u << 28 : 0u)
+    uint word = (listed ? 1u << 30 : 0u) | (lava ? 1u << 29 : 0u) | (n.y > (lava ? 0.5 : 0.9) && !dark ? 1u << 28 : 0u)
         | (uint(level + 0.5) << 24) | packWord(col);
 
     if (full) {
@@ -340,10 +340,14 @@ void main() {
     // Max keeps the result independent of draw order
     uint prev = imageAtomicMax(voxelImg, cell, word | (id == 40 ? 1u << 31 : 0u)); // leaves are marked, see isLeafBlock
     if (prev == 0u) imageStore(brickImg, cell >> 3, uvec4(1u)); // or begin1.csh would not clear it
+    if (lava && lavaShare(vec3(cell) + 0.5) > 0.0 && (imageAtomicOr(faceImg, cell, 1u << 22) >> 22 & 1u) == 0u) {
+        uint slot = atomicAdd(lightCount, 1u);
+        if (slot < MAX_LIGHTS) lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | (2u << 23);
+    }
     if (listed && ((prev >> 30) & 1u) == 0u) {
         uint slot = atomicAdd(lightCount, 1u);
         if (slot < MAX_LIGHTS) {
-            lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | ((lantern ? id == 19 ? 1u : 0u : max(uint(level + 0.5), 2u)) << 23)
+            lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | ((lantern ? id == 19 ? 1u : 0u : max(uint(level + 0.5), 3u)) << 23)
                 | (flame ? flameNow(flamePhase(cell + ivec3(floor(cameraPosition)))) << 28 : 0u);
         }
     }

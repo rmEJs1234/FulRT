@@ -258,10 +258,13 @@ vec3 applyFog(vec3 c, vec3 dir, float dist) {
 // The top four bits say how far a flame has died down at the moment, 0 for lights that burn evenly
 const uint MOVES = 1u << 27;
 const uint BURNING = 3u << 30; // its voxel word, no block has both bits and a level
-// No light has a level of 0 or 1 in the list, there these are lanterns and soul lanterns
+// No light has a level below 3 in the list, there 0 and 1 are lanterns and soul lanterns, 2 is lava
 bool isLantern(uint l) { return ((l >> 23) & 15u) < 2u; }
-float lightLevel(uint l) { uint v = (l >> 23) & 15u; return v == 0u ? 15.0 : v == 1u ? 10.0 : float(v); }
-float lightReach(uint l) { return LIGHT_RANGE * min(lightLevel(l) / 14.0, 1.0); }
+float lightLevel(uint l) { uint v = (l >> 23) & 15u; return v == 0u || v == 2u ? 15.0 : v == 1u ? 10.0 : float(v); }
+bool isLavaLight(uint l) { return ((l >> 23) & 15u) == 2u; }
+const float LAVA_NEAR = 24.0; // lava further away than this only lights what a ray leads to it from
+float lavaShare(vec3 voxel) { return smoothstep(LAVA_NEAR, LAVA_NEAR * 0.65, distance(voxel, fract(cameraPosition) + vec3(VOL) * 0.5)); }
+float lightReach(uint l) { return isLavaLight(l) ? 20.0 : LIGHT_RANGE * min(lightLevel(l) / 14.0, 1.0); } // caves are full of lava, from afar it would only keep the rays busy
 
 // Eyes shine in one direction, kept where a full block has the texture of its sides.
 // 20 bits of direction, 8 for the fifth row of the pixels that shine, 3 for how many rows there are. The other rows are where a block has the texture of its top
