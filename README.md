@@ -48,7 +48,7 @@ If it runs slowly, lower `RT_RENDER_SCALE` in the shader settings first.
 
 ## Rights and credits
 
-- FulRT: all rights reserved.
+- **Do not redistribute FulRT.** No reuploads, no modified versions, no files in modpacks. Please link to this page instead. Screenshots and videos are fine. See the [license](LICENSE.txt).
 - The mod contains NVIDIA DLSS, which is under the NVIDIA RTX SDKs License. The license and notices are inside the jar. This software contains source code provided by NVIDIA Corporation. NVIDIA and DLSS are trademarks of NVIDIA Corporation. FulRT is not made or endorsed by NVIDIA.
 - Moon imagery: [NASA's Scientific Visualization Studio, CGI Moon Kit](https://svs.gsfc.nasa.gov/4720). NASA does not endorse this project.
 - Music in the trailer: written for FulRT, played with instruments from [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) (CC0).
@@ -81,3 +81,7 @@ If it runs slowly, lower `RT_RENDER_SCALE` in the shader settings first.
 - 무거운 쉐이더예요. RTX 5080, 1440p, 모드를 여러 개 넣은 월드에서 DLSS 모드 없이 65 FPS 정도 나왔어요.
 - NVIDIA RTX 5080에서만 테스트했어요. AMD와 인텔 그래픽카드는 확인하지 못했어요.
 - v25.2 전까지 이름은 VoxelRT였어요. 여기 있는 버전은 전부 새 이름으로 바꿨어요.
+
+### 재배포 금지
+
+**허락 없이 다른 곳에 다시 올리지 마세요.** 고친 버전을 올리거나 모드팩에 파일을 넣는 것도 안 돼요. 대신 이 페이지 링크를 공유해 주세요. 스크린샷과 영상은 올려도 돼요. 자세한 건 [라이선스](LICENSE.txt)에 있어요.

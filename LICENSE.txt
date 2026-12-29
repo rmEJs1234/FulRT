@@ -1,0 +1,29 @@
+FulRT License
+Copyright (c) 2026 rmEJs1234. All rights reserved.
+
+This covers every version of the FulRT shader pack and the FulRT DLSS mod, including the versions that were called VoxelRT.
+
+You may:
+- download FulRT from https://github.com/rmEJs1234/FulRT and use it in your game
+- change it for your own use
+- share screenshots, videos and streams made with it, also if you earn money with them
+- link to the page above
+
+You may not, without written permission:
+- redistribute FulRT or any part of it, changed or not. This includes uploading it to other sites, mirrors, and adding the files to modpacks
+- sell it or put it behind a paywall or ad links
+- use its code or files in other shader packs or mods
+- say that you made it
+
+Rights that the GitHub Terms of Service give to GitHub users, such as viewing and forking on GitHub, are not affected.
+
+Third-party parts keep their own terms: NVIDIA DLSS is under the NVIDIA RTX SDKs License, which is included in the mod together with its notices. The moon imagery is from NASA's Scientific Visualization Studio.
+
+FulRT is provided "as is", without warranty of any kind. The author is not liable for any damage that comes from using it.
+
+---
+
+한국어 요약 (영어 원문이 기준입니다)
+
+- 받아서 게임에서 쓰기, 혼자 쓰려고 고치기, 스크린샷과 영상 올리기, 링크 공유는 됩니다.
+- 허락 없이 재배포하는 것은 안 됩니다. 다른 사이트에 올리기, 모드팩에 파일 넣기, 고친 버전 올리기, 판매하기, 코드를 다른 쉐이더나 모드에 쓰기, 자기가 만들었다고 하기 모두 포함됩니다.
