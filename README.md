@@ -25,7 +25,7 @@
 
 ## Requirements
 
-- Minecraft Java Edition 26.3 with Iris 1.12.3, or 26.4.1 with Iris 1.12.5
+- Minecraft Java Edition 26.3 with Iris 1.12.3, or 26.4 / 26.4.1 with Iris 1.12.5 (tested on 26.3 and 26.4.1)
 - Fabric and Sodium
 - For DLSS and RT cores: 64-bit Windows, an NVIDIA RTX graphics card and the FulRT DLSS mod
 
@@ -64,7 +64,7 @@ If it runs slowly, lower `RT_RENDER_SCALE` in the shader settings first.
 
 ### 필요한 것
 
-- 마인크래프트 자바 26.3 + Iris 1.12.3, 또는 26.4.1 + Iris 1.12.5
+- 마인크래프트 자바 26.3 + Iris 1.12.3, 또는 26.4 / 26.4.1 + Iris 1.12.5 (26.3과 26.4.1에서 테스트했어요)
 - Fabric, Sodium
 - DLSS와 RT 코어를 쓰려면: 64비트 윈도우, NVIDIA RTX 그래픽카드, FulRT DLSS 모드
 
