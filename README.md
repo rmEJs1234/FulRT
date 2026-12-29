@@ -2,9 +2,9 @@
 
 **Ray tracing shaders for Minecraft Java Edition.** Sunlight, shadows, lamps, reflections and bounced light are all traced with rays. With an NVIDIA RTX card, the optional mod adds NVIDIA DLSS Ray Reconstruction and runs the rays on RT cores.
 
-[![Watch the trailer](media/preview.webp)](media/FulRT_trailer.mp4)
+[![Watch the trailer](media/preview.webp)](https://rmejs1234.github.io/FulRT/media/FulRT_trailer.mp4)
 
-**[▶ Watch the trailer with sound](media/FulRT_trailer.mp4)** (77 seconds) · **[Download the latest version](../../releases/latest)** · [All versions](../../releases) · [한국어](#한국어)
+**[▶ Watch the trailer with sound](https://rmejs1234.github.io/FulRT/media/FulRT_trailer.mp4)** (77 seconds) · **[Download the latest version](../../releases/latest)** · [All versions](../../releases) · [한국어](#한국어)
 
 | | |
 |---|---|
@@ -60,7 +60,7 @@ If it runs slowly, lower `RT_RENDER_SCALE` in the shader settings first.
 
 **마인크래프트 자바 에디션용 레이트레이싱 쉐이더.** 햇빛, 그림자, 램프 빛, 반사, 벽에 튕긴 빛을 전부 광선으로 계산해요. NVIDIA RTX 그래픽카드가 있으면 모드를 같이 넣어서 NVIDIA DLSS와 RT 코어도 쓸 수 있어요.
 
-**[▶ 소개 영상 보기](media/FulRT_trailer.mp4)** · **[최신 버전 받기](../../releases/latest)** · [모든 버전](../../releases)
+**[▶ 소개 영상 보기](https://rmejs1234.github.io/FulRT/media/FulRT_trailer.mp4)** · **[최신 버전 받기](../../releases/latest)** · [모든 버전](../../releases)
 
 ### 필요한 것
 
