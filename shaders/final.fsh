@@ -97,9 +97,9 @@ float rainStreaks(vec3 dir, float dist, out vec3 lit) {
     lit = vec3(0.0);
     const vec2 WIND_LEAN = vec2(0.25, 0.23);
     const vec3 UP = normalize(vec3(-WIND_LEAN.x, 1.0, -WIND_LEAN.y)); // where the drops come from
-    const float GAP = 2.5, SPEED = 44.0; // blocks per second. Real drops fall at 9, but streaks this long seem to float unless they move by most of their length every frame
+    const float GAP = 3.8, SPEED = 27.0; // blocks per second. Real drops fall at 9, but streaks this long seem to float then. Much faster, or closer together, and they flicker instead of falling
     vec2 d = dir.xz + WIND_LEAN * dir.y; // leaned over with the rain, so that drops fall straight down
-    float flatness = length(d), left = 1.0, near = 1.0, cellSize = 0.34, heavy = falling() * (0.55 + 0.50 * rainGust(cameraPosition.xz) + 0.25 * thunderStrength);
+    float flatness = length(d), left = 1.0, near = 1.0, cellSize = 0.41, heavy = falling() * (0.55 + 0.50 * rainGust(cameraPosition.xz) + 0.25 * thunderStrength);
     if (flatness < 0.012) return 0.0;
     float pixel = 2.0 / (gbufferProjection[1][1] * viewHeight);
     vec2 inv = 1.0 / max(abs(d), vec2(1e-5));
@@ -120,29 +120,29 @@ float rainStreaks(vec3 dir, float dist, out vec3 lit) {
             if (t > 0.0 && t < dist) {
                 float across = abs(to.x * d.y - to.y * d.x) / flatness, w = max(0.0048 + 0.0062 * r1, t * pixel * 1.25) * (layer < 0 ? 0.55 : 1.0); // never thinner than a pixel and a half, but then more transparent
                 if (across < w) {
-                    float y = dir.y * t, fall = (y + cameraPosition.y + frameTimeCounter * SPEED * (1.0 + 0.35 * r1) * (1.0 + 0.15 * float(layer))) / GAP + r * 17.0;
+                    float y = dir.y * t, fall = (y + cameraPosition.y + frameTimeCounter * SPEED * (1.0 + 0.25 * r1) * (1.0 + 0.08 * float(layer))) / GAP + r * 17.0;
                     int drop = int(floor(fall));
-                    float r2 = hashCell(ivec3(cell, drop * 4 + layer + 40)), size = 0.8 + 1.0 * r2;
+                    float r2 = hashCell(ivec3(cell, drop * 4 + layer + 40)), size = 1.1 + 1.1 * r2;
                     float along = (fract(fall) - 0.25 - 0.5 * hashCell(ivec3(cell, drop * 4 + layer + 80))) * GAP;
                     size *= mix(0.16, 1.0, smoothstep(0.25, 1.0, flatness)); // up and down along the rain they are strokes, not rays of a star
-                    float a = smoothstep(w, 0.0, across) * smoothstep(size * 0.5, size * 0.28, abs(along)) * clamp(0.0110 / w, 0.25, 0.85);
-                    a *= smoothstep(near * 0.85, near * 1.15, away) * smoothstep(end * 1.15, end * 0.85, away) * mix(0.45, 1.0, smoothstep(0.8, 3.5, away)); // one grid fades into the next, and what is right before the eyes must not cover the view
+                    float a = smoothstep(w, 0.0, across) * smoothstep(size * 0.5, size * 0.10, abs(along)) * clamp(0.0110 / w, 0.25, 0.85);
+                    a *= smoothstep(near * 0.85, near * 1.15, away) * smoothstep(end * 1.15, end * 0.85, away) * mix(0.20, 1.0, smoothstep(0.8, 4.0, away)); // one grid fades into the next, and what is right before the eyes must not cover the view
                     if (layer < 0) a *= smoothstep(0.55, 0.40, flatness);
-                    bool shows = r2 < heavy * (layer <= 0 ? 0.70 : 0.55); // by daylight. Beside a lamp also the finer drops
+                    float shows = smoothstep(0.0, 0.15, heavy * (layer <= 0 ? 0.70 : 0.55) - r2); // by daylight. Beside a lamp also the finer drops
                     if (a > 0.03) {
                         vec3 p = dir * t, way;
                         float share;
-                        vec3 light = r2 < heavy * 1.5 ? lampsInDrop(p, dir, way, share) : vec3(0.0);
+                        vec3 light = r2 < heavy * 1.5 ? lampsInDrop(p, dir, way, share) * smoothstep(0.0, 0.2, heavy * 1.5 - r2) : vec3(0.0);
                         bool bright = lum(light) > 0.002;
-                        for (int ray = 0; ray < (bright ? 2 : 1) && (bright || shows); ray++) { // is there a roof above, does the lamp reach it
+                        for (int ray = 0; ray < (bright ? 2 : 1) && (bright || shows > 0.0); ray++) { // is there a roof above, does the lamp reach it
                             float len = length(way);
                             if (trace(toVoxel(p), ray == 0 ? UP : way / len, ray == 0 ? 1e9 : max(len - 0.6, 0.0), ivec3(-1), true).hit) {
                                 light *= ray == 0 ? 0.0 : 1.0 - share;
-                                if (ray == 0) { shows = false; break; }
+                                if (ray == 0) { shows = 0.0; break; }
                             }
                         }
                         lit += light * left * a;
-                        if (shows) left *= 1.0 - a;
+                        left *= 1.0 - a * shows;
                     }
                 }
             }
@@ -151,7 +151,7 @@ float rainStreaks(vec3 dir, float dist, out vec3 lit) {
             next[axis] += inv[axis];
         }
         near = end;
-        cellSize = layer < 0 ? 0.34 : cellSize * 1.95;
+        cellSize = layer < 0 ? 0.41 : cellSize * 1.95;
     }
     // Behind them single drops are too fine to see: they become veils that blow past, two shells of them. World-fixed as well
     for (int i = 0; i < 2; i++) {
