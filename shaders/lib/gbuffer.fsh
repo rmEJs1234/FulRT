@@ -9,6 +9,21 @@ uniform vec4 lightningBoltPosition;
 #ifdef ENTITY
 uniform int entityId;
 #endif
+#ifdef HAND
+uniform int heldItemId;
+uniform int heldItemId2;
+uniform int heldBlockLightValue;
+uniform int heldBlockLightValue2;
+uniform bool isRightHanded;
+float heldGlow(vec3 albedo) { // softer than a placed one, it is right before the eyes
+    // Iris names the item only if it has a number as a block, so the side of the screen tells whose it is. A swinging hand reaches beyond the middle
+    bool right = gl_FragCoord.x > viewWidth * 0.5;
+    int side = right == isRightHanded ? heldBlockLightValue : heldBlockLightValue2, level = side, item = right == isRightHanded ? heldItemId : heldItemId2;
+    if (side == 0 && abs(gl_FragCoord.x / viewWidth - 0.5) < 0.15) { level = max(heldBlockLightValue, heldBlockLightValue2); item = level == heldBlockLightValue ? heldItemId : heldItemId2; }
+    if (item == 30) return 0.75 * smoothstep(0.08, 0.20, albedo.b) * smoothstep(1.3, 1.8, albedo.b / max(albedo.g, 0.001)); // tears and crystals, not the black stone
+    return level < 2 ? 0.0 : item == 25 ? 0.75 : 0.75 * min(float(level) / 10.0, 1.0); // magma hardly lights anything but shines itself
+}
+#endif
 in vec2 uv;
 in vec2 lm;
 in vec4 color;
@@ -165,6 +180,9 @@ void main() {
     vec3 light = sky * (hasSkylight ? lm.y * lm.y : 1.0)
         + dyed(lightRadiance()) * max(dot(n, lightDir()), 0.0) * sunVis
         + vec3(1.0, 0.65, 0.35) * pow(lm.x, 4.0) * 1.5 + 0.02 + nightVision * 0.4;
+#ifdef HAND
+    light += heldGlow(albedo) * heldGlow(albedo) * glowOf(albedo) * LIGHT_STRENGTH;
+#endif
     float dist = length(playerPos);
     outColor = vec4(applyFog(albedo * (light + emission * LIGHT_STRENGTH), playerPos / dist, dist), c.a);
 #elif !defined SKY && !defined COLOR_ONLY
@@ -222,6 +240,9 @@ void main() {
         if (blockId == 35) { outColor.rgb = mix(albedo, albedo * vec3(2.0, 3.0, 1.1), lit); lit *= 1.8; } // tears, a warmer violet than the texture
         glow = min(sqrt(lit * 0.55 / max(glowOf(albedo), 0.03)), 1.0);
     }
+#endif
+#ifdef HAND
+    glow = heldGlow(albedo);
 #endif
 #ifdef GLOW
     glow = 1.0;

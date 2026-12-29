@@ -89,6 +89,7 @@ float sunVisibility(ivec2 px, vec3 n) {
     return mix(all.x / all.y, sum / total, smoothstep(0.15, 0.45, total / all.y)); // a dot that is like none of its neighbours is noise, an edge has its own side
 }
 
+#include "/lib/held.glsl"
 // Where the light in the hand is, seen from the camera. In front of a wall the hand does not reach into it
 vec3 handLight(bool left) {
     bool own = dot(relativeEyePosition, relativeEyePosition) < 0.25;
@@ -454,8 +455,7 @@ void main() {
             d = handLight(second == isRightHanded) - pos;
             float d2 = dot(d, d), level = float(held) / 15.0, window = max(1.0 - d2 / (LIGHT_RANGE * LIGHT_RANGE), 0.0), facing = dot(n, d) / sqrt(d2 + 1e-4);
             if (window <= 0.0 || (facing <= -0.3 && depth >= 0.56)) continue;
-            lamp = vec3[12](vec3(1.30, 0.42, 0.12), vec3(0.11, 0.55, 0.62), vec3(1.30, 0.03, 0.01), vec3(0.22, 1.0, 0.27), vec3(1.30, 0.72, 0.18), vec3(1.30, 0.38, 0.10), vec3(1.25, 0.92, 0.28),
-                    vec3(0.36, 1.0, 0.30), vec3(1.15, 0.62, 0.74), vec3(0.42, 1.0, 0.76), vec3(0.45, 0.12, 1.0), vec3(1.15, 0.88, 0.62))[item >= 20 && item <= 31 ? item - 20 : 0]
+            lamp = heldColor(item)
                 * (depth < 0.56 ? 0.05 : max(facing, 0.0) * 0.7 + 0.3) * level * level * (item == 20 || item == 21 || item == 23 ? flicker(flameNow(0.0) << 28) : 1.0) * window * window * LIGHT_STRENGTH / (d2 + 1.5)
                 * mix(0.25, 1.0, smoothstep(0.2, 1.4, d2)); // eyes would get used to what is right beside the flame
             if (depth < 0.56) { light += lamp; continue; } // the hand itself

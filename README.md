@@ -23,7 +23,7 @@
 - Glowing blocks shine in the colour of their own texture, also with resource packs
 - Mob eyes that glow in the dark, and caves that are really dark
 - Light bent by real waves on the sea floor, and air that glows around torches and lanterns
-- Volumetric clouds, light beams, rain, lightning, aurora, a moon with phases
+- Volumetric clouds, light beams, rain that lights up around lamps, lightning, aurora, a moon with phases
 - New skies for the End, a new Nether portal and End portal
 - Blocks stay blocky: no smoothing and no raised textures
 
@@ -36,7 +36,7 @@
 
 ## Install
 
-1. Download `FulRT_v26.zip` from the [latest release](../../releases/latest) and put it into the `shaderpacks` folder. Do not unzip it.
+1. Download `FulRT_v27.zip` from the [latest release](../../releases/latest) and put it into the `shaderpacks` folder. Do not unzip it.
 2. Optional, for DLSS or AMD FSR: put `fulrt-dlss-1.2.0.jar` into the `mods` folder. Remove any older version of the mod first.
 3. In the game, open Video Settings > Shader Packs and choose FulRT.
 
@@ -80,7 +80,7 @@ If it runs slowly, lower `RT_RENDER_SCALE` in the shader settings first.
 
 ### 설치
 
-1. [최신 버전](../../releases/latest)에서 `FulRT_v26.zip`을 받아 `shaderpacks` 폴더에 넣어요. 압축은 풀지 마세요.
+1. [최신 버전](../../releases/latest)에서 `FulRT_v27.zip`을 받아 `shaderpacks` 폴더에 넣어요. 압축은 풀지 마세요.
 2. DLSS나 AMD FSR을 쓰려면 `fulrt-dlss-1.2.0.jar`를 `mods` 폴더에 넣어요. 예전 버전 모드는 먼저 빼야 해요.
 3. 게임에서 비디오 설정 > 쉐이더팩을 열고 FulRT를 골라요.
 

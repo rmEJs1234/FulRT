@@ -1264,7 +1264,7 @@ vec2 rainRings(vec2 p, float dist) {
         int drop = int(floor(clock));
         vec2 centre = 0.3 + 0.4 * vec2(hashCell(ivec3(cell, drop * 2 + 100)), hashCell(ivec3(cell, drop * 2 + 101)));
         vec2 d = fract(q) - centre;
-        float r = length(d), age = fract(clock), x = (r - age * 0.32) * 42.0;
+        float r = length(d), age = fract(clock), x = (r - age * 0.36) * 34.0;
         slope += d / max(r, 1e-3) * sin(x) * exp(-x * x * 0.09) * (1.0 - age) * (1.0 - age);
     }
     return slope * strength * 0.5;
@@ -1272,7 +1272,7 @@ vec2 rainRings(vec2 p, float dist) {
 
 // p in world blocks
 vec3 waterNormal(vec2 p, float dist) {
-    vec2 s = waveSlope(p, dist) + rainRings(p, dist);
+    vec2 s = waveSlope(p, dist) + rainRings(p, dist) * 1.9;
     return normalize(vec3(-s.x, 1.0, -s.y));
 }
 

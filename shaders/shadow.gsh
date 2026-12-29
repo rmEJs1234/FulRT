@@ -10,7 +10,7 @@ layout(r32ui) uniform uimage3D headImg;
 layout(r32ui) uniform uimage3D uvSideImg;
 layout(r32ui) uniform uimage3D uvTopImg;
 layout(r32ui) uniform uimage3D brickImg;
-layout(r8) writeonly uniform image3D heatImg;
+layout(rgba32f) writeonly uniform image3D lutImg;
 layout(r32ui) uniform uimage3D maskImg;
 layout(std430, binding = 0) buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
 layout(std430, binding = 2) writeonly buffer Triangles { uint tris[]; };
@@ -76,7 +76,7 @@ void addTriangle(uint word) {
 void addHeat(vec3 v) {
     ivec3 c = (ivec3(floor(v)) - VOL / 2 + 32 + (ivec3(floor(cameraPosition)) & 1)) >> 1;
     if (all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, ivec3(32)))) {
-        imageStore(heatImg, c, vec4(1.0));
+        imageStore(lutImg, c + ivec3(0, 0, 32), vec4(1.0)); // behind the colour table
         imageStore(brickImg, ivec3(1, 16, 0), uvec4(1u));
     }
 }

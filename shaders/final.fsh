@@ -8,14 +8,20 @@
 #include "/lib/stars.glsl"
 #include "/lib/mist.glsl"
 #include "/lib/weather.glsl"
+#include "/lib/stare.glsl"
+#include "/lib/held.glsl"
 uniform sampler3D lutTex;
-uniform sampler3D heatTex;
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex10;
 uniform sampler2D colortex0;
 uniform sampler2D colortex2;
 uniform vec3 relativeEyePosition; // player to camera, not zero in third person
+uniform int heldItemId;
+uniform int heldItemId2;
+uniform int heldBlockLightValue;
+uniform int heldBlockLightValue2;
+uniform bool isRightHanded;
 in vec2 uv;
 vec2 aside = vec2(0.0); // how far away from its place the picture is read: hot air, water on the lens
 vec3 picture(ivec2 q) { return textureLod(colortex0, (vec2(q) + 0.5) / vec2(viewWidth, viewHeight) + aside, 0.0).rgb; }
@@ -33,20 +39,52 @@ vec3 blurred(vec2 p, float lod) {
         + (textureLod(colortex0, vec2(pa.x, pb.y), lod).rgb * a.x + textureLod(colortex0, pb, lod).rgb * b.x) * b.y;
 }
 
-uniform sampler2D colortex14;
+uniform sampler2D bloomTex;
 #include "/lib/bloom.glsl"
 // The light around everything, see lib/blooming.glsl
 vec3 bloom(vec2 p) {
     vec3 sum = vec3(0.0);
-    vec2 all = vec2(textureSize(colortex14, 0));
+    vec2 all = vec2(textureSize(bloomTex, 0));
     for (int k = 0; k < BLOOMS; k++) {
         ivec4 at = bloomPlace(k);
         vec2 size = vec2(at.zw), q = p * size - 0.5, f = fract(q), c = floor(q) + 0.5;
         vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3, a = w0 + w1, b = w2 + w3;
         vec2 pa = (clamp(c - 1.0 + w1 / a, vec2(0.5), size - 0.5) + vec2(at.xy)) / all, pb = (clamp(c + 1.0 + w3 / b, vec2(0.5), size - 0.5) + vec2(at.xy)) / all;
-        sum += ((textureLod(colortex14, pa, 0.0).rgb * a.x + textureLod(colortex14, vec2(pb.x, pa.y), 0.0).rgb * b.x) * a.y
-            + (textureLod(colortex14, vec2(pa.x, pb.y), 0.0).rgb * a.x + textureLod(colortex14, pb, 0.0).rgb * b.x) * b.y) * float[8](0.21, 0.19, 0.17, 0.14, 0.11, 0.08, 0.06, 0.04)[k];
+        sum += ((textureLod(bloomTex, pa, 0.0).rgb * a.x + textureLod(bloomTex, vec2(pb.x, pa.y), 0.0).rgb * b.x) * a.y
+            + (textureLod(bloomTex, vec2(pa.x, pb.y), 0.0).rgb * a.x + textureLod(bloomTex, pb, 0.0).rgb * b.x) * b.y) * float[8](0.21, 0.19, 0.17, 0.14, 0.11, 0.08, 0.06, 0.04)[k];
     }
+    return sum;
+}
+
+// Light of the lamps that a drop at p sends to the eye. Most of it goes nearly straight on, so rain in front of a lamp is the brightest.
+// strongest = the way to the lamp that gives the most, share = how much of all that one is
+vec3 lampsInDrop(vec3 p, vec3 dir, out vec3 strongest, out float share) {
+    vec3 sum = vec3(0.0);
+    float most = 0.0;
+    bool second = heldBlockLightValue2 > heldBlockLightValue;
+    int held = second ? heldBlockLightValue2 : heldBlockLightValue, count = int(min(glowCount, MAX_GLOWS));
+    strongest = vec3(0.0);
+    for (int i = held > 0 ? -1 : 0; i < count; i++) {
+        vec3 d, light;
+        if (i < 0) { // the hand
+            bool own = dot(relativeEyePosition, relativeEyePosition) < 0.25;
+            d = (own ? mat3(gbufferModelViewInverse) * vec3(second == isRightHanded ? -0.45 : 0.45, -0.35, -0.45) : -relativeEyePosition - vec3(0.0, 0.4, 0.0)) - p;
+            float level = float(held) / 15.0;
+            light = heldColor(second ? heldItemId2 : heldItemId) * level * level * 0.45;
+        } else {
+            d = glows[i].place - p;
+            light = glows[i].light;
+        }
+        float d2 = dot(d, d), window = max(1.0 - d2 / 100.0, 0.0);
+        if (window <= 0.0) continue;
+        float ahead = max(dot(d, dir) / sqrt(d2 + 1e-4), 0.0);
+        light *= window * window / (d2 + 0.6) * (0.22 + 1.3 * ahead * ahead * ahead * ahead);
+        sum += light;
+        float l = lum(light);
+        if (l > most) { most = l; strongest = d; }
+    }
+    share = most / max(lum(sum), 1e-6);
+    sum = mix(sum, vec3(lum(sum)), 0.22) * LIGHT_STRENGTH / (1.0 + 0.3 * lum(sum)); // the glint of a drop is paler than what the lamp does to a wall
     return sum;
 }
 
@@ -54,36 +92,58 @@ vec3 bloom(vec2 p) {
 // goes through the rain instead of taking it along. Further away the cells get bigger. Roofs and nearer things stop it.
 // Drawn here, after upscaling, because nothing before knows how fast a drop moves.
 // shortcut: it rains or not by the biome the camera is in, a biome border cannot have rain on one side only
-float rainStreaks(vec3 dir, float dist) {
-    const vec2 WIND_LEAN = vec2(0.16, 0.05);
-    const float GAP = 3.4, SPEED = 44.0; // blocks per second. Real drops fall at 9, but streaks this long seem to float unless they move by most of their length every frame
+// lit = what they show of the lamps around them
+float rainStreaks(vec3 dir, float dist, out vec3 lit) {
+    lit = vec3(0.0);
+    const vec2 WIND_LEAN = vec2(0.25, 0.23);
+    const vec3 UP = normalize(vec3(-WIND_LEAN.x, 1.0, -WIND_LEAN.y)); // where the drops come from
+    const float GAP = 2.5, SPEED = 44.0; // blocks per second. Real drops fall at 9, but streaks this long seem to float unless they move by most of their length every frame
     vec2 d = dir.xz + WIND_LEAN * dir.y; // leaned over with the rain, so that drops fall straight down
-    float flatness = length(d), left = 1.0, near = 1.0, cellSize = 0.42, heavy = falling() * (0.55 + 0.50 * rainGust(cameraPosition.xz) + 0.25 * thunderStrength);
-    if (flatness < 0.10) return 0.0;
+    float flatness = length(d), left = 1.0, near = 1.0, cellSize = 0.34, heavy = falling() * (0.55 + 0.50 * rainGust(cameraPosition.xz) + 0.25 * thunderStrength);
+    if (flatness < 0.012) return 0.0;
     float pixel = 2.0 / (gbufferProjection[1][1] * viewHeight);
     vec2 inv = 1.0 / max(abs(d), vec2(1e-5));
     ivec2 dirStep = ivec2(d.x < 0.0 ? -1 : 1, d.y < 0.0 ? -1 : 1);
-    for (int layer = 0; layer < 3; layer++) {
-        float end = near * (layer == 0 ? 6.0 : 2.8);
+    for (int layer = -1; layer < 3; layer++) {
+        if (layer < 0 && flatness > 0.55) continue; // the closest ones only when looking up or down, along the rain. Else they would be right in front of the eyes
+        if (layer < 0) { near = 0.16; cellSize = 0.15; }
+        float end = layer < 0 ? 1.0 : near * (layer == 0 ? 6.0 : layer == 1 ? 2.8 : 1.9);
         vec2 eye = cameraPosition.xz + WIND_LEAN * cameraPosition.y, from = (eye + d * near / flatness) / cellSize;
         ivec2 cell = ivec2(floor(from));
         vec2 next = (vec2(cell) + vec2(max(dirStep, 0)) - from) * vec2(dirStep) * inv;
-        for (int i = 0; i < 26; i++) {
-            float r = hashCell(ivec3(cell, layer)), r1 = fract(r * 97.0);
+        for (int i = 0; i < 30; i++) {
+            float r = hashCell(ivec3(cell, layer + 200)), r1 = fract(r * 97.0);
             r1 *= r1; // mostly small drops
             vec2 to = (vec2(cell) + 0.12 + 0.76 * vec2(r, r1)) * cellSize - eye;
             float t = dot(to, d) / (flatness * flatness), away = t * flatness;
             if (min(next.x, next.y) * cellSize * flatness + near > end + cellSize * 1.5 || t > dist + 1.0) break;
             if (t > 0.0 && t < dist) {
-                float across = abs(to.x * d.y - to.y * d.x) / flatness, w = max(0.0040 + 0.0048 * r1, t * pixel * 0.95); // never thinner than a pixel and a half, but then more transparent
+                float across = abs(to.x * d.y - to.y * d.x) / flatness, w = max(0.0048 + 0.0062 * r1, t * pixel * 1.25) * (layer < 0 ? 0.55 : 1.0); // never thinner than a pixel and a half, but then more transparent
                 if (across < w) {
                     float y = dir.y * t, fall = (y + cameraPosition.y + frameTimeCounter * SPEED * (1.0 + 0.35 * r1) * (1.0 + 0.15 * float(layer))) / GAP + r * 17.0;
                     int drop = int(floor(fall));
-                    float r2 = hashCell(ivec3(cell, drop * 4 + layer + 40)), size = 1.1 + 1.3 * r2;
+                    float r2 = hashCell(ivec3(cell, drop * 4 + layer + 40)), size = 0.8 + 1.0 * r2;
                     float along = (fract(fall) - 0.25 - 0.5 * hashCell(ivec3(cell, drop * 4 + layer + 80))) * GAP;
-                    float a = smoothstep(w, w * 0.2, across) * smoothstep(size * 0.5, size * 0.15, abs(along)) * clamp(0.0110 / w, 0.25, 0.85);
-                    a *= smoothstep(near * 0.85, near * 1.15, away) * smoothstep(end * 1.15, end * 0.85, away); // one grid fades into the next
-                    if (r2 < heavy * (layer == 0 ? 0.70 : 0.55) && a > 0.004 && !trace(toVoxel(dir * t), vec3(0.0, 1.0, 0.0), 1e9, ivec3(-1), true).hit) left *= 1.0 - a;
+                    size *= mix(0.16, 1.0, smoothstep(0.25, 1.0, flatness)); // up and down along the rain they are strokes, not rays of a star
+                    float a = smoothstep(w, 0.0, across) * smoothstep(size * 0.5, size * 0.28, abs(along)) * clamp(0.0110 / w, 0.25, 0.85);
+                    a *= smoothstep(near * 0.85, near * 1.15, away) * smoothstep(end * 1.15, end * 0.85, away) * mix(0.45, 1.0, smoothstep(0.8, 3.5, away)); // one grid fades into the next, and what is right before the eyes must not cover the view
+                    if (layer < 0) a *= smoothstep(0.55, 0.40, flatness);
+                    bool shows = r2 < heavy * (layer <= 0 ? 0.70 : 0.55); // by daylight. Beside a lamp also the finer drops
+                    if (a > 0.03) {
+                        vec3 p = dir * t, way;
+                        float share;
+                        vec3 light = r2 < heavy * 1.5 ? lampsInDrop(p, dir, way, share) : vec3(0.0);
+                        bool bright = lum(light) > 0.002;
+                        for (int ray = 0; ray < (bright ? 2 : 1) && (bright || shows); ray++) { // is there a roof above, does the lamp reach it
+                            float len = length(way);
+                            if (trace(toVoxel(p), ray == 0 ? UP : way / len, ray == 0 ? 1e9 : max(len - 0.6, 0.0), ivec3(-1), true).hit) {
+                                light *= ray == 0 ? 0.0 : 1.0 - share;
+                                if (ray == 0) { shows = false; break; }
+                            }
+                        }
+                        lit += light * left * a;
+                        if (shows) left *= 1.0 - a;
+                    }
                 }
             }
             int axis = next.x < next.y ? 0 : 1;
@@ -91,19 +151,20 @@ float rainStreaks(vec3 dir, float dist) {
             next[axis] += inv[axis];
         }
         near = end;
-        cellSize *= 2.1;
+        cellSize = layer < 0 ? 0.34 : cellSize * 1.95;
     }
-    // Behind them single drops are too fine to see: they become veils that blow past, three shells of them. World-fixed as well
-    for (int i = 0; i < 3; i++) {
-        float t = float[3](15.0, 27.0, 48.0)[i] / max(flatness, 0.3);
+    // Behind them single drops are too fine to see: they become veils that blow past, two shells of them. World-fixed as well
+    for (int i = 0; i < 2; i++) {
+        float t = float[2](25.0, 48.0)[i] / max(flatness, 0.3);
         if (t > dist) break;
         vec3 w = cameraPosition + dir * t;
-        vec2 q = (w.xz + WIND_LEAN * w.y) * float[3](4.6, 2.9, 1.8)[i];
-        float line = noise3(vec3(q.x, (w.y + frameTimeCounter * SPEED * 1.3) * float[3](0.42, 0.30, 0.20)[i], q.y));
+        vec2 q = (w.xz + WIND_LEAN * w.y) * float[2](2.9, 1.8)[i];
+        float line = noise3(vec3(q.x, (w.y + frameTimeCounter * SPEED * 1.3) * float[2](0.30, 0.20)[i], q.y));
         float veil = smoothstep(0.42, 0.95, line) * (0.08 + 0.34 * rainGust(w.xz)) * falling() * (0.75 + 0.25 * thunderStrength) * smoothstep(1.0, 1.15, dist / t);
-        if (veil > 0.004 && !trace(toVoxel(dir * t), vec3(0.0, 1.0, 0.0), 1e9, ivec3(-1), true).hit) left *= 1.0 - veil; // not into caves and halls
+        if (veil > 0.02 && !trace(toVoxel(dir * t), UP, 1e9, ivec3(-1), true).hit) left *= 1.0 - veil; // not into caves and halls
     }
-    return (1.0 - left) * smoothstep(0.10, 0.25, flatness);
+    lit *= smoothstep(0.012, 0.03, flatness);
+    return (1.0 - left) * smoothstep(0.012, 0.03, flatness);
 }
 
 // Eyes see detail in the shade and in bright sand at once, a film does not: shaded areas come closer to the average of
@@ -206,8 +267,8 @@ vec2 heatHaze(vec2 p) {
     float reach = min(depth >= 1.0 ? 1e9 : length(viewFromDepth(p, depth)), 28.0), sum = 0.0, at = 0.0;
     for (int i = 0; i < 14; i++) {
         float t = reach * (float(i) + 0.5) / 14.0;
-        vec3 q = (dir * t + inCells) / 64.0;
-        float h = (textureLod(heatTex, q - vec3(0.0, 1.4, 0.0) / 64.0, 0.0).r + 0.6 * textureLod(heatTex, q - vec3(0.0, 3.2, 0.0) / 64.0, 0.0).r) * smoothstep(0.5, 2.5, t) * smoothstep(28.0, 20.0, t);
+        vec3 q = (dir * t + inCells) / vec3(64.0, 64.0, 128.0) + vec3(0.0, 0.0, 0.5); // behind the colour table
+        float h = (textureLod(lutTex, q - vec3(0.0, 1.4, 0.0) / 64.0, 0.0).r + 0.6 * textureLod(lutTex, q - vec3(0.0, 3.2, 0.0) / 64.0, 0.0).r) * smoothstep(0.5, 2.5, t) * smoothstep(28.0, 20.0, t);
         sum += h;
         at += h * t;
     }
@@ -261,7 +322,9 @@ void main() {
         // a drop is a tiny lens: mostly the blurred surroundings, brightened by the sky
         vec3 lens = blurred(uv, 5.0) * 0.8 + skyRadiance(vec3(0.0, 1.0, 0.0)) * 1.7 + 0.01 + FLASH * flashNow() * 0.5;
         lens = mix(lens, vec3(lum(lens)), 0.45); // water has no colour of its own
-        c = mix(c, lens, rainStreaks(dir, dist) * 0.32 * rainHere);
+        vec3 lit;
+        float drops = rainStreaks(dir, dist, lit);
+        c = mix(c, lens, drops * 0.27 * rainHere) + lit * mix(1.0, 0.35, smoothstep(-0.05, 0.20, sunDir().y)) * rainHere;
     }
     // In rooms and caves eyes get used to the light there: how much of it, and partly its colour
     if (ivec2(gl_FragCoord.xy) == ivec2(0)) { lookAround(); measureLens(); }
@@ -287,7 +350,7 @@ void main() {
     float most = max(c.r, max(c.g, c.b));
     c = mix(film(c), c / max(most, 1e-4) * film(vec3(most)), texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r < 1.0 ? 0.5 * smoothstep(1.0, 3.0, most) : 0.0); // each channel for itself turns every bright colour white, which only the sun should be
     c = pow(c, vec3(1.0 / 2.2));
-    c = textureLod(lutTex, c * (31.0 / 32.0) + 0.5 / 32.0, 0.0).rgb;
+    c = textureLod(lutTex, (c * 31.0 + 0.5) / vec3(32.0, 32.0, 64.0), 0.0).rgb;
     initRng(ivec2(gl_FragCoord.xy));
     outColor = vec4(c + (rand() - 0.5) / 255.0, 1.0);
 }

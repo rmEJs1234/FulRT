@@ -1,4 +1,4 @@
-// Where the blurred pictures lie in colortex14: the first is a quarter of the screen, below it the others side by side. Needs common.glsl
+// Where the blurred pictures lie in bloomTex: the first is a quarter of the screen, below it the others side by side. Needs common.glsl
 const int BLOOMS = 8;
 ivec4 bloomPlace(int k) { // corner, size
     ivec2 first = ivec2(viewWidth, viewHeight) / 4;

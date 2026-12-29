@@ -2,7 +2,7 @@
 #include "/lib/common.glsl"
 #include "/lib/bloom.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-layout(rgba16f) uniform image2D colorimg14;
+layout(rgba16f) uniform image2D bloomImg;
 #if LEVEL == 0
 layout(std430, binding = 4) readonly buffer Eyes { vec4 eyes; };
 uniform sampler2D colortex0;
@@ -13,8 +13,8 @@ vec3 from(vec2 q, ivec4 place) {
     return max(mix(vec3(lum(c)), c, 1.0 + 0.4 * lamp), 0.0) * mix(0.6, 4.2, lamp);
 }
 #else
-uniform sampler2D colortex14;
-vec3 from(vec2 q, ivec4 place) { return textureLod(colortex14, (vec2(place.xy) + clamp(q, vec2(0.5), vec2(place.zw) - 0.5)) / vec2(textureSize(colortex14, 0)), 0.0).rgb; }
+uniform sampler2D bloomTex;
+vec3 from(vec2 q, ivec4 place) { return textureLod(bloomTex, (vec2(place.xy) + clamp(q, vec2(0.5), vec2(place.zw) - 0.5)) / vec2(textureSize(bloomTex, 0)), 0.0).rgb; }
 #endif
 
 void main() {
@@ -41,5 +41,5 @@ void main() {
         sum += vec4(group[i], 1.0) * w;
     }
     vec3 c = sum.rgb / sum.a;
-    imageStore(colorimg14, to.xy + at, vec4(any(isnan(c)) || any(isinf(c)) ? vec3(0.0) : c, 1.0));
+    imageStore(bloomImg, to.xy + at, vec4(any(isnan(c)) || any(isinf(c)) ? vec3(0.0) : c, 1.0));
 }
