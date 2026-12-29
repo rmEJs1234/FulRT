@@ -2,7 +2,7 @@
 layout(local_size_x = 1) in;
 const ivec3 workGroups = ivec3(1, 1, 1);
 layout(std430, binding = 0) buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
-layout(std430, binding = 4) buffer Eyes { vec4 eyes, eyesNext; float inWater, splash, boltHere, boltAge; vec4 bolt; uint cleared, fresh; float focusNear, sunSeen; }; // eyesNext is written by final.fsh, taken over between two frames
+layout(std430, binding = 4) buffer Eyes { vec4 eyes, eyesNext; float inWater, splash, boltHere, boltAge; vec4 bolt; uint cleared, fresh; float focusNear, sunSeen; vec4 plants[1280]; float lit, gaze, glare; }; // eyesNext is written by final.fsh, taken over between two frames
 layout(std430, binding = 6) buffer Stares { uint stareCount; float roomSeen, roomSoft; uint heartCount; };
 uniform int isEyeInWater;
 uniform float frameTime;
@@ -13,6 +13,13 @@ void main() {
     eyes = eyesNext;
     fresh = cleared == 0x5A17u ? 0u : 1u; // new images hold garbage
     cleared = 0x5A17u;
+    // lit: the light in the last picture. gaze: what the eyes are used to, in stops. glare: how many stops the picture is off
+    float s = log2(lit > 0.002 ? min(lit, 4.0) : 0.002), dt = min(frameTime, 0.1);
+    bool used = fresh == 0u && gaze > -20.0 && gaze < 20.0 && abs(glare) < 4.0;
+    gaze = used ? mix(gaze, s, 1.0 - exp(-dt * (s > gaze ? 0.65 : 0.5))) : s; // getting used to the dark takes longer
+    float off = s - gaze, want = clamp(sign(off) * max(abs(off) - 1.0, 0.0) * 0.8, -1.8, 2.3); // looking around in one place is less than that
+    if (want > 0.0) want *= smoothstep(-4.5, -2.0, s); // a lamp at night does not blind
+    glare = used ? mix(glare, want, 1.0 - exp(-dt * 6.0)) : 0.0;
     float now = isEyeInWater == 1 ? 1.0 : 0.0; // inWater follows within a second, splash swells and fades on the way
     inWater = fresh == 0u && inWater >= 0.0 && inWater <= 1.0 ? mix(inWater, now, 1.0 - exp(-frameTime * 3.0)) : now;
     if (abs(inWater - now) < 0.004) inWater = now;

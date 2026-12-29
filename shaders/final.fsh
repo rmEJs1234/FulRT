@@ -126,6 +126,7 @@ void lookAround() {
         sum += vec4(c / (1.0 + lum(c)), log(lum(c) + 0.002)) / 144.0;
     }
     vec4 now = vec4(sum.rgb, exp(sum.a));
+    lit = now.a;
     bool known = eyes.a > 0.0 && eyes.a < 1e4;
     eyesNext = known ? mix(eyes, now, 1.0 - exp(-frameTime * 2.0)) : now;
 }
@@ -266,7 +267,7 @@ void main() {
     if (ivec2(gl_FragCoord.xy) == ivec2(0)) { lookAround(); measureLens(); }
     c = max(c, vec3(0.0));
     if (CAMERA > 0.0) c = (c + lensFlare(uv)) * cornerShade(uv);
-    c *= localExposure(c, p, texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r >= 1.0) * EXPOSURE * 0.62;
+    c *= localExposure(c, p, texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r >= 1.0) * EXPOSURE * 0.62 * exp2(glare * CAMERA * 2.0);
     // At night the same goes for lamps in the open, under a roof on posts for example
     float room = closedIn * (1.0 - inWater), lamps = !hasSkylight ? 1.0 - inWater : max(closedIn, smoothstep(0.05, -0.08, sunDir().y) * smoothstep(1.0, 2.0, eyes.r / max(eyes.b, 1e-4))) * (1.0 - inWater);
     if (isEyeInWater < 2 && lamps > 0.0 && eyes.a > 0.0) {

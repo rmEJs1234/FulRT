@@ -1,5 +1,5 @@
 // Lightning and northern lights. Needs common.glsl and sky.glsl.
-layout(std430, binding = 4) buffer Eyes { vec4 eyes, eyesNext; float inWater, splash, boltHere, boltAge; vec4 bolt; uint cleared, fresh; float focusNear, sunSeen; }; // begin.csh follows the bolt
+layout(std430, binding = 4) buffer Eyes { vec4 eyes, eyesNext; float inWater, splash, boltHere, boltAge; vec4 bolt; uint cleared, fresh; float focusNear, sunSeen; vec4 plants[1280]; float lit, gaze, glare; }; // begin.csh follows the bolt
 uniform float damp; // 1 in the rain, dries slowly afterwards
 
 const vec3 FLASH = vec3(0.80, 0.88, 1.15);
