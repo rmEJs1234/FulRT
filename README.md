@@ -12,6 +12,9 @@
 | ![A mirror made of smooth quartz](media/mirror.jpg) | ![A mirror facing the sunset](media/seamirror.jpg) |
 | ![The End](media/end.jpg) | ![The Nether](media/nether.jpg) |
 
+> [!NOTE]
+> **Made with AI.** FulRT was made using Claude, an AI by Anthropic: the code, this page, and the trailer with its music. If you don't like AI, please don't use it.
+
 ## Features
 
 - Ray traced shadows of the sun, the moon, torches, lanterns, lava and other lights, also for mobs and players
@@ -61,6 +64,9 @@ If it runs slowly, lower `RT_RENDER_SCALE` in the shader settings first.
 **마인크래프트 자바 에디션용 레이트레이싱 쉐이더.** 햇빛, 그림자, 램프 빛, 반사, 벽에 튕긴 빛을 전부 광선으로 계산해요. NVIDIA RTX 그래픽카드가 있으면 모드를 같이 넣어서 NVIDIA DLSS와 RT 코어도 쓸 수 있어요.
 
 **[▶ 소개 영상 보기](https://rmejs1234.github.io/FulRT/media/FulRT_trailer.mp4)** · **[최신 버전 받기](../../releases/latest)** · [모든 버전](../../releases)
+
+> [!NOTE]
+> **AI로 만들었어요.** FulRT는 Anthropic의 AI인 클로드(Claude)를 이용해서 만들었어요. 코드, 이 설명글, 소개 영상과 음악까지요. AI가 싫으면 사용하지 말아 주세요.
 
 ### 필요한 것
 
