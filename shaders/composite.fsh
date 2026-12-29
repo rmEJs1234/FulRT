@@ -8,6 +8,8 @@
 #include "/lib/room.glsl"
 #include "/lib/mist.glsl"
 #include "/lib/portal.glsl"
+#include "/lib/stare.glsl"
+#include "/lib/glow.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
@@ -78,8 +80,67 @@ vec4 beyond(vec3 r, vec3 pos, float skyVis, float a, bool fromBelow) {
 }
 
 // Sunlight scattered by water on the way to the camera: broad curtains of light that fill the whole sea.
-// shortcut: nothing in the water blocks them, only how little sky reaches the camera does, so a roof right next to open water throws no gap
-vec3 waterShafts(vec3 dir, float dist) {
+// Whatever is in the water or above it leaves a gap in them. Four stretches of the view gather over time how much sun gets there, so that
+// a few rays are enough. Kept with 2 added, that tells it from what the air leaves in the same place
+vec4 sane(vec4 v) { return dot(abs(v), vec4(1.0)) < 1e6 ? v : vec4(0.0); } // also nothing for a NaN
+const float STRETCH[5] = float[5](0.0, 5.0, 12.0, 23.0, 40.0);
+vec2 lastFrame(vec3 at) { // where on the screen something was, from the middle of the pixel
+    vec4 now = gbufferProjection * (gbufferModelView * vec4(at, 1.0)), was = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(at + cameraPosition - previousCameraPosition, 1.0));
+    return was.w > 0.0 ? gl_FragCoord.xy / vec2(textureSize(colortex11, 0)) + (was.xy / was.w - now.xy / now.w) * 0.5 : vec2(-1.0);
+}
+vec4 sunInWater(vec3 dir, float dist) {
+    vec3 l = lightInWater();
+    vec4 seen;
+    vec2 off = (vec2(rand(), rand()) - 0.5) * 2.0 / vec2(textureSize(colortex11, 0));
+    for (int i = 0; i < ROUNDS(4); i++) {
+        float to = min(STRETCH[i + 1], dist), old = texture(colortex12, clamp(lastFrame(dir * mix(STRETCH[i], STRETCH[i + 1], 0.5)) + off, 0.0, 1.0))[i] - 2.0;
+        bool known = old > -0.01 && old < 1.01;
+        if (!known) old = 1.0;
+        if (to > STRETCH[i]) {
+            vec3 o = toVoxel(dir * mix(STRETCH[i], to, rand()));
+            float up = max(toVoxel(vec3(0.0, waterTop, 0.0)).y - o.y, 0.0) / l.y;
+            bool dark = false;
+            for (int leg = 0; leg < ROUNDS(2) && !dark; leg++) dark = trace(leg == 0 ? o : o + l * (up + 0.02), leg == 0 ? l : lightDir(), leg == 0 ? up : 1e9, ivec3(-1), false).hit; // up to the surface, then to the sun
+            old = mix(old, dark ? 0.0 : 1.0, known ? 0.06 : 1.0);
+        }
+        seen[i] = old;
+    }
+    return seen;
+}
+// Share of the glow around lamps that nothing keeps away from this view, gathered over time. gathered = how much of the past counts
+float lampsSeen(vec3 dir, float dist, out float gathered) {
+    float len = min(dist, 64.0), total = 0.0, most = 0.0, at = 8.0, b, a, bOf = 0.0, aOf = 1.0, sum = 0.0;
+    vec2 span, spanOf = vec2(0.0);
+    uint lamp = 0u;
+    vec3 moved = cameraPosition - previousCameraPosition;
+    gathered = 0.0;
+    for (uint i = 0u; i < min(glowCount, MAX_GLOWS); i++) {
+        float w = airOf(glows[i].place, dir, len, b, span, a) * lum(glows[i].light);
+        total += w;
+        if (w > most) { most = w; at = clamp(b, 1.0, len); }
+        if (w > 0.0 && rand() * total <= w) { lamp = glows[i].lamp; spanOf = span; bOf = b; aOf = a; }
+    }
+    float wall = min(length(dir * dist + moved), 96.0), old = 1.0;
+    vec2 uv = lastFrame(dir * at), off = (vec2(rand(), rand()) - 0.5) * 2.0 / vec2(textureSize(colortex11, 0));
+    if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)))) for (int i = 0; i < 2 && gathered == 0.0; i++) {
+        vec4 s = sane(texture(colortex11, uv + (i == 0 ? off : vec2(0.0))));
+        if (s.a > 0.0 && abs(s.b - wall) < 0.4 + 0.2 * wall) {
+            gathered = min(s.a, 31.0 / (1.0 + 20.0 * length(moved)));
+            old = clamp(sane(texture(colortex12, uv + (i == 0 ? off : vec2(0.0)))).a, 0.0, 1.5);
+        }
+    }
+    if (total < 1e-3) return old;
+    int n = gathered < 4.0 ? 4 : 1;
+    ivec3 cell = ivec3(lamp & 255u, (lamp >> 8) & 127u, (lamp >> 15) & 255u);
+    uint word = lampWord(cell);
+    for (int i = 0; i < n; i++) { // most rays start where most of the light is
+        vec3 p = toVoxel(dir * clamp(bOf + aOf * tan(mix(spanOf.x, spanOf.y, rand())), 0.0, len)), d = towardsLamp(cell, lamp, word, p, vec3(0.0, 1.0, 0.0));
+        float far = length(d);
+        if (!lampDark(p, d / far, far, cell, lamp, word)) sum += lum(tint) * (isLantern(lamp) ? lanternShape(-d) : 1.0); // shortcut: glass around a lamp only dims its glow, a colour would need two more numbers kept per pixel
+    }
+    return mix(old, sum / float(n), 1.0 / (gathered + 1.0));
+}
+vec3 waterShafts(vec3 dir, float dist, vec4 seen) {
     const int N = 14;
     float reach = min(dist, 40.0), jitter = dither(gl_FragCoord.xy);
     vec3 absorb = waterAbsorb(WATER_TINT), sum = vec3(0.0), l = lightInWater();
@@ -90,7 +151,9 @@ vec3 waterShafts(vec3 dir, float dist) {
         vec3 p = dir * t;
         vec2 q = alongLight(p + cameraPosition);
         float beam = pow(caustic(q * 0.30), 0.8) * (0.35 + 1.3 * noise2(q * 0.11 + frameTimeCounter * 0.03));
-        sum += mix(beam, 0.8, along) * exp(-absorb * (t + max(depth - p.y, 0.0)));
+        float left = 1.0; // of the sun, between the middles of the stretches
+        for (int k = 0; k < 4; k++) left = k == 0 ? seen[0] : mix(left, seen[k], clamp((t - 0.5 * (STRETCH[k - 1] + STRETCH[k])) / (0.5 * (STRETCH[k + 1] - STRETCH[k - 1])), 0.0, 1.0));
+        sum += left * mix(beam, 0.8, along) * exp(-absorb * (t + max(depth - p.y, 0.0)));
     }
     return sum / float(N) * reach * lightRadiance() * cloudShadow(dir * reach * 0.3) * smoothstep(0.05, 0.45, eyeSkyLight())
         * (min(phase(dot(dir, l), 0.25), 1.2) + 0.45) * waterBody(WATER_TINT) * 0.15;
@@ -98,7 +161,6 @@ vec3 waterShafts(vec3 dir, float dist) {
 
 // The same for air. A few samples a frame are far too noisy for a thin beam, so they are averaged over the last 48
 // frames, each frame continuing one evenly spread sequence instead of drawing new random numbers.
-vec4 sane(vec4 v) { return dot(abs(v), vec4(1.0)) < 1e6 ? v : vec4(0.0); } // also nothing for a NaN
 vec4 airShafts(vec3 dir, float dist) {
     // Air in rooms and caves is dusty, so sun coming through a hole shows as a beam
     float dust = closedIn, c = dot(dir, lightDir());
@@ -174,13 +236,21 @@ void main() {
     outRefl = vec4(0.0);
     outShafts = outBeam = vec4(0.0);
 #ifdef LIGHT_SHAFTS
-    if (hasSkylight && isEyeInWater < 2) {
+    if (isEyeInWater < 2) {
         bool air = isEyeInWater == 0;
         ivec2 at = air ? centerPixel(ivec2(gl_FragCoord.xy)) : px; // air is gathered over time, so it must not wander
         vec3 eye = viewFromDepth((vec2(at) + 0.5) / vec2(viewWidth, viewHeight), texelFetch(depthtex0, at, 0).r);
         vec3 dir = mat3(gbufferModelViewInverse) * normalize(eye);
-        if (air) outShafts = airShafts(dir, length(eye));
-        else outShafts.rgb = waterShafts(dir, length(eye));
+        initRng(ivec2(gl_FragCoord.xy));
+        if (air) {
+            float gathered, left = lampsSeen(dir, length(eye), gathered);
+            outShafts = hasSkylight ? airShafts(dir, length(eye)) : vec4(0.0, 0.0, min(length(eye), 96.0), gathered + 1.0);
+            outBeam.a = left;
+        } else if (hasSkylight) {
+            vec4 seen = sunInWater(dir, length(eye));
+            outShafts.rgb = waterShafts(dir, length(eye), seen);
+            outBeam = seen + 2.0;
+        }
     }
 #endif
 #ifdef REFLECTIONS

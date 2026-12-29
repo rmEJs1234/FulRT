@@ -7,8 +7,9 @@
 #include "/lib/mist.glsl"
 #include "/lib/weather.glsl"
 #include "/lib/stare.glsl"
-#define NO_TINT
 #include "/lib/trace.glsl"
+#include "/lib/glow.glsl"
+#include "/lib/caustic.glsl"
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
@@ -111,10 +112,10 @@ vec3 playerPos(ivec2 px, float depth) {
     return (gbufferModelViewInverse * vec4(viewFromDepth((vec2(px) + 0.5) / vec2(viewWidth, viewHeight), depth), 1.0)).xyz;
 }
 // Wave-focused sunlight on something under water
-vec3 withCaustics(vec3 color, vec3 pos, ivec2 px) {
+vec3 withCaustics(vec3 color, vec3 pos, float down, ivec2 px) {
     float sun = texelFetch(colortex6, min(px / RT_STRIDE, textureSize(colortex6, 0) - 1), 0).a - 1.0;
     sun = clamp(sun > 1.5 ? sun - 2.0 : sun, 0.0, 1.0);
-    return hasSkylight ? color * mix(1.0, caustic(alongLight(pos + cameraPosition)), sun * smoothstep(0.0, 0.1, lightDir().y) * 0.85) : color;
+    return hasSkylight ? color * mix(1.0, focused(pos + cameraPosition, down), sun * smoothstep(0.0, 0.1, lightDir().y) * 0.85) : color;
 }
 // How much water there is up to what is behind it. Only water that falls or flows shows a side, and that is a block thick. Water with the sky behind it hangs in the air, unless it is at sea level: there the ground is just not loaded
 float waterDepth(vec3 pos, vec3 n, vec3 ground, bool sky) {
@@ -146,6 +147,7 @@ vec3 throughWater(ivec2 px, vec3 pos, vec3 n, vec4 material, float skyLight) {
     vec3 ground = playerPos(q, bent), tint = material.rab, absorb = waterAbsorb(tint);
     thick = waterDepth(pos, n, ground, bent >= 1.0);
     bool lit = false;
+    float share = 0.0; // of its light that comes from the sun
 #if defined VOXELRT_DLSS && defined VOXELRT_RT
     vec4 found = coresReady != 0u && n.y > 0.5 ? uintBitsToFloat(mirrorWord(px / RT_STRIDE, 2)) : vec4(0.0);
     if (found.a != 0.0) { // a real ray went down there
@@ -153,6 +155,7 @@ vec3 throughWater(ivec2 px, vec3 pos, vec3 n, vec4 material, float skyLight) {
         ground = pos + intoWater(normalize(pos), n) * thick;
         bent = depth = 0.9;
         color = found.rgb;
+        share = float(mirrorWord(px / RT_STRIDE, 2).r & 255u) / 255.0;
         lit = true;
         vec4 view = gbufferModelView * vec4(ground, 1.0), clip = gbufferProjection * view;
         vec2 at = (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
@@ -166,16 +169,25 @@ vec3 throughWater(ivec2 px, vec3 pos, vec3 n, vec4 material, float skyLight) {
         }
     }
 #endif
-    if (bent < 1.0) color = (lit ? color : mix(color, withCaustics(color, ground, q), smoothstep(0.0, 2.5, thick) * 0.8)) * exp(-absorb * min(max(pos.y - ground.y, 0.0), thick));
+    if (bent < 1.0) color = (lit ? color * (share > 0.01 ? mix(1.0, focused(ground + cameraPosition, pos.y - ground.y), 0.8 * share * smoothstep(0.0, 0.8, thick) * smoothstep(0.0, 0.1, lightDir().y)) : 1.0)
+        : mix(color, withCaustics(color, ground, max(pos.y - ground.y, 0.0), q), smoothstep(0.0, 0.8, thick) * 0.9)) * exp(-absorb * min(max(pos.y - ground.y, 0.0), thick));
     return color * exp(-absorb * thick) + 0.7 * waterScatter(tint, skyLight * skyLight * mix(0.4, 1.0, cloudShadow(pos))) * (1.0 - exp(-absorb * thick * 1.5));
 }
 
 // What is behind glass: bent where its surface is not flat, a little out of focus the further behind it is, and darker
-// shortcut: of several panes behind each other only the first one dyes fully, the others need their own pass
+vec3 moreGlass(vec3 pos, vec3 n, vec3 v, float len) { // what is left after the glass behind the first piece
+    Glass g = lookInto(pos, v, n);
+    vec3 o = toVoxel(pos);
+    ivec3 cell = ivec3(floor(o - g.side * 0.05));
+    bool dyes = g.whole && (texelFetch(faceTex, cell, 0).r & TINTED) != 0u; // a row of one colour is one thick piece, so start before it and take the first out again
+    trace(g.whole ? o + g.side * (dyes ? 0.02 : -0.02) : o + v * (0.125 / max(-dot(v, g.side), 0.2) + 0.01), v, len, ivec3(-1), true);
+    return dyes ? min(tint / max(voxelColor(lampWord(cell)), vec3(0.02)), vec3(1.0)) : tint;
+}
 vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
     vec3 a = abs(n), side = a.x > max(a.y, a.z) ? vec3(sign(n.x), 0.0, 0.0) : a.y > a.z ? vec3(0.0, sign(n.y), 0.0) : vec3(0.0, 0.0, sign(n.z));
     vec2 bend = (mat3(gbufferModelView) * (n - side * dot(n, side))).xy * -0.07 / (1.0 + dist * 0.15) * viewHeight;
     float behind = texelFetch(depthtex1, px, 0).r, thick = behind >= 1.0 ? 40.0 : length(playerPos(px, behind) - pos);
+    vec3 more = mix(vec3(1.0), moreGlass(pos, n, pos / dist, behind >= 1.0 ? 1e9 : thick), 0.9);
     bend *= thick / (thick + 0.7); // what touches the glass is not moved
     float blur = viewHeight * 0.011 * thick / (thick + 3.0) / (1.0 + dist * 0.06), turn = dither(vec2(px) + 0.5) * 6.2831853;
     vec4 sum = vec4(0.0), found = vec4(0.0);
@@ -210,7 +222,7 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
 #endif
         vec4 there = texelFetch(colortex2, q, 0);
         if (isGlass(there) && !(rays && isPaint(there))) {
-            vec3 c = min(texelFetch(colortex0, q, 0).rgb, vec3(20.0));
+            vec3 c = min(texelFetch(colortex0, q, 0).rgb, vec3(20.0)) * more;
             sum += vec4(c, 1.0);
             if (lum(c) > lum(most)) {
                 second = most;
@@ -221,6 +233,7 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
     }
     if (rays) sum.rgb += second - most; // one spark in the raw light would be smeared into a flickering blob
     vec3 seen = sum.a > 0.0 ? sum.rgb / sum.a : texelFetch(colortex0, px, 0).rgb;
+    if (found.a > 0.0) seen = clamp(seen, found.rgb * 0.8, found.rgb * 1.25); // DLSS cannot smooth what is behind glass. The light in the picture comes from single rays there, that of the ray through the glass from several and from what is remembered
     if (rays && isPaint(texelFetch(colortex2, px, 0))) seen = mix(seen, texelFetch(colortex0, px, 0).rgb, 0.3); // the frame and the streaks stay where they are, but faint
     float strong = 1.0 - min(dye.r, min(dye.g, dye.b)) / max(max(dye.r, max(dye.g, dye.b)), 1e-3); // orange times a blue sky is grey, but such glass should show its colour
     seen = mix(seen, vec3(lum(seen)) * 2.3, 0.5 * strong);
@@ -291,7 +304,7 @@ void main() {
         }
         color = applyFog(color, pos / dist, dist);
     } else if (depth < 1.0 && isGlass(material)) color = throughGlass(px, pos, n, dist, dyeOf(material));
-    else if (isEyeInWater == 1 && depth >= 0.56 && depth < 1.0) color = withCaustics(color, pos, px);
+    else if (isEyeInWater == 1 && depth >= 0.56 && depth < 1.0) color = withCaustics(color, pos, max(waterTop - pos.y, 0.0), px);
 #ifdef REFLECTIONS
     if (depth < 1.0 && f0 > 0.01 && (isEyeInWater == 0 || (water && isEyeInWater == 1))) {
         vec4 mirrored = reflectionAt(px, -taaJitter(frameCounter) * 0.5 * vec2(viewWidth, viewHeight), n, pos, dist, material, water);
@@ -324,7 +337,9 @@ void main() {
     }
 #ifdef LIGHT_SHAFTS
     if (isEyeInWater == 0) {
-        vec3 beam = readLow(colortex12, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true).rgb * (1.0 - rainStrength) * lightRadiance();
+        vec4 low = readLow(colortex12, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true);
+        if (depth >= 0.56) color += lampAir(pos / dist, depth >= 1.0 ? 1e9 : dist) * low.a * mix(0.22, 1.0, closedIn);
+        vec3 beam = low.rgb * (1.0 - rainStrength) * lightRadiance();
         color += beam * mix(vec3(1.0), vec3(1.25, 0.97, 0.60) / (1.0 + 1.5 * lum(beam)), closedIn); // golden dust, not grey smoke in front of the wall
     }
     else color += readLow(colortex11, depthtex0, px, depth, 1, false).rgb;

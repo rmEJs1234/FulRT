@@ -1,6 +1,6 @@
 # FulRT
 
-**Ray tracing shaders for Minecraft Java Edition.** Sunlight, shadows, lamps, reflections and bounced light are all traced with rays. With an NVIDIA RTX card, the optional mod adds NVIDIA DLSS Ray Reconstruction and runs the rays on RT cores.
+**Ray tracing shaders for Minecraft Java Edition.** Sunlight, shadows, lamps, reflections and bounced light are all traced with rays. With an NVIDIA RTX card, the optional mod adds NVIDIA DLSS Ray Reconstruction and runs the rays on RT cores. It also adds AMD FSR.
 
 [![Watch the trailer](media/preview.webp)](https://rmejs1234.github.io/FulRT/media/FulRT_trailer.mp4)
 
@@ -22,6 +22,7 @@
 - Reflections on water, glass and metal. Smooth quartz is a real mirror
 - Glowing blocks shine in the colour of their own texture, also with resource packs
 - Mob eyes that glow in the dark, and caves that are really dark
+- Light bent by real waves on the sea floor, and air that glows around torches and lanterns
 - Volumetric clouds, light beams, rain, lightning, aurora, a moon with phases
 - New skies for the End, a new Nether portal and End portal
 - Blocks stay blocky: no smoothing and no raised textures
@@ -31,21 +32,22 @@
 - Minecraft Java Edition 26.3 with Iris 1.12.3, or 26.4 / 26.4.1 with Iris 1.12.5 (tested on 26.3 and 26.4.1)
 - Fabric and Sodium
 - For DLSS and RT cores: 64-bit Windows, an NVIDIA RTX graphics card and the FulRT DLSS mod
+- For AMD FSR: 64-bit Windows and the same mod
 
 ## Install
 
-1. Download `FulRT_v25.2.zip` from the [latest release](../../releases/latest) and put it into the `shaderpacks` folder. Do not unzip it.
-2. Optional, for DLSS: put `fulrt-dlss-1.1.5.jar` into the `mods` folder. Remove any older version of the mod first.
+1. Download `FulRT_v26.zip` from the [latest release](../../releases/latest) and put it into the `shaderpacks` folder. Do not unzip it.
+2. Optional, for DLSS or AMD FSR: put `fulrt-dlss-1.2.0.jar` into the `mods` folder. Remove any older version of the mod first.
 3. In the game, open Video Settings > Shader Packs and choose FulRT.
 
-With the mod running, the F3 screen shows a line that starts with "NVIDIA DLSS Ray Reconstruction". Without the mod the pack uses its own upscaler, which works on the principle of FSR 3 and contains no AMD code.
+With the mod, DLSS or AMD FSR can be chosen in the shader settings, and the F3 screen shows which one is running. AMD picks the version of FSR: FSR 4 on Radeon cards that support it, FSR 3.1 on others. Without the mod the pack uses its own upscaler. That one works on the principle of FSR 3 and contains no AMD code.
 
 If it runs slowly, lower `RT_RENDER_SCALE` in the shader settings first.
 
 ## Good to know
 
 - It is heavy. On an RTX 5080 at 1440p it ran at about 65 FPS without the mod in a modded test world.
-- Tested on an NVIDIA RTX 5080 only. AMD and Intel graphics cards have not been tested.
+- Tested on an NVIDIA RTX 5080 only. AMD and Intel graphics cards have not been tested in the game, and **FSR 4 has never been tested**. On the RTX 5080, FSR 3.1.6 looks and runs about the same as the upscaler of the pack.
 - Rays reach 128 blocks to each side of the camera and 64 up and down. Farther away, the normal light of the game is used.
 - The pack was called VoxelRT before v25.2. All versions here carry the new name. The internal id of the mod is still `voxelrt-dlss`, so that packs and mods of different versions keep working together.
 
@@ -53,6 +55,7 @@ If it runs slowly, lower `RT_RENDER_SCALE` in the shader settings first.
 
 - **Do not redistribute FulRT.** No reuploads, no modified versions, no files in modpacks. Please link to this page instead. Screenshots and videos are fine. See the [license](LICENSE.txt).
 - The mod contains NVIDIA DLSS, which is under the NVIDIA RTX SDKs License. The license and notices are inside the jar. This software contains source code provided by NVIDIA Corporation. NVIDIA and DLSS are trademarks of NVIDIA Corporation. FulRT is not made or endorsed by NVIDIA.
+- Since version 1.2.0 the mod also contains AMD FSR (FidelityFX SDK 2.4.0), unchanged, under the license of the AMD FSR SDK. The license and notices are inside the jar. AMD, Radeon and FidelityFX are trademarks of Advanced Micro Devices, Inc. FulRT is not made or endorsed by AMD.
 - Moon imagery: [NASA's Scientific Visualization Studio, CGI Moon Kit](https://svs.gsfc.nasa.gov/4720). NASA does not endorse this project.
 - Music in the trailer: written for FulRT, played with instruments from [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) (CC0).
 - Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
@@ -61,7 +64,7 @@ If it runs slowly, lower `RT_RENDER_SCALE` in the shader settings first.
 
 ## 한국어
 
-**마인크래프트 자바 에디션용 레이트레이싱 쉐이더.** 햇빛, 그림자, 램프 빛, 반사, 벽에 튕긴 빛을 전부 광선으로 계산해요. NVIDIA RTX 그래픽카드가 있으면 모드를 같이 넣어서 NVIDIA DLSS와 RT 코어도 쓸 수 있어요.
+**마인크래프트 자바 에디션용 레이트레이싱 쉐이더.** 햇빛, 그림자, 램프 빛, 반사, 벽에 튕긴 빛을 전부 광선으로 계산해요. NVIDIA RTX 그래픽카드가 있으면 모드를 같이 넣어서 NVIDIA DLSS와 RT 코어도 쓸 수 있어요. AMD FSR도 모드에 들어 있어요.
 
 **[▶ 소개 영상 보기](https://rmejs1234.github.io/FulRT/media/FulRT_trailer.mp4)** · **[최신 버전 받기](../../releases/latest)** · [모든 버전](../../releases)
 
@@ -73,19 +76,22 @@ If it runs slowly, lower `RT_RENDER_SCALE` in the shader settings first.
 - 마인크래프트 자바 26.3 + Iris 1.12.3, 또는 26.4 / 26.4.1 + Iris 1.12.5 (26.3과 26.4.1에서 테스트했어요)
 - Fabric, Sodium
 - DLSS와 RT 코어를 쓰려면: 64비트 윈도우, NVIDIA RTX 그래픽카드, FulRT DLSS 모드
+- AMD FSR을 쓰려면: 64비트 윈도우, 같은 모드
 
 ### 설치
 
-1. [최신 버전](../../releases/latest)에서 `FulRT_v25.2.zip`을 받아 `shaderpacks` 폴더에 넣어요. 압축은 풀지 마세요.
-2. DLSS를 쓰려면 `fulrt-dlss-1.1.5.jar`를 `mods` 폴더에 넣어요. 예전 버전 모드는 먼저 빼야 해요.
+1. [최신 버전](../../releases/latest)에서 `FulRT_v26.zip`을 받아 `shaderpacks` 폴더에 넣어요. 압축은 풀지 마세요.
+2. DLSS나 AMD FSR을 쓰려면 `fulrt-dlss-1.2.0.jar`를 `mods` 폴더에 넣어요. 예전 버전 모드는 먼저 빼야 해요.
 3. 게임에서 비디오 설정 > 쉐이더팩을 열고 FulRT를 골라요.
+
+모드를 넣으면 쉐이더 설정에서 DLSS와 AMD FSR 중에 고를 수 있어요. 지금 뭐가 도는지는 F3 화면에 나와요. FSR 버전은 AMD 파일이 골라요. 지원하는 라데온이면 FSR 4, 아니면 FSR 3.1이에요.
 
 모드 없이도 돼요. 그때는 FSR 3와 같은 원리로 직접 만든 업스케일을 써요. 느리면 쉐이더 설정에서 `RT_RENDER_SCALE`부터 낮춰 보세요.
 
 ### 알아둘 것
 
 - 무거운 쉐이더예요. RTX 5080, 1440p, 모드를 여러 개 넣은 월드에서 DLSS 모드 없이 65 FPS 정도 나왔어요.
-- NVIDIA RTX 5080에서만 테스트했어요. AMD와 인텔 그래픽카드는 확인하지 못했어요.
+- NVIDIA RTX 5080에서만 테스트했어요. AMD와 인텔 그래픽카드는 게임에서 확인하지 못했고, **FSR 4는 한 번도 테스트하지 못했어요**.
 - v25.2 전까지 이름은 VoxelRT였어요. 여기 있는 버전은 전부 새 이름으로 바꿨어요.
 
 ### 재배포 금지

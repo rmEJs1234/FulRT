@@ -17,7 +17,7 @@ You may not, without written permission:
 
 Rights that the GitHub Terms of Service give to GitHub users, such as viewing and forking on GitHub, are not affected.
 
-Third-party parts keep their own terms: NVIDIA DLSS is under the NVIDIA RTX SDKs License, which is included in the mod together with its notices. The moon imagery is from NASA's Scientific Visualization Studio.
+Third-party parts keep their own terms: NVIDIA DLSS is under the NVIDIA RTX SDKs License, which is included in the mod together with its notices. AMD FSR, in the mod since version 1.2.0, is under the license of the AMD FSR SDK, which is included in the same way. The moon imagery is from NASA's Scientific Visualization Studio.
 
 FulRT is provided "as is", without warranty of any kind. The author is not liable for any damage that comes from using it.
 

@@ -360,7 +360,8 @@ void main() {
             ivec2 b = (cell.xz >> 3) + ivec2(i % 3, i / 3) - 1;
             if (all(greaterThanEqual(b, ivec2(0))) && all(lessThan(b, ivec2(32)))) imageAtomicOr(brickImg, ivec3(b.x, 17, b.y), 2u);
         }
-        if (id >= 30 && id <= 36 && id != 33 && id != 35) for (int i = 0; i < 9; i++) { // this column of bricks and those around it have something that throws sunlight back, see metalGlitter. Row 0 is taken by other notes
+        if (id == 36) imageAtomicOr(brickImg, ivec3(cell.x >> 3, 17, cell.z >> 3), 4u); // a mirror, see mirroredSun
+        if (id >= 30 && id <= 34 && id != 33) for (int i = 0; i < 9; i++) { // this column of bricks and those around it have something that throws sunlight back, see metalGlitter. Row 0 is taken by other notes
             ivec2 b = (cell.xz >> 3) + ivec2(i % 3, i / 3) - 1;
             if (b.x >= 0 && b.x < 32 && b.y > 0 && b.y < 32) imageStore(brickImg, ivec3(b.x, 16, b.y), uvec4(1u));
         }

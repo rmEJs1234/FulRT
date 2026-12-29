@@ -1,8 +1,9 @@
 // The eyes of mobs shine like torches. What the air shows of that: a glow around the eyes and the beam in front of them. Needs common.glsl.
 // shadow.gsh lists the eyes, prepare.csh measures how far each beam gets
 struct Stare { vec4 place; vec4 way; }; // place from the camera, w = length of the beam; direction, w = colour and how wide the eye is
-const uint MAX_STARES = 64u, MAX_HEARTS = 4u;
-layout(std430, binding = 6) buffer Stares { uint stareCount; float roomSeen, roomSoft; uint heartCount; Stare stares[MAX_STARES]; Stare hearts[MAX_HEARTS]; uvec4 veins[MAX_HEARTS]; }; // hearts of wardens: w = how hard it beats right now. veins: 12 rows of 8 pixels, w = rows in use
+struct Glow { vec3 place; float spare; vec3 light; uint lamp; }; // from the camera, how bright it is right now, its entry in the list of lamps
+const uint MAX_STARES = 64u, MAX_HEARTS = 4u, MAX_GLOWS = 48u;
+layout(std430, binding = 6) buffer Stares { uint stareCount; float roomSeen, roomSoft; uint heartCount; Stare stares[MAX_STARES]; Stare hearts[MAX_HEARTS]; uvec4 veins[MAX_HEARTS]; uint glowCount; float glowReach, waterTop, spare; Glow glows[MAX_GLOWS]; uint slopes[]; }; // hearts of wardens: w = how hard it beats right now. veins: 12 rows of 8 pixels, w = rows in use
 const vec3 HEART = vec3(0.07, 0.80, 0.95);
 const float BEAM = 7.0;
 // half the width of an eye in steps of 1/64 block above the 9 bits of its colour

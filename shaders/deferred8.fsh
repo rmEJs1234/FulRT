@@ -152,6 +152,29 @@ vec3 waterGlitter(vec3 pos, vec3 n) {
     }
     return vec3(0.0);
 }
+// Sunlight that comes over mirrors, up to six of them. All of them stand along the axes, so however often it was thrown back it can only come
+// from eight directions, one for each choice of axes turned around. From here the way back is the same
+vec3 mirroredSun(vec3 pos, vec3 n) {
+    vec3 l = lightDir(), sum = vec3(0.0), o = toVoxel(pos) + n * (0.01 + length(pos) * 0.0005);
+    if (sunDir().y < 0.05 || skyRain > 0.9 || length(pos) > 64.0 || (texelFetch(brickTex, ivec3(int(o.x) >> 3, 17, int(o.z) >> 3), 0).r & 8u) == 0u) return sum;
+    for (int way = 1; way < ROUNDS(8); way++) {
+        vec3 d = l * vec3((way & 1) != 0 ? -1.0 : 1.0, (way & 2) != 0 ? -1.0 : 1.0, (way & 4) != 0 ? -1.0 : 1.0), p = o, left = vec3(dot(n, d));
+        if (left.x < 0.02) continue;
+        int turned = way;
+        for (int k = 0; k < 7; k++) {
+            Hit h = trace(p, d, k == 0 ? 32.0 : 1e9, ivec3(-1), false);
+            left *= tint;
+            if (!h.hit) { if (turned == 0) sum += left; break; }
+            if (h.texel.x < 0 || (texelFetch(faceTex, ivec3(floor(h.pos - h.normal * 0.01)), 0).r & SHINY) != SHINY) break;
+            int axis = abs(h.normal.x) > 0.5 ? 0 : abs(h.normal.y) > 0.5 ? 1 : 2;
+            turned ^= 1 << axis;
+            d[axis] = -d[axis];
+            p = h.pos + h.normal * 0.003;
+            left *= 0.92;
+        }
+    }
+    return sum * lightRadiance() * cloudShadow(pos) * smoothstep(64.0, 54.0, length(pos));
+}
 // Whether the first solid block that way is a polished one. Far cheaper than a ray, which has to test every blade of grass
 bool polishedAhead(vec3 o, vec3 d, float reach) {
     ivec3 cell = ivec3(floor(o)), way = ivec3(d.x < 0.0 ? -1 : 1, d.y < 0.0 ? -1 : 1, d.z < 0.0 ? -1 : 1);
@@ -182,7 +205,7 @@ vec3 metalGlitter(vec3 pos, vec3 n) {
         if (facing < 0.02 || abs(l[axis]) < 0.05 || !polishedAhead(o, d, REACH)) continue;
         Hit h = trace(o, d, REACH, ivec3(-1), true);
         if (!h.hit || h.texel.x < 0 || abs(h.normal[axis]) < 0.9) continue;
-        float shine = float[8](0.0, 1.0, 1.0, 0.6, 0.0, 0.5, 0.0, 1.0)[(texelFetch(faceTex, ivec3(floor(h.pos - h.normal * 0.01)), 0).r & SHINY) >> 19];
+        float shine = float[8](0.0, 1.0, 1.0, 0.6, 0.0, 0.5, 0.0, 0.0)[(texelFetch(faceTex, ivec3(floor(h.pos - h.normal * 0.01)), 0).r & SHINY) >> 19];
         float t = length(h.pos - o);
         if (shine <= 0.0) continue;
         vec3 dye = tint;
@@ -418,7 +441,7 @@ void main() {
         light += lightRadiance() * seen * sunSeen * cloudShadow(pos);
     }
     if (depth > 0.56) light = light * lampPicture(pos, n) + portalPicture(pos, n);
-    if (depth > 0.56 && hasSkylight) light += waterGlitter(pos, n) + metalGlitter(pos, n);
+    if (depth > 0.56 && hasSkylight) light += waterGlitter(pos, n) + metalGlitter(pos, n) + mirroredSun(pos, n);
     bool second = heldBlockLightValue2 > heldBlockLightValue;
     int held = second ? heldBlockLightValue2 : heldBlockLightValue, item = second ? heldItemId2 : heldItemId;
     // The light in the hand and the hearts of wardens, both with their own hard shadows. shortcut: with a light in each hand only the brighter one shines, trace both if that is ever missed

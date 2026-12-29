@@ -54,6 +54,15 @@ void main() {
         ivec3 b = g * 2 + ivec3(i & 1, (i >> 1) & 1, i >> 2);
         if (imageLoad(brickImg, b).r != 0u) imageAtomicMax(brickImg, ivec3(0, 16, 0), uint(b.y + 1));
     }
+    if (g.y == 0) for (int i = 0; i < 4; i++) { // which columns of bricks a mirror can send sunlight to
+        ivec2 b = g.xz * 2 + ivec2(i & 1, i >> 1);
+        bool near = false;
+        for (int k = 0; k < 81 && !near; k++) {
+            ivec2 at = b + ivec2(k % 9, k / 9) - 4;
+            near = all(greaterThanEqual(at, ivec2(0))) && all(lessThan(at, ivec2(32))) && (imageLoad(brickImg, ivec3(at.x, 17, at.y)).r & 4u) != 0u;
+        }
+        if (near) imageAtomicOr(brickImg, ivec3(b.x, 17, b.y), 8u);
+    }
     uint total = min(lightCount, MAX_LIGHTS), found = 0u, n = 0u;
     uint ranks[64];
     for (int i = 0; i < 64; i++) ranks[i] = 0u;
