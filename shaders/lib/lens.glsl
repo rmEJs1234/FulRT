@@ -41,21 +41,27 @@ vec3 depthOfField(vec3 sharp) {
     return mix(sharp, sum.rgb / sum.a, smoothstep(0.8, 2.0, wide));
 }
 
-// Glare of the sun. Light scattered in a lens falls off with the square of the distance, so there is no edge anywhere, and scratches
-// and dust make it a little uneven all around. Two or three weak, blurred ghosts, the sun mirrored between the glasses
+// Glare of the sun. Light scattered in a lens falls off with the square of the distance, so there is no edge anywhere: white where it blinds,
+// a veil further out. The six blades of the aperture bend a little of it into rays, and what the glasses mirror to each other lies as weak hexagons
+// on the line through the middle of the picture, all of it out of focus
 vec3 lensFlare(vec2 p) {
     if (sunSeen < 0.01) return vec3(0.0);
     vec4 at = gbufferProjection * vec4(normalize(sunPosition), 1.0);
     if (at.w <= 0.0) return vec3(0.0);
     vec2 wide = vec2(viewWidth / viewHeight, 1.0), sun = at.xy / at.w * 0.5 * wide, q = (p - 0.5) * wide, d = q - sun, way = d / max(length(d), 1e-4);
-    float r2 = dot(d, d);
+    float r2 = dot(d, d), r = sqrt(r2), rays = 0.0;
     float uneven = noise2(way * 2.6 + 40.0) * 0.5 + noise2(way * 7.0 + 11.0) * 0.3 + noise2(way * 19.0 + 73.0) * 0.2; // around the circle, so without a seam
-    float glare = 0.0045 / (r2 + 0.0009) * mix(1.0, 0.45 + 1.1 * uneven, smoothstep(0.0004, 0.012, r2));
-    vec3 sum = glare * mix(vec3(1.0, 0.97, 0.92), vec3(1.0, 0.84, 0.64), smoothstep(0.0, 0.06, r2)); // white where it blinds, warm further out
+    vec3 sum = 0.0070 / (r2 + 0.0014) * mix(1.0, 0.6 + 0.8 * uneven, smoothstep(0.002, 0.03, r2)) * mix(vec3(1.0, 0.97, 0.92), vec3(1.0, 0.86, 0.68), smoothstep(0.0, 0.10, r2));
     for (int i = 0; i < 3; i++) {
-        float size = float[3](0.045, 0.030, 0.150)[i];
-        vec2 g = (q + sun * float[3](0.45, 0.85, 1.30)[i]) / size;
-        sum += exp(-dot(g, g) * 1.6) * vec3[3](vec3(0.55, 0.85, 0.75), vec3(1.0, 0.70, 0.45), vec3(0.65, 0.60, 0.95))[i] * float[3](0.020, 0.028, 0.012)[i];
+        float a = 0.33 + 1.0471976 * float(i);
+        rays += exp(-abs(dot(d, vec2(-sin(a), cos(a)))) / (0.0014 + 0.013 * r));
+    }
+    sum += rays * 1.9 * exp(-r / (0.02 + 0.13 * uneven)) * vec3(1.0, 0.93, 0.82);
+    for (int i = 0; i < 6; i++) {
+        vec2 g = abs((q + sun * float[6](0.22, 0.45, 0.66, 1.00, 1.45, -0.40)[i]) * mat2(0.946, 0.324, -0.324, 0.946)) / float[6](0.020, 0.048, 0.016, 0.070, 0.120, 0.036)[i];
+        float h = max(g.x * 0.8660254 + g.y * 0.5, g.y);
+        sum += smoothstep(1.15, 0.70, h) * (0.55 + 0.45 * h * h) * vec3[6](vec3(0.70, 0.45, 1.00), vec3(1.00, 0.62, 0.35), vec3(0.45, 0.80, 0.75), vec3(0.72, 0.50, 1.00), vec3(1.00, 0.70, 0.50), vec3(1.00, 0.50, 0.70))[i]
+            * float[6](0.12, 0.08, 0.12, 0.06, 0.03, 0.07)[i] * smoothstep(0.10, 0.35, length(sun));
     }
     return sum * sunSeen * CAMERA * 2.0 * mix(vec3(1.0, 0.72, 0.42), vec3(1.0), smoothstep(0.0, 0.4, sunDir().y));
 }

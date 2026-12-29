@@ -315,7 +315,11 @@ vec3 applyFog(vec3 c, vec3 dir, float dist) {
         vec4 air = netherAir(dir, dist);
         return mix(c, air.rgb, max(air.a, edgeAmount(dist)));
     }
-    return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)) * (1.0 - 0.45 * skyRain), fogAmount(dist));
+    c = mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)) * (1.0 - 0.45 * skyRain), fogAmount(dist));
+    if (!hasSkylight || inEnd || isEyeInWater != 0) return c;
+    vec3 sun = sunDir(); // low sun lights up the haze in front of it
+    float gold = pow(max(dot(dir, sun), 0.0), 5.0) * smoothstep(0.45, 0.10, sun.y) * smoothstep(-0.10, 0.04, sun.y) * (1.0 - skyRain) * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0);
+    return mix(c, vec3(1.35, 0.66, 0.24), gold * 0.75 * (1.0 - exp(-dist * 0.010)));
 }
 
 // Torches reach as far as LIGHT_RANGE, dim lights like glow lichen less

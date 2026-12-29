@@ -128,13 +128,13 @@ float rainStreaks(vec3 dir, float dist, out vec3 lit) {
                     float a = smoothstep(w, 0.0, across) * smoothstep(size * 0.5, size * 0.10, abs(along)) * clamp(0.0110 / w, 0.25, 0.85);
                     a *= smoothstep(near * 0.85, near * 1.15, away) * smoothstep(end * 1.15, end * 0.85, away) * mix(0.20, 1.0, smoothstep(0.8, 4.0, away)); // one grid fades into the next, and what is right before the eyes must not cover the view
                     if (layer < 0) a *= smoothstep(0.55, 0.40, flatness);
-                    float shows = smoothstep(0.0, 0.15, heavy * (layer <= 0 ? 0.70 : 0.55) - r2); // by daylight. Beside a lamp also the finer drops
+                    float shows = smoothstep(0.0, 0.15, heavy * (layer <= 0 ? 0.70 : 0.55) - r2);
                     if (a > 0.03) {
                         vec3 p = dir * t, way;
                         float share;
-                        vec3 light = r2 < heavy * 1.5 ? lampsInDrop(p, dir, way, share) * smoothstep(0.0, 0.2, heavy * 1.5 - r2) : vec3(0.0);
+                        vec3 light = shows > 0.0 ? lampsInDrop(p, dir, way, share) * shows : vec3(0.0);
                         bool bright = lum(light) > 0.002;
-                        for (int ray = 0; ray < (bright ? 2 : 1) && (bright || shows > 0.0); ray++) { // is there a roof above, does the lamp reach it
+                        for (int ray = 0; ray < (bright ? 2 : 1) && shows > 0.0; ray++) { // is there a roof above, does the lamp reach it
                             float len = length(way);
                             if (trace(toVoxel(p), ray == 0 ? UP : way / len, ray == 0 ? 1e9 : max(len - 0.6, 0.0), ivec3(-1), true).hit) {
                                 light *= ray == 0 ? 0.0 : 1.0 - share;
@@ -324,7 +324,7 @@ void main() {
         lens = mix(lens, vec3(lum(lens)), 0.45); // water has no colour of its own
         vec3 lit;
         float drops = rainStreaks(dir, dist, lit);
-        c = mix(c, lens, drops * 0.27 * rainHere) + lit * mix(1.0, 0.35, smoothstep(-0.05, 0.20, sunDir().y)) * rainHere;
+        c = mix(c, lens, drops * 0.27 * rainHere) + lit / (1.0 + 4.0 * lum(lit)) * 0.35 * rainHere;
     }
     // In rooms and caves eyes get used to the light there: how much of it, and partly its colour
     if (ivec2(gl_FragCoord.xy) == ivec2(0)) { lookAround(); measureLens(); }
