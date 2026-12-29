@@ -12,7 +12,7 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, binding = 10) writeonly buffer Mirrored { uvec4 mirrored[]; }; // see lib/mirrored.glsl
 layout(push_constant) uniform Push { uint width, height, room, pad; };
-const uint EMPTY = 0u, SKY = 2u, DONE = 3u;
+const uint EMPTY = 0u, SKY = 2u, DONE = 3u, OPEN = 4u; // OPEN = the sky, and nothing of it is hidden
 const int MIRRORS = 8; // one after the other. Metal and polished blocks stop at the third
 const int LOOKS = 4;   // rays for the light of what they show. Nothing averages it later, one is far too noisy
 
@@ -103,7 +103,8 @@ void main() {
         seeWater = false;
         uint shiny = shine; // the rays for its light set both again
         through *= tint;
-        if (!h.hit) { left = SKY; break; }
+        float skyVis = skyAtEnd(skyVis, o, r, h);
+        if (!h.hit) { left = skyVis >= 1.0 ? OPEN : SKY; break; }
         if (k == 0) first = length(h.pos - o) + 0.01;
         if (h.data == WATER_WORD) { // shortcut: seen in a mirror water has no ground
             vec3 p = fromVoxel(h.pos), wave = waterNormal(p.xz + cameraPosition.xz, length(p) + first);

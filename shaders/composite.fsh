@@ -208,8 +208,8 @@ void main() {
         outRefl = uintBitsToFloat(mirrorWord(low, 0));
         vec2 last = unpackHalf2x16(b.y);
         vec3 through = vec3(unpackHalf2x16(b.x), last.x), way = decodeNormal(unpackUnorm2x16(b.z));
-        if (b.w == 2u) {
-            vec4 sky = beyond(way, pos, skyVis, last.y > 0.5 ? 1.0 : 0.0, fromBelow);
+        if (b.w == 2u || b.w == 4u) {
+            vec4 sky = beyond(way, pos, b.w == 4u ? 1.0 : skyVis, last.y > 0.5 ? 1.0 : 0.0, fromBelow);
             outRefl = vec4(outRefl.rgb + sky.rgb * through, outRefl.a > 0.0 ? outRefl.a : sky.a);
         }
         traced = true;
@@ -228,6 +228,7 @@ void main() {
             r = reflect(r, h.normal); // a mirror in a mirror
             from = h.pos + h.normal * 0.005;
         }
+        skyVis = skyAtEnd(skyVis, from, r, h);
         outRefl = h.hit ? vec4(shadeHit(h, skyVis, r), first) : beyond(r, pos, skyVis, a, fromBelow);
         outRefl.rgb *= glass;
     }

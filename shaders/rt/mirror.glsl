@@ -1491,6 +1491,15 @@ Hit look(vec3 o, vec3 d, float tMax, bool skipEntities, bool mirrored) {
     tint = dye;
     return h;
 }
+// How much sky there is where a mirrored ray ended. The mirror may hang deep inside a room and still show what is out in the open. o, d = the ray
+float skyAtEnd(float skyVis, vec3 o, vec3 d, Hit h) {
+    if (!hasSkylight || skyVis >= 1.0) return skyVis;
+    vec3 dye = tint, on = mix(d, vec3(1e-6), lessThan(abs(d), vec3(1e-6))), out3 = (vec3(greaterThan(on, vec3(0.0))) * vec3(VOL) - o) / on; // to the end of the known world
+    vec3 end = h.hit ? h.pos + h.normal * 0.01 : o + d * max(min(out3.x, min(out3.y, out3.z)) - 0.5, 0.0);
+    bool roof = trace(end, vec3(0.0, 1.0, 0.0), 1e9, ivec3(-1), true).hit;
+    tint = dye;
+    return roof ? skyVis : 1.0;
+}
 
 // The portals are holes to somewhere else, drawn in the pixels of the game. Needs lib/sky.glsl and lampWord()
 const uint NETHER = 0x9e38ffu, END = 0x9e99ffu; // the colours that shadow.gsh gives them, which is how they are told from everything else
@@ -1576,7 +1585,7 @@ bool portalSeen(uint word, vec3 pos, vec3 n, vec3 v, out vec4 seen) {
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, binding = 10) writeonly buffer Mirrored { uvec4 mirrored[]; }; // see lib/mirrored.glsl
 layout(push_constant) uniform Push { uint width, height, room, pad; };
-const uint EMPTY = 0u, SKY = 2u, DONE = 3u;
+const uint EMPTY = 0u, SKY = 2u, DONE = 3u, OPEN = 4u; // OPEN = the sky, and nothing of it is hidden
 const int MIRRORS = 8; // one after the other. Metal and polished blocks stop at the third
 const int LOOKS = 4;   // rays for the light of what they show. Nothing averages it later, one is far too noisy
 
@@ -1667,7 +1676,8 @@ void main() {
         seeWater = false;
         uint shiny = shine; // the rays for its light set both again
         through *= tint;
-        if (!h.hit) { left = SKY; break; }
+        float skyVis = skyAtEnd(skyVis, o, r, h);
+        if (!h.hit) { left = skyVis >= 1.0 ? OPEN : SKY; break; }
         if (k == 0) first = length(h.pos - o) + 0.01;
         if (h.data == WATER_WORD) { // shortcut: seen in a mirror water has no ground
             vec3 p = fromVoxel(h.pos), wave = waterNormal(p.xz + cameraPosition.xz, length(p) + first);
