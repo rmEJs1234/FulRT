@@ -1,7 +1,8 @@
 option.UPSCALE_WITH=업스케일 방식
-value.UPSCALE_WITH.0=FSR
+value.UPSCALE_WITH.0=기본
 value.UPSCALE_WITH.1=DLSS
-option.UPSCALE_WITH.comment=DLSS는 NVIDIA RTX 그래픽카드랑 FulRT DLSS 모드 1.1.4 이상이 있어야 돼요. 없으면 FSR로 돌아가요.
+value.UPSCALE_WITH.2=AMD FSR
+option.UPSCALE_WITH.comment=DLSS는 NVIDIA RTX 그래픽카드랑 FulRT DLSS 모드 1.1.4 이상, AMD FSR은 모드 1.2.0 이상이 있어야 돼요. FSR 4는 지원하는 라데온에서만 켜지고 다른 그래픽카드에선 FSR 3.1로 돌아가요. 모드가 없으면 기본 업스케일을 써요.
 option.UPSCALER=FSR 품질
 value.UPSCALER.0=TAA
 value.UPSCALER.1=전체 계산

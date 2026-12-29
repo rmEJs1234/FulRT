@@ -231,7 +231,7 @@ void main() {
     p = clamp(p + haze, 0.0, 1.0);
     aside = p - uv;
     vec3 c = wet ? throughWet(p) : hazy ? textureLod(colortex0, p, 0.0).rgb : texelFetch(colortex0, ivec2(gl_FragCoord.xy), 0).rgb;
-#if defined TAA || defined VOXELRT_DLSS
+#if defined TAA || defined VOXELRT_DLSS || defined VOXELRT_FSR
     if (SHARPNESS > 0.0 && !wet) c = sharpened(p, c);
 #endif
     if (MOTION_BLUR > 0.0 && dry > 0.0) c = mix(c, motionBlur(c), dry);

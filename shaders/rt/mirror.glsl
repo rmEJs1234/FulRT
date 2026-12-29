@@ -66,7 +66,7 @@ vec3 relativeEyePosition = frame.relativeEyePosition_.xyz;
 // The sky is left to composite.fsh. dlss-bridge/rtcore/build.py makes rt/mirror.glsl of it, the mod compiles that
 #define RT_RENDER_SCALE 33 // [25 33 50 100]
 #define TAA
-#define UPSCALE_WITH 1 // [0 1] 0 = FSR, 1 = DLSS. Read by the FulRT DLSS mod from 1.1.4 on, without it the pack always takes the first
+#define UPSCALE_WITH 1 // [0 1 2] 0 = the own upscaler, 1 = DLSS, 2 = AMD FSR. Read by the FulRT DLSS mod from 1.1.4 on (2 from 1.2.0 on), without it the pack always takes the first
 #define UPSCALER 2 // [0 1 2] only without the DLSS mod. 0 plain TAA, 1 and 2 work like FSR 3: 1 at full resolution, 2 finishes a quarter of the pixels each frame
 #define RT_SPP 1 // [1 2 4 8]
 #define RT_BOUNCES 2 // [1 2 3 4]
@@ -246,12 +246,17 @@ ivec2 quarterPixel(ivec2 q) {
     return min(q / 2 * 2 + ivec2(i & 1, (i >> 1) ^ (i & 1)), ivec2(viewWidth, viewHeight) - 1);
 }
 
+// VOXELRT_FSR is defined by the mod when AMD FSR rebuilds the picture
+#if defined VOXELRT_FSR || defined TAA && UPSCALER == 2
+#define QUARTER
+#endif
+
 // Not every pixel gets finished light when something rebuilds the picture afterwards. This is the one next to q that does
 #if defined VOXELRT_DLSS
 #define SPARSE
 #define SHADE_STRIDE RT_STRIDE
 ivec2 shadedPixel(ivec2 q) { return rayPixel(q / RT_STRIDE); }
-#elif defined TAA && UPSCALER == 2
+#elif defined QUARTER
 #define SPARSE
 #define SHADE_STRIDE 2
 ivec2 shadedPixel(ivec2 q) { return quarterPixel(q); }
@@ -273,7 +278,7 @@ ivec2 centerPixel(ivec2 low) { return min(low * RT_STRIDE + RT_STRIDE / 2, ivec2
 
 // Sub-pixel camera offset in NDC (R2 sequence, 16 frames)
 vec2 taaJitter(int frame) {
-#if defined TAA && UPSCALER == 2 && !defined VOXELRT_DLSS
+#if defined QUARTER && !defined VOXELRT_DLSS
     // A pixel is finished every fourth frame. The sequence below comes back to almost the same place after four, this one is
     // spread over the pixel both from one frame to the next and in steps of four
     int a = frame & 3, b = (frame >> 2) & 3, c = (a + b) & 3, d = (a + 2 * b) & 3;

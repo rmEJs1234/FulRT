@@ -1,7 +1,8 @@
 option.UPSCALE_WITH=Upscale with
-value.UPSCALE_WITH.0=FSR
+value.UPSCALE_WITH.0=Built-in
 value.UPSCALE_WITH.1=DLSS
-option.UPSCALE_WITH.comment=DLSS needs an NVIDIA RTX card and the FulRT DLSS mod 1.1.4 or newer. Without them the pack uses FSR.
+value.UPSCALE_WITH.2=AMD FSR
+option.UPSCALE_WITH.comment=DLSS needs an NVIDIA RTX card and the FulRT DLSS mod 1.1.4 or newer, AMD FSR the mod 1.2.0 or newer. FSR 4 only runs on the Radeon cards that support it, other cards get FSR 3.1. Without the mod the pack uses its built-in upscaler.
 option.UPSCALER=FSR quality
 value.UPSCALER.0=TAA
 value.UPSCALER.1=Full
