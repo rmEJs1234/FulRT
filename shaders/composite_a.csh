@@ -43,7 +43,12 @@ void main() {
         frame.frameTime_ = frameTime;
         frame.frameTimeCounter_ = frameTimeCounter;
         frame.hasSkylight_ = hasSkylight ? 1 : 0;
+        frame.inBasalt_ = inBasalt;
+        frame.inCrimson_ = inCrimson;
         frame.inEnd_ = inEnd ? 1 : 0;
+        frame.inNether_ = inNether ? 1 : 0;
+        frame.inSoul_ = inSoul;
+        frame.inWarped_ = inWarped;
         frame.isEyeInWater_ = isEyeInWater;
         frame.moonPhase_ = moonPhase;
         frame.nightVision_ = nightVision;

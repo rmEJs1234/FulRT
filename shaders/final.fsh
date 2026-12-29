@@ -218,6 +218,7 @@ vec2 heatHaze(vec2 p) {
 
 vec3 film(vec3 c) { return clamp(c * (2.51 * c + 0.09) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); } // ACES fit with lifted shadows
 void main() {
+    airFrom = mix(10.0, 44.0, closedIn);
     vec2 p = uv;
     float dry = 1.0 - smoothstep(0.0, 0.5, max(inWater, splash)); // what a dry lens does comes back bit by bit
     bool wet = max(inWater, splash) > 0.0;
@@ -275,6 +276,10 @@ void main() {
         vec3 tint = pow(clamp(lum(eyes.rgb) / max(eyes.rgb, vec3(1e-4)), 0.4, 3.0), vec3(eyes.r > eyes.b ? 0.35 : 0.60 * smoothstep(0.75, 0.35, 1.0 - min(eyes.r, min(eyes.g, eyes.b)) / max(max(eyes.r, max(eyes.g, eyes.b)), 1e-4)))); // to fire and to pale light, not to a violet room
         float warm = smoothstep(0.3, 0.8, 1.0 - c.b / max(c.r, 1e-4)) * (1.0 - smoothstep(2.8, 4.5, lum(c))); // the flame itself keeps its colour
         float red = hasSkylight ? 1.0 : 1.0 - smoothstep(0.06, 0.25, lum(c)); // rock, not the lava itself
+        if (inNether) { // and not the colour of the air
+            float depth = texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r;
+            red *= 1.0 - netherAir(rayDir(uv), depth >= 1.0 ? 1e9 : length(viewFromDepth(uv, depth))).a;
+        }
         c *= mix(vec3(1.0), tint, lamps * red * (1.0 - smoothstep(0.25, 1.0, lum(c)) * (1.0 - max(warm, eyes.r < eyes.b ? smoothstep(0.1, 0.35, 1.0 - c.r / max(max(c.g, c.b), 1e-4)) : 0.0)))); // what is nearly white already would turn blue
         c = mix(c, vec3(lum(c)), (hasSkylight ? 0.14 : 0.48 * red) * warm * lamps) / (1.0 + 1.8 * lum(c) * warm * lamps); // wood beside a torch is the brightest and the most orange thing there is
     }

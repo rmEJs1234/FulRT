@@ -22,7 +22,12 @@ struct Frame {
     float frameTime_;
     float frameTimeCounter_;
     int hasSkylight_;
+    float inBasalt_;
+    float inCrimson_;
     int inEnd_;
+    int inNether_;
+    float inSoul_;
+    float inWarped_;
     int isEyeInWater_;
     int moonPhase_;
     float nightVision_;
@@ -56,6 +61,11 @@ int isEyeInWater = frame.isEyeInWater_;
 ivec2 eyeBrightnessSmooth = frame.eyeBrightnessSmooth_;
 bool hasSkylight = (frame.hasSkylight_ != 0);
 bool inEnd = (frame.inEnd_ != 0);
+bool inNether = (frame.inNether_ != 0);
+float inCrimson = frame.inCrimson_;
+float inWarped = frame.inWarped_;
+float inSoul = frame.inSoul_;
+float inBasalt = frame.inBasalt_;
 int moonPhase = frame.moonPhase_;
 float cold = frame.cold_;
 float thunderStrength = frame.thunderStrength_;
@@ -105,6 +115,11 @@ const float shadowDistance = 128.0;
 const float shadowDistanceRenderMul = 1.0;
 const int shadowMapResolution = 128; // the shadow pass only collects geometry, nothing is rasterised
 const float sunPathRotation = -30.0;
+
+
+
+
+
 
 
 
@@ -348,6 +363,20 @@ vec3 skyFill(vec3 d) {
     return mix(vec3(lum(c)), c, mix(0.66, 0.38, smoothstep(0.12, 0.38, s)) * (1.0 - skyRain) + skyRain) * (1.1 + 0.35 * skyRain) * mix(vec3(1.0), vec3(2.9, 2.3, 1.7), low);
 }
 
+// The air of the Nether: smoke that gets thicker and glows over the lava sea, in the colours of the land. a = how much of it is in the way
+vec3 ofLand(vec3 wastes, vec3 crimson, vec3 warped, vec3 soul, vec3 basalt) {
+    return wastes * max(1.0 - inCrimson - inWarped - inSoul - inBasalt, 0.0) + crimson * inCrimson + warped * inWarped + soul * inSoul + basalt * inBasalt;
+}
+float airFrom = 10.0; // where it starts. Closed in, only behind everything that is dark there, see lib/room.glsl
+vec4 netherAir(vec3 dir, float dist) {
+    const float SEA = 31.0, THICK = 16.0;
+    float reach = min(max(dist - airFrom, 0.0), 400.0), rise = dir.y / THICK, x = clamp(rise * reach, -max(cameraPosition.y - SEA, 0.0) / THICK - 0.3, 30.0);
+    float low = exp(-max(cameraPosition.y - SEA, 0.0) / THICK) * (abs(x) > 1e-3 ? (1.0 - exp(-x)) / x : 1.0) * reach * 0.0075, high = reach * 0.0060; // how much of either is in the way
+    vec3 smoke = ofLand(vec3(0.080, 0.030, 0.016), vec3(0.052, 0.019, 0.023), vec3(0.018, 0.046, 0.050), vec3(0.014, 0.042, 0.056), vec3(0.054, 0.045, 0.043));
+    vec3 glow = ofLand(vec3(0.360, 0.128, 0.040), vec3(0.200, 0.064, 0.052), vec3(0.075, 0.130, 0.120), vec3(0.045, 0.120, 0.145), vec3(0.220, 0.130, 0.080));
+    return vec4((smoke * mix(1.0, 0.45, smoothstep(0.0, 0.7, dir.y)) * high + glow * low) / max(high + low, 1e-4), 1.0 - exp(-high - low));
+}
+
 float falling() { return rainStrength * smoothstep(0.40, 0.80, skyRain); }
 
 // The air itself turns distant things pale and blue, and hides where the world ends. Not from inside a cave, there it would glow
@@ -355,6 +384,10 @@ float airAmount(float dist) { return isEyeInWater == 0 ? 1.0 - exp(-0.38 * smoot
 float edgeAmount(float dist) { return smoothstep(0.74, 1.0, dist / far); }
 float fogAmount(float dist) { return 1.0 - (1.0 - airAmount(dist)) * (1.0 - edgeAmount(dist)); }
 vec3 applyFog(vec3 c, vec3 dir, float dist) {
+    if (inNether) {
+        vec4 air = netherAir(dir, dist);
+        return mix(c, air.rgb, max(air.a, edgeAmount(dist)));
+    }
     return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)) * (1.0 - 0.45 * skyRain), fogAmount(dist));
 }
 
@@ -1101,7 +1134,7 @@ vec4 moonView(vec3 d) {
 }
 
 // Land this far away fades into what is behind it, clouds included, or it would stand in front of them like cut out paper
-bool fadesIntoSky(vec3 dir, float dist) { return dist > far * 0.6 && dir.y > 0.0 && max(dir.y * dist, 0.0) + cameraPosition.y < CLOUD_LOW; }
+bool fadesIntoSky(vec3 dir, float dist) { return !inNether && dist > far * 0.6 && dir.y > 0.0 && max(dir.y * dist, 0.0) + cameraPosition.y < CLOUD_LOW; }
 
 // Thin ice clouds high above the others, combed out by the wind. a = how much of the sky they cover
 vec4 cirrus(vec3 d) {
@@ -1151,6 +1184,7 @@ vec3 endSky(vec3 d) {
 // Everything behind the clouds
 vec3 skyView(vec3 d, float sunDisc) {
     vec3 c = skyRadiance(d);
+    if (inNether) return netherAir(d, 1e9).rgb;
     if (!hasSkylight) return c;
     if (inEnd) return endSky(d);
     vec3 sun = sunDir();

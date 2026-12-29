@@ -16,7 +16,12 @@ struct Frame {
     float frameTime_;
     float frameTimeCounter_;
     int hasSkylight_;
+    float inBasalt_;
+    float inCrimson_;
     int inEnd_;
+    int inNether_;
+    float inSoul_;
+    float inWarped_;
     int isEyeInWater_;
     int moonPhase_;
     float nightVision_;

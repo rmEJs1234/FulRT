@@ -72,6 +72,11 @@ uniform int isEyeInWater;
 uniform ivec2 eyeBrightnessSmooth;
 uniform bool hasSkylight;
 uniform bool inEnd; // The End, see shaders.properties
+uniform bool inNether;
+uniform float inCrimson; // see shaders.properties
+uniform float inWarped;
+uniform float inSoul;
+uniform float inBasalt;
 uniform int worldDay;
 uniform int moonPhase; // 0 full, 4 new, 6 half and growing
 
@@ -285,6 +290,20 @@ vec3 skyFill(vec3 d) {
     return mix(vec3(lum(c)), c, mix(0.66, 0.38, smoothstep(0.12, 0.38, s)) * (1.0 - skyRain) + skyRain) * (1.1 + 0.35 * skyRain) * mix(vec3(1.0), vec3(2.9, 2.3, 1.7), low);
 }
 
+// The air of the Nether: smoke that gets thicker and glows over the lava sea, in the colours of the land. a = how much of it is in the way
+vec3 ofLand(vec3 wastes, vec3 crimson, vec3 warped, vec3 soul, vec3 basalt) {
+    return wastes * max(1.0 - inCrimson - inWarped - inSoul - inBasalt, 0.0) + crimson * inCrimson + warped * inWarped + soul * inSoul + basalt * inBasalt;
+}
+float airFrom = 10.0; // where it starts. Closed in, only behind everything that is dark there, see lib/room.glsl
+vec4 netherAir(vec3 dir, float dist) {
+    const float SEA = 31.0, THICK = 16.0;
+    float reach = min(max(dist - airFrom, 0.0), 400.0), rise = dir.y / THICK, x = clamp(rise * reach, -max(cameraPosition.y - SEA, 0.0) / THICK - 0.3, 30.0);
+    float low = exp(-max(cameraPosition.y - SEA, 0.0) / THICK) * (abs(x) > 1e-3 ? (1.0 - exp(-x)) / x : 1.0) * reach * 0.0075, high = reach * 0.0060; // how much of either is in the way
+    vec3 smoke = ofLand(vec3(0.080, 0.030, 0.016), vec3(0.052, 0.019, 0.023), vec3(0.018, 0.046, 0.050), vec3(0.014, 0.042, 0.056), vec3(0.054, 0.045, 0.043));
+    vec3 glow = ofLand(vec3(0.360, 0.128, 0.040), vec3(0.200, 0.064, 0.052), vec3(0.075, 0.130, 0.120), vec3(0.045, 0.120, 0.145), vec3(0.220, 0.130, 0.080));
+    return vec4((smoke * mix(1.0, 0.45, smoothstep(0.0, 0.7, dir.y)) * high + glow * low) / max(high + low, 1e-4), 1.0 - exp(-high - low));
+}
+
 float falling() { return rainStrength * smoothstep(0.40, 0.80, skyRain); }
 
 // The air itself turns distant things pale and blue, and hides where the world ends. Not from inside a cave, there it would glow
@@ -292,6 +311,10 @@ float airAmount(float dist) { return isEyeInWater == 0 ? 1.0 - exp(-0.38 * smoot
 float edgeAmount(float dist) { return smoothstep(0.74, 1.0, dist / far); }
 float fogAmount(float dist) { return 1.0 - (1.0 - airAmount(dist)) * (1.0 - edgeAmount(dist)); }
 vec3 applyFog(vec3 c, vec3 dir, float dist) {
+    if (inNether) {
+        vec4 air = netherAir(dir, dist);
+        return mix(c, air.rgb, max(air.a, edgeAmount(dist)));
+    }
     return mix(c, skyRadiance(vec3(dir.x, max(dir.y, 0.0), dir.z)) * (1.0 - 0.45 * skyRain), fogAmount(dist));
 }
 

@@ -135,7 +135,7 @@ vec4 moonView(vec3 d) {
 }
 
 // Land this far away fades into what is behind it, clouds included, or it would stand in front of them like cut out paper
-bool fadesIntoSky(vec3 dir, float dist) { return dist > far * 0.6 && dir.y > 0.0 && max(dir.y * dist, 0.0) + cameraPosition.y < CLOUD_LOW; }
+bool fadesIntoSky(vec3 dir, float dist) { return !inNether && dist > far * 0.6 && dir.y > 0.0 && max(dir.y * dist, 0.0) + cameraPosition.y < CLOUD_LOW; }
 
 // Thin ice clouds high above the others, combed out by the wind. a = how much of the sky they cover
 vec4 cirrus(vec3 d) {
@@ -185,6 +185,7 @@ vec3 endSky(vec3 d) {
 // Everything behind the clouds
 vec3 skyView(vec3 d, float sunDisc) {
     vec3 c = skyRadiance(d);
+    if (inNether) return netherAir(d, 1e9).rgb;
     if (!hasSkylight) return c;
     if (inEnd) return endSky(d);
     vec3 sun = sunDir();

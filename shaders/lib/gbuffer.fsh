@@ -19,6 +19,7 @@ flat in float emission;
 
 #ifdef FORWARD
 #include "/lib/trace.glsl"
+#include "/lib/room.glsl"
 #endif
 #ifdef BLOCK_ENTITY
 uniform int blockEntityId;
@@ -55,6 +56,9 @@ layout(location = 2) out vec4 outMaterial;
 #endif
 
 void main() {
+#ifdef FORWARD
+    airFrom = mix(10.0, 44.0, closedIn);
+#endif
 #ifdef LIGHTNING
     if (lightningBoltPosition.w > 0.5) discard; // lib/weather.glsl draws a better one
 #endif
@@ -173,6 +177,11 @@ void main() {
         texel += round((vec2(noise3(q), noise3(q + 31.0)) - 0.5) * 2.4);
         at = (low + mod(texel - low, wide) + 0.5) / size;
         albedo = toLinear(color.rgb * textureGrad(gtexture, at, ux, uy).rgb);
+    }
+    if (blockId == 10 && inNether) { // hotter and cooler places drift through the lava, or a lake of it is the same block over and over
+        float t = frameTimeCounter, heat = abs(n.y) > 0.5 ? noise3(vec3(grain.xz * 0.07 + t * vec2(0.012, 0.007), t * 0.03)) * 0.6 + noise3(vec3(grain.xz * 0.24 - t * vec2(0.02, 0.03), t * 0.06)) * 0.4
+            : 0.25 + 0.75 * noise3(vec3(grain.x * 1.1, grain.y * 0.20 + t * 0.6, grain.z * 1.1));
+        albedo *= mix(vec3(0.72, 0.42, 0.26), vec3(1.12, 1.03, 0.90), smoothstep(0.22, 0.72, heat));
     }
     float turn = ux.x * uy.y - ux.y * uy.x;
     float puddle = 0.0, washed = n.y > -0.5 && blockId != 10 && lm.y > 0.8 ? shoreWet(grain, n.y > 0.9 ? vec3(0.0) : n) : 0.0;

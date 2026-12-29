@@ -356,6 +356,7 @@ float lampPicture(vec3 pos, vec3 n) {
     return max(1.0 + sum * 0.85 * smoothstep(56.0, 44.0, length(pos)), 0.25);
 }
 void main() {
+    airFrom = mix(10.0, 44.0, closedIn);
     ivec2 px = ivec2(gl_FragCoord.xy);
     uv = uvOf(px);
 #if defined SPARSE && !defined VOXELRT_DLSS // these two are for every pixel

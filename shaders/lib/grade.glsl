@@ -6,6 +6,9 @@ struct Look { vec3 dark, bright; float contrast, colour; }; // tint of the shado
 Look blend(Look a, Look b, float t) { return Look(mix(a.dark, b.dark, t), mix(a.bright, b.bright, t), mix(a.contrast, b.contrast, t), mix(a.colour, b.colour, t)); }
 
 Look lookNow() {
+    if (inNether) return Look(ofLand(vec3(1.10, 0.97, 0.90), vec3(1.16, 0.90, 0.95), vec3(0.88, 1.01, 1.12), vec3(0.86, 1.00, 1.16), vec3(0.98, 0.99, 1.05)),
+        ofLand(vec3(1.06, 1.00, 0.89), vec3(1.07, 0.98, 0.91), vec3(1.02, 1.02, 0.95), vec3(0.98, 1.01, 1.00), vec3(1.05, 1.00, 0.92)),
+        ofLand(vec3(0.34), vec3(0.36), vec3(0.32), vec3(0.34), vec3(0.42)).x, ofLand(vec3(1.02), vec3(1.10), vec3(1.14), vec3(0.94), vec3(0.84)).x);
     if (!hasSkylight) { // Nether and End: shadows take the colour of the air there
         vec3 air = fogColor / max(lum(fogColor), 0.02);
         return Look(pow(clamp(air, 0.3, 2.5), vec3(0.22)), vec3(1.05, 1.00, 0.93), 0.30, 1.10);

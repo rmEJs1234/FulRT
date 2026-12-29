@@ -259,6 +259,7 @@ vec4 reflectionAt(ivec2 px, vec2 at, vec3 n, vec3 pos, float dist, vec4 material
 #endif
 
 void main() {
+    airFrom = mix(10.0, 44.0, closedIn);
     ivec2 px = ivec2(gl_FragCoord.xy);
     outHistory = vec4(0.0);
 #if defined REFLECTIONS && !defined VOXELRT_DLSS // every pixel goes on gathering what it mirrors
