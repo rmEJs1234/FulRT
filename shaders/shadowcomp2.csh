@@ -9,7 +9,7 @@ uniform usampler3D uvSideTex;
 uniform usampler3D uvTopTex;
 #ifdef VOXELRT_RT
 #include "/lib/jobs.glsl"
-layout(std430, binding = 9) writeonly buffer Sides { uint lamps[65536]; uint sides[]; }; // per face: surface word, place in the atlas, direction
+layout(std430, binding = 9) buffer Sides { uint lamps[65536]; uint sides[]; }; // per face: surface word, place in the atlas, direction
 layout(std430, binding = 11) writeonly buffer Corners { float corners[]; }; // four per face, inside the section
 
 void face(int j, ivec3 cell, ivec3 inside, int dir, bool holey, uint word) {
@@ -19,6 +19,7 @@ void face(int j, ivec3 cell, ivec3 inside, int dir, bool holey, uint word) {
     int axis = dir >> 1, u = (axis + 1) % 3, v = (axis + 2) % 3, s = int(jobs[j].quads + n) * 3, c = int(jobs[j].corners + n) * 12;
     sides[s] = word;
     sides[s + 1] = axis == 1 ? texelFetch(uvTopTex, cell, 0).r : texelFetch(uvSideTex, cell, 0).r;
+    if (axis != 1 && ((sides[s + 1] >> 30) & 1u) != 0u && stoveWay(word)[axis] * float((dir & 1) * 2 - 1) < 0.5) sides[s + 1] = texelFetch(uvTopTex, cell, 0).r;
     sides[s + 2] = uint(dir) | ((texelFetch(faceTex, cell, 0).r & SHINY) >> 19) << 3;
     for (int i = 0; i < 4; i++) {
         int k = (dir & 1) == 1 ? i : (4 - i) & 3; // counterclockwise from outside

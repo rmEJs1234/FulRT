@@ -433,6 +433,44 @@ uint flameNow(float p) {
     float t = frameTimeCounter;
     return uint(clamp((0.5 + 0.24 * sin(t * 2.3 + p) + 0.16 * sin(t * 5.1 + p * 3.0) + 0.10 * sin(t * 8.7 + p * 5.0)) * 15.0 + 0.5, 1.0, 15.0));
 }
+// Open fire: how strong it burns at the moment, 0.45 to 1. Uneven like the real thing, never a jump
+bool isStoveId(int id) { return id >= 64 && id <= 75; }
+bool isFire(int id) { return isStoveId(id) || id == 27 || id == 28; }
+float gust(float t) {
+    int i = int(floor(t));
+    float f = fract(t);
+    return mix(float(hash(uint(i)) >> 20), float(hash(uint(i + 1)) >> 20), f * f * (3.0 - 2.0 * f)) / 4095.0;
+}
+float blaze(ivec3 world) {
+    float t = frameTimeCounter + flamePhase(world) * 40.0;
+    return mix(0.45, 1.0, smoothstep(0.05, 0.95, gust(t * 1.9) * 0.58 + gust(t * 4.1 + 1000.0) * 0.33 + gust(t * 8.7 + 2000.0) * 0.09));
+}
+// What of a picture is fire, not the stone, iron or wood around it
+float fireShare(vec3 c) {
+    float most = max(c.r, max(c.g, c.b)), pure = 1.0 - min(c.r, min(c.g, c.b)) / max(most, 1e-3);
+    return (c.b > c.r ? smoothstep(0.18, 0.28, most) : smoothstep(0.36, 0.46, most)) * max(smoothstep(0.82, 0.92, pure), smoothstep(0.58, 0.74, most) * max(smoothstep(0.30, 0.45, pure), smoothstep(0.75, 0.90, most))); // sawn wood is as bright, but paler than flames of that brightness
+}
+// A furnace is a lamp with MOVES set but no body that carries it. The lowest two bits of its blue say where its fire looks out, those of its green what it is: 0 furnace, 1 blast furnace, 2 smoker
+bool isStove(uint l, uint word) { return (l & MOVES) != 0u && word < BURNING; }
+vec3 stoveWay(uint word) { return vec3[4](vec3(0.0, 0.0, -1.0), vec3(0.0, 0.0, 1.0), vec3(-1.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0))[word & 3u]; }
+vec3 stovePlace(uint word) { return stoveWay(word) * 0.46 + vec3(0.0, vec3(-0.25, -0.12, -0.30)[(word >> 8) & 3u], 0.0); } // from the middle of the block
+float stoveLobe(uint word, vec3 v) { return 1.6 * smoothstep(0.0, 0.5, dot(normalize(v), stoveWay(word))); } // v = away from its fire
+// Its light has the shape of the hole it comes out of: a wide one, three slits in a blast furnace, three flames in a smoker.
+// shortcut: measured from the game's own pictures, resource packs that move the holes keep the light of these
+float stoveShape(uint word, vec3 v) {
+    vec3 way = stoveWay(word);
+    uint kind = (word >> 8) & 3u;
+    float ahead = max(dot(v, way), 0.0), shrink = 0.35 / (0.35 + ahead), x = dot(v, vec3(way.z, 0.0, -way.x)) * shrink; // where the light went through the front, seen from a point behind it
+    float hole;
+    if (kind == 0u) hole = 1.25 * smoothstep(0.42, 0.24, abs(x));
+    else {
+        vec3 at = kind == 1u ? vec3(-0.094, 0.031, 0.156) : vec3(-0.28, -0.03, 0.25), off = abs(vec3(x) - at);
+        vec3 bars = kind == 1u ? smoothstep(vec3(0.062), vec3(0.018), off) : smoothstep(vec3(0.140), vec3(0.050), off);
+        hole = (kind == 1u ? 2.2 : 1.5) * max(bars.x, max(bars.y, bars.z));
+        if (kind == 1u) hole *= smoothstep(-0.19, -0.09, v.y * shrink); // they end above the ground
+    }
+    return stoveLobe(word, v) * mix(kind == 0u ? 0.35 : 0.22, 1.0, min(hole, 1.0)) * max(hole, 1.0);
+}
 vec3 flameSway(float p) {
     float t = frameTimeCounter;
     return vec3(sin(t * 2.1 + p) + 0.5 * sin(t * 4.7 + p * 3.0), 0.6 * sin(t * 3.3 + p * 2.0), sin(t * 2.6 + p * 4.0) + 0.5 * sin(t * 5.3 + p)) * 0.035;

@@ -40,6 +40,7 @@ uint skin[3];
 void addTriangle(uint word) {
     vec3 a = toVoxel(vPos[0]), b = toVoxel(vPos[1]), c = toVoxel(vPos[2]);
     vec3 lo = min(a, min(b, c)), hi = max(a, max(b, c));
+    if ((word >> 31) == 0u) { vec3 inwards = normalize(cross(b - a, c - a)) * 0.002; lo -= inwards; hi -= inwards; }
     vec3 mid = (lo + hi) * 0.5;
     ivec3 from = max(ivec3(floor(min(lo + 0.001, mid))), ivec3(0));
     ivec3 to = min(ivec3(floor(max(hi - 0.001, mid))), VOL - 1);
@@ -237,7 +238,7 @@ void main() {
     bool ground = renderStage == MC_RENDER_STAGE_TERRAIN_SOLID || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED;
     vec3 up = cross(vRest[1] - vRest[0], vRest[2] - vRest[0]);
     bool close = max(abs(vRest[0].x), abs(vRest[0].z)) < float(VOL.x / 2) && abs(vRest[0].y) < float(VOL.y / 2);
-    if (ground && hasSkylight && up.y > 0.4 && up.y > 0.9 * length(up) && (vId[0] < 1 || vId[0] > 3) && vId[0] <= 40) {
+    if (ground && hasSkylight && up.y > 0.4 && up.y > 0.9 * length(up) && (vId[0] < 1 || vId[0] > 3) && (vId[0] <= 40 || isStoveId(vId[0]))) {
         ivec2 block = ivec2(floor((vRest[0].xz + vRest[1].xz + vRest[2].xz) / 3.0 + fract(cameraPosition.xz))) + ivec2(floor(cameraPosition.xz));
         if (landTurn(block) == (frameCounter & 15)) { // all of a column in the same frame, or its low parts would be newer than its high ones
             uint word = (landAge(block) << 12) | uint(clamp(ceil(max(vRest[0].y, max(vRest[1].y, vRest[2].y)) + cameraPosition.y - 0.02) + 2048.0, 1.0, 4095.0));
@@ -247,7 +248,7 @@ void main() {
     }
     if (!close && max(abs(vRest[0].x), abs(vRest[0].z)) > float(VOL.x / 2 + 6)) return;
     if (abs(vPos[0].y) > float(VOL.y / 2 + 4)) return;
-    if (vId[0] > 40 && dot(vPos[0], vPos[0]) > 72.0 * 72.0) return; // grass that far away has no shadow worth the space
+    if (vId[0] > 40 && vId[0] <= 44 && dot(vPos[0], vPos[0]) > 72.0 * 72.0) return; // grass that far away has no shadow worth the space
     bool terrain = renderStage == MC_RENDER_STAGE_TERRAIN_SOLID || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT
         || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED || renderStage == MC_RENDER_STAGE_TERRAIN_TRANSLUCENT;
     vec3 n = cross(vRest[1] - vRest[0], vRest[2] - vRest[0]);
@@ -340,6 +341,8 @@ void main() {
         // Fire is drawn nearly white, so these have their colours here. All others tell it themselves
         vec3 fire = lava ? vec3(1.0, 0.45, 0.14) : id == 20 || id == 18 || id == 27 ? vec3(1.0, 0.60, 0.30) : id == 29 ? vec3(1.0, 0.46, 0.18) : id == 35 ? vec3(0.68, 0.22, 1.0) : id == 37 ? vec3(0.62, 0.22, 1.0)
             : id == 21 || id == 19 || id == 28 ? vec3(0.35, 0.85, 1.0) : id == 22 ? vec3(1.0, 0.18, 0.09) : id == 23 || id == 17 ? vec3(0.50, 1.0, 0.55) : vec3(0.0);
+        if (isStoveId(id)) fire = vec3(1.0, 0.60, 0.30);
+        if (isFire(id)) fire *= pow(vec3(blaze(cell + ivec3(floor(cameraPosition)))), vec3(0.45, 0.52, 0.60)); // a low fire is redder
         if (fire.b > 0.0) col = fire;
         else { // the average of its texture. Bright and colourful pixels count more than the frame around them, for ores only the mineral counts
             vec2 half_ = max(abs(vUv[0] - vMidUv[0]), max(abs(vUv[1] - vMidUv[0]), abs(vUv[2] - vMidUv[0])));
@@ -359,10 +362,11 @@ void main() {
             if (dark) col.r = 0.0;
         }
     }
-    bool listed = level > 0.5 && !lava, lantern = id >= 17 && id <= 19, flame = lantern || id == 20 || id == 21 || id == 23 || id == 27 || id == 28;
+    bool listed = level > 0.5 && !lava, lantern = id >= 17 && id <= 19, stove = isStoveId(id), flame = lantern || stove || id == 20 || id == 21 || id == 23 || id == 27 || id == 28;
     if (level > 0.5 && (id == 27 || id == 28 || ((lava || id == 29) && n.y > 0.5))) addHeat(vec3(cell) + 0.5);
     uint word = (listed ? 1u << 30 : 0u) | (lava ? 1u << 29 : 0u) | (n.y > (lava ? 0.5 : 0.9) && !dark ? 1u << 28 : 0u)
         | (uint(level + 0.5) << 24) | packWord(col);
+    if (stove) word = (word & ~0x303u) | uint(id & 3) | (uint(id - 64) >> 2 << 8);
 
     if (full) {
         if (!inVolume(cell)) return;
@@ -384,7 +388,7 @@ void main() {
         uvec2 m = uvec2(vMidUv[0] * size * 0.5 + 0.5);
         uint tile = (opaque ? 1u << 31 : 0u) | (uint(log2(max(max(ext.x, ext.y), 1.0)) + 0.5) << 26) | (min(m.y, 8191u) << 13) | min(m.x, 8191u);
         if (axis == 1) imageAtomicMax(uvTopImg, cell, tile | (n.y > 0.0 ? 1u << 30 : 0u)); // rather the top than the bottom
-        else imageAtomicMax(uvSideImg, cell, tile);
+        else imageAtomicMax(uvSideImg, cell, tile | (stove && dot(n, stoveWay(word)) > 0.5 ? 1u << 30 : 0u));
     } else if (!(an.y < 0.01 && abs(an.x - an.z) < 0.01 && n.x < 0.0)) { // cross plants store both sides, one is enough
         addTriangle(word);
     }
@@ -401,7 +405,7 @@ void main() {
         uint slot = atomicAdd(lightCount, 1u);
         if (slot < MAX_LIGHTS) {
             lights[slot] = uint(cell.x) | (uint(cell.y) << 8) | (uint(cell.z) << 15) | ((lantern ? id == 19 ? 1u : 0u : max(uint(level + 0.5), 3u)) << 23)
-                | (flame ? flameNow(flamePhase(cell + ivec3(floor(cameraPosition)))) << 28 : 0u);
+                | (stove ? MOVES : 0u) | (isFire(id) ? 1u << 28 : flame ? flameNow(flamePhase(cell + ivec3(floor(cameraPosition)))) << 28 : 0u);
         }
     }
 }

@@ -40,6 +40,7 @@ void main() {
     color.a = 1.0; // separateAo: alpha is vanilla AO, which the traced light replaces
     blockId = faceId(mc_Entity.x, gl_Color.rgb);
     emission = at_midBlock.w / 15.0;
+    if (isFire(blockId)) emission *= sqrt(blaze(ivec3(floor(toVoxel(playerPos + at_midBlock.xyz / 64.0))) + ivec3(floor(cameraPosition)))); // the same as in shadow.gsh
     tileMid = mc_midTexCoord;
     tileHalf = abs(uv - mc_midTexCoord);
 #endif

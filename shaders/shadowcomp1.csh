@@ -23,7 +23,7 @@ void main() {
     uint f = whole ? texelFetch(faceTex, cell, 0).r & (0x3f3fu | TINTED | WATER_TOP | SHINY) : 0u;
     if (f != 0u) {
         uint word = texelFetch(voxelTex, cell, 0).r;
-        if (((word >> 24) & 15u) != 0u) word &= 0xff000000u; // sea lanterns move, and their colour with them: their place in the block texture says enough
+        if (((word >> 24) & 15u) != 0u) word &= ((word >> 24) & 15u) == 13u ? 0xff000303u : 0xff000000u; // sea lanterns move, and their colour with them: their place in the block texture says enough
         atomicAdd(sum, hash(word + hash(texelFetch(uvSideTex, cell, 0).r + hash(texelFetch(uvTopTex, cell, 0).r + hash(f + hash(uint(inside.x | inside.y << 4 | inside.z << 8)))))));
         atomicAdd(solids, uint(bitCount(f & 63u)));
         uint more = uint(bitCount((f >> 8) & 63u & ~f)) + ((f & WATER_TOP) != 0u ? 1u : 0u);

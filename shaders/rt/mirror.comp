@@ -33,7 +33,7 @@ vec3 shade(Hit h, vec3 way, float skyVis, vec3 through) {
     }
     vec3 light = (rest + sun * clear) / float(LOOKS) + capped(bouncedAt(h, skyVis), 12.0) + mix(0.004, 0.0001, closedIn) + nightVision * 0.4;
     sunShare = min(lum(sun) * clear / float(LOOKS) / max(lum(light), 1e-6), 1.0);
-    return albedo * (light + (((h.data >> 24) & 15u) != 0u ? emittedLight(h.data) : vec3(0.0)));
+    return albedo * (light + glowSeen(h, albedo));
 }
 
 void main() {

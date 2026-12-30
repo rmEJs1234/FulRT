@@ -33,13 +33,15 @@ void main() {
     memoryBarrierBuffer(); barrier();
     for (uint k = s; k < min(lightCount, MAX_LIGHTS); k += 64u) {
         uint l = lights[k];
-        if (isLavaLight(l) || (l & MOVES) != 0u || lightLevel(l) <= ORE_LEVEL) continue; // eyes have their own, see lib/stare.glsl
+        if (isLavaLight(l) || lightLevel(l) <= ORE_LEVEL) continue; // eyes have their own, see lib/stare.glsl
         ivec3 cell = ivec3(l & 255u, (l >> 8) & 127u, (l >> 15) & 255u);
-        vec3 place = fromVoxel(vec3(cell) + vec3(0.5, isLantern(l) ? 0.25 : 0.5, 0.5));
+        uint word = lampWord(cell);
+        if ((l & MOVES) != 0u && word >= BURNING) continue;
+        vec3 place = fromVoxel(vec3(cell) + vec3(0.5, isLantern(l) ? 0.25 : 0.5, 0.5)) + (isStove(l, word) ? stovePlace(word) : vec3(0.0));
         float strong = smoothstep(glowReach, glowReach * 0.6, length(place)), level = lightLevel(l) / 15.0;
         if (strong <= 0.0) continue;
         uint slot = atomicAdd(glowCount, 1u);
-        if (slot < MAX_GLOWS) glows[slot] = Glow(place, 0.0, lampColor(lampWord(cell)) * level * level * flicker(l) * strong, l);
+        if (slot < MAX_GLOWS) glows[slot] = Glow(place, 0.0, lampColor(word) * level * level * flicker(l) * strong * (isStove(l, word) ? 0.35 : 1.0), l);
     }
     float i = float(gl_LocalInvocationIndex) + 0.5, y = mix(0.35, 1.0, i / 64.0), a = i * 2.3999632;
     vec3 d = vec3(vec2(cos(a), sin(a)) * sqrt(1.0 - y * y), y), o = toVoxel(vec3(0.0));

@@ -306,7 +306,7 @@ float glowAt(ivec3 cell, vec3 p, int axis) { // -1 = nothing that glows
     ivec2 texel = cubeTexel(cell, p, axis);
     if (((word >> 30) & 3u) != 1u || texel.x < 0) return -1.0;
     vec3 a = toLinear(atlasColor(texel));
-    return float((word >> 24) & 15u) <= ORE_LEVEL ? oreSpeck(hasSkylight ? 24 : 25, a) : a.b > 2.0 * a.g ? smoothstep(0.08, 0.30, a.b) : glowOf(a);
+    return ((word >> 24) & 15u) == 13u ? fireShare(a) : float((word >> 24) & 15u) <= ORE_LEVEL ? oreSpeck(hasSkylight ? 24 : 25, a) : a.b > 2.0 * a.g ? smoothstep(0.08, 0.30, a.b) : glowOf(a);
 }
 bool lampFace(ivec3 cell, uint front) {
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VOL)) || (texelFetch(faceTex, cell, 0).r & (front | front << 8)) == 0u) return false;

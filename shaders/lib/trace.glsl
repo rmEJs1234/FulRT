@@ -47,6 +47,7 @@ struct Hit { bool hit; vec3 pos; vec3 normal; uint data; ivec2 texel; };
 ivec2 cubeTexel(ivec3 cell, vec3 p, int axis) {
     vec3 l = clamp(p - vec3(cell), 0.0, 0.9999);
     uint tile = axis == 1 ? texelFetch(uvTopTex, cell, 0).r : texelFetch(uvSideTex, cell, 0).r;
+    if (axis != 1 && ((tile >> 30) & 1u) != 0u && (stoveWay(texelFetch(voxelTex, cell, 0).r) * (l - 0.5))[axis] <= 0.0) tile = texelFetch(uvTopTex, cell, 0).r;
     vec2 st = axis == 0 ? vec2(l.z, 0.9999 - l.y) : axis == 1 ? l.xz : vec2(l.x, 0.9999 - l.y);
     int px = 1 << int((tile >> 26) & 15u);
     return ivec2(tile & 8191u, (tile >> 13) & 8191u) * 2 - px / 2 + ivec2(st * float(px));
@@ -254,6 +255,8 @@ float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     float level = lightLevel(l) / 15.0;
     uint word = moves ? lampWord(cell) : 0u;
     vec3 d = lightPlace(cell, word) - p;
+    bool stove = isStove(l, word);
+    if (stove) d += stovePlace(word);
     if (isLantern(l)) d.y -= 0.25;
     float lift = lightLift(l, cell, p, n);
     d.y += lift;
@@ -261,9 +264,10 @@ float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     float reach = lightReach(l), window = max(1.0 - d2 / (reach * reach), 0.0);
     if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.03, 0.80, eyeShape(cell, -d)) * sqrt(EYE_LIGHT); // and a little light beside it
     if (isLantern(l)) window *= sqrt(lanternShape(-d)); // it counts twice below
+    if (stove) window *= sqrt(stoveShape(word, -d));
     if (lift > 0.0) window *= mix(1.0, n.y > 0.5 ? hasSkylight ? 0.65 : 0.45 : 0.8, min(lift * 1.55, 1.0)); // only its top shines there, and the Nether is red enough
     if (isLavaLight(l)) window *= sqrt((hasSkylight ? 0.35 : 0.2) * lavaShare(vec3(cell) + 0.5)); // there is mostly a lot of it
-    return max(dot(n, d) / sqrt(d2 + 1e-4), moves && d2 < 1.2 ? 0.25 : 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6) * flicker(l);
+    return max(dot(n, d) / sqrt(d2 + 1e-4), moves && !stove && d2 < 1.2 ? 0.25 : 0.0) * level * level * window * window * LIGHT_STRENGTH / (d2 + 0.6) * flicker(l);
 }
 
 int gridBase(vec3 p) {
@@ -276,6 +280,7 @@ int gridBase(vec3 p) {
 vec3 towardsLamp(ivec3 chosen, uint picked, uint word, vec3 p, vec3 n) {
     bool burning = word >= BURNING;
     vec3 off = (vec3(rand(), rand(), rand()) - 0.5) * (!burning ? 0.2 : (word & AFLAME) != 0u ? 0.4 : 0.1), d = lightPlace(chosen, word) + off - p; // the size of a flame: a bigger light has softer shadows
+    if (isStove(picked, word)) d += stovePlace(word);
     if (isLantern(picked)) d.y -= 0.25;
     float lift = lightLift(picked, chosen, p, n);
     if (((word >> 28) & 1u) != 0u) { // its top is only drawn when no block is on it
@@ -376,6 +381,24 @@ vec3 emittedLight(uint v) {
     return lampColor(v) * level * level * LIGHT_STRENGTH;
 }
 bool isLava(uint v) { return ((v >> 29) & 1u) != 0u; }
+// Which part of a block that glows is its fire. c = the pixel of it that a mirror shows
+float shineOf(Hit h, vec3 c) {
+    vec3 lamp = voxelColor(h.data);
+    uint level = (h.data >> 24) & 15u;
+    if (h.texel.x < 0 || level < 13u || isLava(h.data) || lamp.b > 0.12 * lamp.r) return 1.0;
+    return level == 13u && dot(h.normal, stoveWay(h.data)) < 0.5 ? 0.0 : fireShare(c);
+}
+vec3 glowSeen(Hit h, vec3 c) {
+    if (((h.data >> 24) & 15u) == 0u) return vec3(0.0);
+    uint word = h.data;
+#ifdef RT_CORES
+    if (h.texel.x >= 0 && (word >> 30) == 1u) { // there the blocks are only written down when they change, the list of lamps knows how high the fire is now
+        uint now = lampWord(ivec3(floor(h.pos - h.normal * 0.01)));
+        if ((now >> 30) == 1u) word = now;
+    }
+#endif
+    return emittedLight(word) * shineOf(h, c);
+}
 
 // A ray that hit nothing: did it get out into the open, or only to where the known world ends inside of a cave? skyVis = what the game's skylight says where it started
 // shortcut: below this height nothing is asked and only skyVis counts, worlds that lie deeper keep the hard line

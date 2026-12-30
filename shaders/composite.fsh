@@ -54,7 +54,7 @@ vec3 shadeHit(Hit h, float skyVis, vec3 way) {
     if (h.texel.x >= 0 && onScreen(fromVoxel(h.pos), shown)) return shown; // the screen shows a mob from the other side
     vec3 light = sampleLights(h.pos, h.normal, 32u) + bouncedAt(h, skyVis) + sampleSun(h.pos, h.normal, skyVis) * cloudShadow(fromVoxel(h.pos)) + mix(0.004, 0.0001, closedIn) + nightVision * 0.4;
     vec3 albedo = hitAlbedo(h);
-    return albedo * (light + (((h.data >> 24) & 15u) != 0u ? emittedLight(h.data) : vec3(0.0)));
+    return albedo * (light + glowSeen(h, albedo));
 }
 
 bool noDisc = false; // only a true mirror shows the sun as a disc. On waves it breaks up into sparks, see lightRoad in composite1.fsh, and in a puddle it would lie there like a ball
@@ -127,7 +127,7 @@ float lampsSeen(vec3 dir, float dist, out float gathered) {
     for (int i = 0; i < n; i++) { // most rays start where most of the light is
         vec3 p = toVoxel(dir * clamp(bOf + aOf * tan(mix(spanOf.x, spanOf.y, rand())), 0.0, len)), d = towardsLamp(cell, lamp, word, p, vec3(0.0, 1.0, 0.0));
         float far = length(d);
-        if (!lampDark(p, d / far, far, cell, lamp, word)) sum += lum(tint) * (isLantern(lamp) ? lanternShape(-d) : 1.0); // shortcut: glass around a lamp only dims its glow, a colour would need two more numbers kept per pixel
+        if (!lampDark(p, d / far, far, cell, lamp, word)) sum += lum(tint) * (isLantern(lamp) ? lanternShape(-d) : isStove(lamp, word) ? stoveLobe(word, -d) : 1.0); // shortcut: glass around a lamp only dims its glow, a colour would need two more numbers kept per pixel
     }
     return mix(old, sum / float(n), 1.0 / (gathered + 1.0));
 }
