@@ -315,6 +315,10 @@ void main() {
         if (water && isEyeInWater == 0 && hasSkylight && n.y > 0.5 && g.w > 0.5) color += lightRoad(pos, n, dist) * (1.0 - smoothstep(0.65, 1.0, dist / far));
     }
 #endif
+    if (depth < 1.0 && dist > far * 0.3 && isEyeInWater == 0 && isGlass(material)) { // what is behind it has its haze already, the glass itself needs it to vanish together with the wall
+        vec3 dir = pos / dist, hazy = fadesIntoSky(dir, dist) ? intoSky(color, dir, dist, readLow(colortex10, depthtex1, px, texelFetch(depthtex1, px, 0).r, 1, false)) : applyFog(color, dir, dist);
+        color = mix(color, hazy, smoothstep(0.3, 0.75, dist / far));
+    }
     if (isEyeInWater == 1) {
         if (!water && depth >= 0.56 && depth < 1.0) color *= exp(-waterAbsorb(WATER_TINT) * (1.0 - g.w) * 10.0); // the light had to come down through the water first
         vec3 left = exp(-waterAbsorb(WATER_TINT) * min(dist, 200.0));

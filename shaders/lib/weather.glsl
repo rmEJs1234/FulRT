@@ -96,3 +96,9 @@ vec3 aurora(vec3 d, float jitter, int steps) {
     }
     return sum / float(steps) * much * 4.0;
 }
+
+// For whatever fadesIntoSky. cloud: what is behind it
+vec3 intoSky(vec3 c, vec3 dir, float dist, vec4 cloud) {
+    c = goldenHaze(mix(c, skyRadiance(dir) * (1.0 - 0.45 * skyRain), airAmount(dist)), dir, dist);
+    return mix(c, skyView(dir, 40.0) * cloud.a + cloud.rgb + flashInClouds(dir) * (1.0 - cloud.a), edgeAmount(dist));
+}

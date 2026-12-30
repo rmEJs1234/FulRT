@@ -299,7 +299,12 @@ void main() {
             from = h.pos + h.normal * 0.005;
         }
         skyVis = skyAtEnd(skyVis, from, r, h);
-        outRefl = h.hit ? vec4(shadeHit(h, skyVis, r), first) : beyond(r, pos, skyVis, a, fromBelow);
+        float gone = h.hit ? edgeAmount(length(fromVoxel(h.pos))) : 1.0; // what the camera sees no more is gone in mirrors too
+        outRefl = gone < 1.0 ? vec4(shadeHit(h, skyVis, r), first) : vec4(0.0);
+        if (gone > 0.0) {
+            vec4 sky = beyond(r, pos, skyVis, a, fromBelow);
+            outRefl = h.hit ? vec4(mix(outRefl.rgb, sky.rgb, gone), first) : sky;
+        }
         outRefl.rgb *= glass;
     }
     if (a > 0.0025) outRefl.rgb = capped(outRefl.rgb, 5.0); // one lucky ray must not make a spark

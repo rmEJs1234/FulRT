@@ -529,6 +529,6 @@ void main() {
         color += min(lightRadiance() * ndl * sunSeen * cloudShadow(pos) * specularOf(material, base, lh) * a * a / (d * d) / (4.0 * max(lh * lh, 0.1) * (a + 0.5)), vec3(8.0));
     }
     vec3 dir = pos / dist;
-    if (fadesIntoSky(dir, dist)) outColor = vec4(mix(goldenHaze(mix(color, skyRadiance(dir) * (1.0 - 0.45 * skyRain), airAmount(dist)), dir, dist), skyView(dir, 40.0) * cloud.a + cloud.rgb + flashInClouds(dir) * (1.0 - cloud.a), edgeAmount(dist)), 1.0);
+    if (fadesIntoSky(dir, dist)) outColor = vec4(intoSky(color, dir, dist, cloud), 1.0);
     else outColor = vec4(applyFog(color, dir, dist) * cloud.a + cloud.rgb, 1.0);
 }

@@ -119,7 +119,10 @@ void main() {
         } else {
             bool mirror = shiny == 7u, metal = !mirror && SHINE[shiny].x > 0.5, last = k == MIRRORS - 1 || (k >= 2 && !mirror);
             if (shiny == 0u) {
-                sum += through * shade(h, r, skyVis, through);
+                float gone = edgeAmount(length(fromVoxel(h.pos))); // as much as the camera sees of it no more
+                sum += through * shade(h, r, skyVis, through) * (1.0 - gone);
+                through *= gone;
+                if (gone > 0.0) left = skyVis >= 1.0 ? OPEN : SKY;
                 break;
             }
             vec3 f0 = metal ? hitAlbedo(h) : vec3(SHINE[shiny].x), f = f0 + (max(vec3(1.0 - SHINE[shiny].y), f0) - f0) * pow(1.0 - min(-dot(h.normal, r), 1.0), 5.0);
