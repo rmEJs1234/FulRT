@@ -79,7 +79,8 @@ vec3 sunGlare(vec2 p) {
     }
     for (int i = 0; i < 6; i++) { // the glasses mirror it to each other: small pictures of it, upside down and out of focus
         vec2 q = 0.5 - (p - 0.5) / float[6](0.22, 0.45, 0.66, 1.00, 1.45, -0.40)[i];
-        if (all(equal(q, clamp(q, 0.0, 1.0)))) sum += spread(q, 4).a * float[6](1.0, 0.6, 1.0, 0.45, 0.25, 0.6)[i] * smoothstep(0.10, 0.35, length((q - 0.5) * vec2(viewWidth / viewHeight, 1.0)))
+        vec2 rim = smoothstep(0.0, 0.12, q) * smoothstep(1.0, 0.88, q);
+        if (rim.x * rim.y > 0.0) sum += rim.x * rim.y * spread(q, 4).a * float[6](1.0, 0.6, 1.0, 0.45, 0.25, 0.6)[i] * smoothstep(0.10, 0.35, length((q - 0.5) * vec2(viewWidth / viewHeight, 1.0)))
             * vec3[6](vec3(0.70, 0.45, 1.00), vec3(1.00, 0.62, 0.35), vec3(0.45, 0.80, 0.75), vec3(0.72, 0.50, 1.00), vec3(1.00, 0.70, 0.50), vec3(1.00, 0.50, 0.70))[i];
     }
     return sum * CAMERA * 2.0;

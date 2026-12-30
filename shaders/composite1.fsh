@@ -240,23 +240,66 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
     return seen * mix(vec3(1.0), dye, 0.9) * exp(-0.46 / max(abs(dot(side, pos)) / dist, 0.35)); // more glass to pass at an angle
 }
 
+// How steep the waves in this pixel are: middle, and how far they spread around it. Waves smaller than a pixel only spread, waves that are larger do as much as they curve inside of it
+vec2 steepness(vec3 pos, vec3 n, float dist, out vec3 spread) { // spread: xx, zz, xz
+    vec2 p = pos.xz + cameraPosition.xz, along = normalize(pos.xz + 1e-4), across = vec2(-along.y, along.x);
+    float px = 0.9 * dist * 2.0 * float(SHADE_STRIDE) / (gbufferProjection[1][1] * viewHeight), k = 0.55, size = 1.0, t = frameTimeCounter;
+    vec2 foot = vec2(px / max(abs(pos.y) / dist, 0.02), px), slope = -n.xz / (abs(n.y) < 0.2 ? 0.2 : n.y);
+    float gust = (0.55 + 0.9 * noise2(p * 0.035 + t * 0.06)) * 0.50;
+    mat2 curve = mat2(0.0);
+    spread = vec3(0.0);
+    for (int i = 0; i < 30; i++) {
+        bool fine = i >= 18; // the wind waves of waveSlope, then ripples that only the sun shows
+        if (i == 18) { // ripples come in patches and never in straight rows
+            k = 11.0;
+            p += (vec2(noise2(p * 1.9 + t * 0.12), noise2(p * 1.9 + 31.0 - t * 0.10)) - 0.5) * 0.5;
+        }
+        float angle = fine ? float(i) * 2.399963 : 0.5 + 1.5 * sin(float(i) * 12.9898), high = fine ? 0.38 * pow(11.0 / k, 0.35) * (0.5 + gust) * pow(noise2(p * k * 0.16 + float(i) * 7.7), 2.0) : size / 11.6 * gust;
+        vec2 dir = vec2(cos(angle), sin(angle));
+        float x = dot(dir, p) * k + t * 0.55 * (fine ? 3.6 + 1.4 * sin(float(i) * 4.1) : sqrt(9.8 * k)) + float(i) * 2.4, h = exp(sin(x) - 1.0), d = h * cos(x), seen = k * dist * 0.0035;
+        vec2 wide = k * foot * vec2(dot(dir, along), dot(dir, across));
+        float left = exp(-0.5 * dot(wide, wide)), known = fine ? 0.0 : 1.0 / (1.0 + seen * seen); // known: n has this much of it already
+        slope += dir * d * high * (left - known);
+        curve += outerProduct(dir, dir) * (h * (cos(x) * cos(x) - sin(x)) * k * high * left);
+        spread += vec3(dir * dir, dir.x * dir.y) * (0.1076 * high * high * (1.0 - left * left));
+        p -= dir * d * 0.35 / k * (fine ? 0.3 : size);
+        k *= fine ? 1.27 : 1.25;
+        size *= 0.945;
+    }
+    vec2 a = curve * along * foot.x, b = curve * across * foot.y;
+    spread += vec3(a * a + b * b, a.x * a.y + b.x * b.y) + vec3(3e-5, 3e-5, 0.0); // and the size of the sun
+    return slope;
+}
+// Share of the surface that is as steep as h
+float facing(vec3 h, vec2 slope, vec3 spread) {
+    if (h.y < 0.05) return 0.0;
+    vec2 d = -h.xz / h.y - slope;
+    float det = max(spread.x * spread.y - spread.z * spread.z, 1e-12), far2 = (d.x * d.x * spread.y + d.y * d.y * spread.x - 2.0 * d.x * d.y * spread.z) / det;
+    return far2 > 60.0 ? 0.0 : exp(-0.5 * far2) / (6.2831853 * sqrt(det) * h.y * h.y * h.y * h.y);
+}
 // The sun or the moon on the waves: sparks close by, further away a shimmering road up to the horizon
 vec3 lightRoad(vec3 pos, vec3 n, float dist) {
-    vec2 q = pos.xz + cameraPosition.xz, left = exp(-vec2(dist * dist) * vec2(0.00030, 0.0028)); // ripples smaller than a pixel spread the light instead
-    float t = frameTimeCounter;
-    vec2 ripple = (vec2(noise2(q * 3.1 + t * 0.45), noise2(q * 3.1 + 57.0 - t * 0.4)) - 0.5) * left.x + (vec2(noise2(q * 7.7 - t * 0.55), noise2(q * 7.7 + 23.0 + t * 0.5)) - 0.5) * left.y;
-    float close = exp(-dist * dist * 0.012); // right at the feet they need to be finer still, or the sparks are blobs
-    ripple += (vec2(noise2(q * 13.0 + t * 0.35), noise2(q * 13.0 + 41.0 - t * 0.3)) - 0.5) * close * 1.2;
-    n = normalize(n + vec3(ripple.x, 0.0, ripple.y) * 0.30);
-    vec3 l = lightDir(), v = pos / dist, h = normalize(l - v);
-    float a2 = 0.0038 + 0.008 * (1.0 - left.x) + 0.007 * (1.0 - left.y), nh = max(dot(n, h), 1e-3), nl = max(dot(n, l), 0.0), lh = max(dot(l, h), 0.0);
-    if (nl <= 0.0) return vec3(0.0);
-    float nh2 = nh * nh, spread = exp(-(1.0 - nh2) / (nh2 * a2)) / (3.14159 * a2 * nh2 * nh2);
-    vec3 c = lightRadiance() * (spread * nl * waterFresnel(lh, false) / (4.0 * max(lh * lh, 0.1) * 0.6) * mix(2.6, 0.7, smoothstep(0.10, 0.45, l.y)) * (1.0 - 0.6 * close));
-    c /= 1.0 + lum(c) * 0.22;
-    c *= mix(2.8, 1.0, smoothstep(0.0, 0.12, l.y)); // the lowest sun is what lights it up most
+    vec3 l = lightDir(), v = pos / dist, h = normalize(l - v), spread;
+    if (length(h.xz) > 0.55 * h.y) return vec3(0.0); // no wave is that steep
+    vec2 slope = steepness(pos, n, dist, spread);
+    vec3 c = lightRadiance() * facing(h, slope, spread) * waterFresnel(max(dot(l, h), 0.0), false) / (4.0 * (0.8 * abs(v.y) + 0.10)) * mix(1.0, 2.2, smoothstep(0.15, 0.6, l.y)) * mix(2.0, 1.0, smoothstep(-0.05, 0.0, sunDir().y));
+    c /= 1.0 + lum(c) * 0.05;
     if (lum(c) < 0.002) return vec3(0.0);
-    c *= cloudShadow(pos);
+    c *= cloudShadow(pos) * (1.0 - skyRain) * (1.0 - skyRain); // rain clouds hide the sun itself
+    return trace(toVoxel(pos) + vec3(0.0, 0.02, 0.0), l, 1e9, ivec3(-1), false).hit ? vec3(0.0) : c;
+}
+// The same from below: every wave bends its own small sun down to the eye, all together they dance around the place where still water would show it
+vec3 sunFromBelow(vec3 pos, vec3 n, float dist) {
+    vec3 l = lightDir(), v = pos / dist, h = 1.33 * v - l, spread;
+    if (h.y < 0.05) return vec3(0.0);
+    h = normalize(h);
+    if (length(h.xz) > 0.55 * h.y) return vec3(0.0);
+    vec2 slope = steepness(pos, n, dist, spread);
+    float out_ = max(dot(l, h), 0.0), in_ = max(dot(v, h), 0.0), bent = 1.33 * in_ - out_;
+    vec3 c = lightRadiance() * facing(h, slope, spread) * out_ * in_ / (max(v.y, 0.1) * max(bent * bent, 0.02)) * (1.0 - waterFresnel(in_, true)) * 0.40;
+    c /= 1.0 + lum(c) * 0.04;
+    if (lum(c) < 0.002) return vec3(0.0);
+    c *= cloudShadow(pos) * (1.0 - skyRain) * (1.0 - skyRain); // rain clouds hide the sun itself
     return trace(toVoxel(pos) + vec3(0.0, 0.02, 0.0), l, 1e9, ivec3(-1), false).hit ? vec3(0.0) : c;
 }
 
@@ -303,6 +346,7 @@ void main() {
             color = color * cloud.a + cloud.rgb;
         }
         color = applyFog(color, pos / dist, dist);
+        if (isEyeInWater == 1 && hasSkylight && abs(n.y) > 0.5) color += sunFromBelow(pos, n, dist);
     } else if (depth < 1.0 && isGlass(material)) color = throughGlass(px, pos, n, dist, dyeOf(material));
     else if (isEyeInWater == 1 && depth >= 0.56 && depth < 1.0) color = withCaustics(color, pos, max(waterTop - pos.y, 0.0), px);
 #ifdef REFLECTIONS
@@ -322,6 +366,14 @@ void main() {
     if (isEyeInWater == 1) {
         if (!water && depth >= 0.56 && depth < 1.0) color *= exp(-waterAbsorb(WATER_TINT) * (1.0 - g.w) * 10.0); // the light had to come down through the water first
         vec3 left = exp(-waterAbsorb(WATER_TINT) * min(dist, 200.0));
+        if (hasSkylight) { // the light that the water itself sends on to the eye, brightest around the sun
+            float s = max(dot(pos / dist, lightInWater()), 0.0), open = 1.0;
+#ifdef LIGHT_SHAFTS // composite.fsh knows how much sun gets into the water along the way
+            vec4 there = step(vec4(0.0, 5.0, 12.0, 23.0), vec4(dist)); // the stretches of STRETCH that this look goes through
+            open = dot(clamp(readLow(colortex12, depthtex0, px, depth, 1, false) - 2.0, 0.0, 1.0), there) / dot(there, vec4(1.0));
+#endif
+            color += lightRadiance() * (WATER_TINT * WATER_TINT * vec3(0.7, 1.6, 1.0)) * (0.10 * pow(s, 10.0) + 0.40 * pow(s, 90.0) + 1.6 * pow(s, 700.0)) * smoothstep(0.05, 0.8, eyeSkyLight()) * smoothstep(0.0, 8.0, dist) * cloudShadow(pos) * (1.0 - skyRain) * open;
+        }
         color = color * left + waterScatter(WATER_TINT, eyeSkyLight()) * mix(0.45, 1.5, pos.y / dist * 0.5 + 0.5) * (1.0 - left);
     }
     else if (isEyeInWater == 0 && hasSkylight && depth >= 0.56 && falling() > 0.0) { // rain hides the distance, and mist collects over low ground

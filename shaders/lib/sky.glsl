@@ -192,12 +192,12 @@ vec3 skyView(vec3 d, float sunDisc) {
     float s = max(dot(d, sun), 0.0), up = smoothstep(-0.02, 0.02, d.y) * smoothstep(-0.06, 0.02, sun.y) * (1.0 - skyRain);
     float high = smoothstep(0.0, 0.35, sun.y);
     vec3 tint = mix(vec3(1.4, 0.42, 0.08), vec3(1.0, 0.88, 0.70), high);
-    c += mix(tint, vec3(0.86, 0.93, 1.0), high) * (mix(0.16, 0.08, high) * pow(s, 8.0) + mix(1.10, 0.45, high) * pow(s, 90.0) + 5.0 * pow(s, 900.0)) * up;
+    c += mix(tint, vec3(0.86, 0.93, 1.0), high) * (mix(0.16, 0.08, high) * pow(s, 8.0) + mix(1.10, 0.45, high) * pow(s, 90.0) + 5.0 * pow(s, 900.0)) * (sunDisc > 20.0 && isEyeInWater == 1 ? 0.0 : up);
     float m = max(dot(d, normalize(cross(SKY_AXIS, -sun) * (-0.5 * MOON_SIZE * sin(float(moonPhase) * 0.7853982)) - sun)), 0.0); // from the middle of the part that shines
     float night = smoothstep(0.02, -0.12, sun.y) * smoothstep(-0.02, 0.02, d.y) * (1.0 - skyRain);
     if (night > 0.0) c += (vec3(0.44, 0.56, 0.88) * (0.09 * pow(m, 45.0) + 0.20 * pow(m, 260.0) + 0.34 * pow(m, 1100.0)) * mix(0.1, 1.0, moonFull()) + (sunDisc < 20.0 ? moonView(d).rgb : vec3(0.0))) * night; // the sky itself gets its moon in final.fsh
     vec4 veil = cirrus(d);
-    c = mix(c, max(veil.rgb, c * 1.15), veil.a) + tint * (sunDisc > 20.0 && isEyeInWater == 0 ? smoothstep(0.99980, 0.99989, s) : smoothstep(0.99945, 0.99965, s)) * sunDisc * up;
+    c = mix(c, max(veil.rgb, c * 1.15), veil.a) + tint * (sunDisc > 20.0 ? isEyeInWater == 1 ? 0.0 : smoothstep(0.99980, 0.99989, s) : smoothstep(0.99945, 0.99965, s)) * sunDisc * up;
     return c;
 }
 
