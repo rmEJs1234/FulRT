@@ -36,8 +36,8 @@
 
 ## Install
 
-1. Download `FulRT_v28.zip` from the [latest release](../../releases/latest) and put it into the `shaderpacks` folder. Do not unzip it.
-2. Optional, for DLSS or AMD FSR: put `fulrt-dlss-1.2.0.jar` into the `mods` folder. Remove any older version of the mod first.
+1. Download `FulRT_v28.1.zip` from the [latest release](../../releases/latest) and put it into the `shaderpacks` folder. Do not unzip it.
+2. Optional, for DLSS or AMD FSR: put `fulrt-dlss-1.2.1.jar` into the `mods` folder. Remove any older version of the mod first.
 3. In the game, open Video Settings > Shader Packs and choose FulRT.
 
 With the mod, DLSS or AMD FSR can be chosen in the shader settings, and the F3 screen shows which one is running. AMD picks the version of FSR: FSR 4 on Radeon cards that support it, FSR 3.1 on others. Without the mod the pack uses its own upscaler. That one works on the principle of FSR 3 and contains no AMD code.
@@ -48,7 +48,7 @@ If it runs slowly, lower `RT_RENDER_SCALE` in the shader settings first.
 
 - It is heavy. On an RTX 5080 at 1440p it ran at about 65 FPS without the mod in a modded test world.
 - Tested on an NVIDIA RTX 5080 only. AMD and Intel graphics cards have not been tested in the game, and **FSR 4 has never been tested**. On the RTX 5080, FSR 3.1.6 looks and runs about the same as the upscaler of the pack.
-- Rays reach 128 blocks to each side of the camera and 64 up and down. Farther away, the normal light of the game is used.
+- Rays reach 128 blocks to each side of the camera and 64 up and down. Farther away, sunlight follows a height map of the land, so trees and mountains still throw shadows, and the rest is the normal light of the game. More than 128 blocks to the side that needs the mod 1.2.1.
 - The pack was called VoxelRT before v25.2. All versions here carry the new name. The internal id of the mod is still `voxelrt-dlss`, so that packs and mods of different versions keep working together.
 
 ## Rights and credits
@@ -80,8 +80,8 @@ If it runs slowly, lower `RT_RENDER_SCALE` in the shader settings first.
 
 ### 설치
 
-1. [최신 버전](../../releases/latest)에서 `FulRT_v28.zip`을 받아 `shaderpacks` 폴더에 넣어요. 압축은 풀지 마세요.
-2. DLSS나 AMD FSR을 쓰려면 `fulrt-dlss-1.2.0.jar`를 `mods` 폴더에 넣어요. 예전 버전 모드는 먼저 빼야 해요.
+1. [최신 버전](../../releases/latest)에서 `FulRT_v28.1.zip`을 받아 `shaderpacks` 폴더에 넣어요. 압축은 풀지 마세요.
+2. DLSS나 AMD FSR을 쓰려면 `fulrt-dlss-1.2.1.jar`를 `mods` 폴더에 넣어요. 예전 버전 모드는 먼저 빼야 해요.
 3. 게임에서 비디오 설정 > 쉐이더팩을 열고 FulRT를 골라요.
 
 모드를 넣으면 쉐이더 설정에서 DLSS와 AMD FSR 중에 고를 수 있어요. 지금 뭐가 도는지는 F3 화면에 나와요. FSR 버전은 AMD 파일이 골라요. 지원하는 라데온이면 FSR 4, 아니면 FSR 3.1이에요.

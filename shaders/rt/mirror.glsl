@@ -114,7 +114,12 @@ const uint SHINY = 7u << 19;     // blocks that mirror, block.properties number 
 const uint WATER_WORD = 7u << 29;     // surface word of water, only the RT cores know it
 const uint GLASS = 3u << 29;  // surface word of coloured glass: both the lit and the lava bit
 
-const float shadowDistance = 128.0;
+#ifdef VOXELRT_LAND
+const float shadowDistance = 512.0; // the land map needs far chunks, the mod sends a few of them per frame. shadow.gsh takes only what is close into the volume
+#else
+const float shadowDistance = 128.0; // all of it would have to be drawn every frame
+#endif
+const float entityShadowDistanceMul = 0.25;
 const float shadowDistanceRenderMul = 1.0;
 const int shadowMapResolution = 128; // the shadow pass only collects geometry, nothing is rasterised
 const float sunPathRotation = -30.0;
@@ -1502,7 +1507,7 @@ vec4 lightAt(ivec2 px, float depth, vec4 g, vec4 material) {
         for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis, hasSkylight ? lm.y : 0.0, depth < 0.56 || underOwnFeet(pos, n));
         light /= float(RT_SPP);
     }
-    vec3 vanilla = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y * 0.8 : 1.0)
+    vec3 vanilla = (hasSkylight ? (skyFill(vec3(0.0, 1.0, 0.0)) * 1.15 + lightRadiance() * max(lightDir().y, 0.0) * vec3(0.10, 0.11, 0.04) * (1.0 - 0.5 * n.y)) * lm.y * lm.y : skyRadiance(vec3(0.0, 1.0, 0.0)))
         + vec3(1.0, 0.65, 0.35) * pow(lm.x, 4.0) * 1.5;
     light = mix(light, vanilla, edge) + stained;
     if (any(isnan(light)) || any(isinf(light))) light = vec3(0.0);

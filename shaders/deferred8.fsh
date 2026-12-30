@@ -68,6 +68,40 @@ vec3 pastBodies(ivec2 px) {
 }
 #endif
 
+#include "/lib/land.glsl"
+int landHeight(int at) { return int(nodes[at] & 4095u) - 2048; }
+// Does the sun get past the land outside the traced volume
+float landSun(vec3 pos, vec3 n) {
+    vec3 l = lightDir(), room = vec3(VOL / 2) * 0.97;
+    if (l.y < 0.01) return 1.0;
+    pos += n * (0.02 + length(pos) * 0.0005);
+    float t = 0.0;
+    if (all(lessThan(abs(pos), room))) { // in there the rays have looked already
+        vec3 leave = (sign(l) * room - pos) / l;
+        t = min(leave.x, min(leave.y, leave.z));
+    }
+    vec3 o = pos + fract(cameraPosition);
+    ivec2 base = ivec2(floor(cameraPosition.xz));
+    float high = floor(cameraPosition.y);
+    bool first = true;
+    for (int i = 0; i < 160 && t < 512.0; i++) {
+        vec3 p = o + l * (t + 0.002);
+        ivec2 cell = ivec2(floor(p.xz)), block = cell + base;
+        float size = 16.0;
+        ivec2 from = (block & ~15) - base;
+        if (float(landHeight(landChunkAt(block))) > p.y + high) {
+            float over = float(landHeight(landAt(block))) - p.y - high;
+            if (over > (first ? 1.02 : 0.0)) return 0.0; // of the block it starts from only what stands on top
+            size = 1.0;
+            from = cell;
+        }
+        first = false;
+        vec2 leave = (vec2(from) + step(0.0, l.xz) * size - o.xz) / l.xz;
+        t = max(min(leave.x, leave.y), t + 0.001);
+    }
+    return 1.0;
+}
+
 // Cleans the last noise out of soft shadow edges, leaves hard ones alone
 float sunVisibility(ivec2 px, vec3 n) {
     vec4 c = texelFetch(colortex4, px, 0);
@@ -433,6 +467,7 @@ void main() {
     float ndl = max(dot(n, lightDir()), 0.0);
     bool leaf = isLeaf(material);
     if (hasSkylight && sunSeen > 0.0 && (ndl > 0.0 || leaf)) {
+        if (depth > 0.56) sunSeen *= landSun(pos, n);
         vec3 v = normalize(pos);
         float against = max(dot(v, lightDir()), 0.0), edge = 1.0 - min(abs(dot(n, v)), 1.0);
         vec3 seen = vec3(ndl);

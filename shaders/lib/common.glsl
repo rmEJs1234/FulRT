@@ -38,7 +38,12 @@ const uint SHINY = 7u << 19;     // blocks that mirror, block.properties number 
 const uint WATER_WORD = 7u << 29;     // surface word of water, only the RT cores know it
 const uint GLASS = 3u << 29;  // surface word of coloured glass: both the lit and the lava bit
 
-const float shadowDistance = 128.0;
+#ifdef VOXELRT_LAND
+const float shadowDistance = 512.0; // the land map needs far chunks, the mod sends a few of them per frame. shadow.gsh takes only what is close into the volume
+#else
+const float shadowDistance = 128.0; // all of it would have to be drawn every frame
+#endif
+const float entityShadowDistanceMul = 0.25;
 const float shadowDistanceRenderMul = 1.0;
 const int shadowMapResolution = 128; // the shadow pass only collects geometry, nothing is rasterised
 const float sunPathRotation = -30.0;

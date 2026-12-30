@@ -10,6 +10,18 @@ layout(std430, binding = 1) writeonly buffer LightGrid { uint grid[]; };
 layout(r32ui) uniform uimage3D brickImg;
 layout(r32ui) uniform writeonly uimage3D uvSideImg;
 uniform usampler3D voxelTex;
+layout(std430, binding = 3) buffer Nodes { uint nodes[]; };
+#include "/lib/land.glsl"
+
+// Land that was not drawn for a while is gone
+void forget(int i) {
+    bool chunk = i >= 1024 * 1024;
+    int k = i - 1024 * 1024;
+    ivec2 block = chunk ? ivec2(k & 63, k >> 6) * 16 : ivec2(i & 1023, i >> 10);
+    uint word = nodes[LAND + i];
+    int age = int(landAge(block)) - int(word >> 12);
+    if (word != 0u && (age < 0 || age > 4)) nodes[LAND + i] = 0u;
+}
 
 const uint KEEP = uint(GRID_STRIDE - 1);
 
@@ -45,6 +57,10 @@ void gather(uint l) {
 }
 void main() {
     uint mine = gl_GlobalInvocationID.x + 16u * (gl_GlobalInvocationID.y + 8u * gl_GlobalInvocationID.z); // 2048 of these run
+    for (int i = 0; i < 9; i++) { // all of it within 64 frames
+        int k = i < 8 ? int(mine) + 2048 * i + (frameCounter & 63) * 16384 : 1024 * 1024 + int(mine) + (frameCounter & 1) * 2048;
+        forget(k);
+    }
     if (mine < min(lightCount, MAX_LIGHTS)) gather(lights[mine]);
     if (mine + 2048u < min(lightCount, MAX_LIGHTS)) gather(lights[mine + 2048u]);
     ivec3 g = ivec3(gl_GlobalInvocationID);

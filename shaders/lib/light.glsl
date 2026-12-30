@@ -116,7 +116,7 @@ vec4 lightAt(ivec2 px, float depth, vec4 g, vec4 material) {
         for (int i = 0; i < RT_SPP; i++) light += tracePath(o, n, skyVis, hasSkylight ? lm.y : 0.0, depth < 0.56 || underOwnFeet(pos, n));
         light /= float(RT_SPP);
     }
-    vec3 vanilla = skyRadiance(vec3(0.0, 1.0, 0.0)) * (hasSkylight ? lm.y * lm.y * 0.8 : 1.0)
+    vec3 vanilla = (hasSkylight ? (skyFill(vec3(0.0, 1.0, 0.0)) * 1.15 + lightRadiance() * max(lightDir().y, 0.0) * vec3(0.10, 0.11, 0.04) * (1.0 - 0.5 * n.y)) * lm.y * lm.y : skyRadiance(vec3(0.0, 1.0, 0.0)))
         + vec3(1.0, 0.65, 0.35) * pow(lm.x, 4.0) * 1.5;
     light = mix(light, vanilla, edge) + stained;
     if (any(isnan(light)) || any(isinf(light))) light = vec3(0.0);

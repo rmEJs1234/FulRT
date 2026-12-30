@@ -265,17 +265,17 @@ vec2 heatHaze(vec2 p) {
     if (depth < 0.56 || texelFetch(brickTex, ivec3(1, 16, 0), 0).r == 0u) return vec2(0.0); // nothing hot anywhere near
     vec3 dir = rayDir(p), inCells = fract(cameraPosition) + vec3(ivec3(floor(cameraPosition)) & 1) + 32.0;
     float reach = min(depth >= 1.0 ? 1e9 : length(viewFromDepth(p, depth)), 28.0), sum = 0.0, at = 0.0;
-    for (int i = 0; i < 14; i++) {
-        float t = reach * (float(i) + 0.5) / 14.0;
+    for (int i = 0; float(i) * 2.0 < reach; i++) {
+        float part = min(reach * 0.5 - float(i), 1.0), t = (float(i) + 0.5 * part) * 2.0; // the last step ends at the wall
         vec3 q = (dir * t + inCells) / vec3(64.0, 64.0, 128.0) + vec3(0.0, 0.0, 0.5); // behind the colour table
-        float h = (textureLod(lutTex, q - vec3(0.0, 1.4, 0.0) / 64.0, 0.0).r + 0.6 * textureLod(lutTex, q - vec3(0.0, 3.2, 0.0) / 64.0, 0.0).r) * smoothstep(0.5, 2.5, t) * smoothstep(28.0, 20.0, t);
+        float h = (textureLod(lutTex, q - vec3(0.0, 1.4, 0.0) / 64.0, 0.0).r + 0.6 * textureLod(lutTex, q - vec3(0.0, 3.2, 0.0) / 64.0, 0.0).r) * smoothstep(0.5, 2.5, t) * smoothstep(28.0, 20.0, t) * part;
         sum += h;
         at += h * t;
     }
     if (sum < 0.01) return vec2(0.0);
     at /= sum;
     vec3 w = (cameraPosition + dir * at) * 2.1 - vec3(0.0, frameTimeCounter * 3.4, 0.0);
-    return (vec2(noise3(w), noise3(w + 23.0)) - 0.5) * min(sum * reach / 14.0 * 0.5, 1.0) * 0.0050 / (1.0 + at * 0.10) * vec2(viewHeight / viewWidth, 1.0);
+    return (vec2(noise3(w), noise3(w + 23.0)) - 0.5) * min(sum, 1.0) * 0.0050 / (1.0 + at * 0.10) * vec2(viewHeight / viewWidth, 1.0);
 }
 
 vec3 film(vec3 c) { return clamp(c * (2.51 * c + 0.09) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); } // ACES fit with lifted shadows

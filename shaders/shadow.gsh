@@ -14,7 +14,8 @@ layout(rgba32f) writeonly uniform image3D lutImg;
 layout(r32ui) uniform uimage3D maskImg;
 layout(std430, binding = 0) buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
 layout(std430, binding = 2) writeonly buffer Triangles { uint tris[]; };
-layout(std430, binding = 3) writeonly buffer Nodes { uint nodes[]; };
+layout(std430, binding = 3) buffer Nodes { uint nodes[]; };
+#include "/lib/land.glsl"
 #include "/lib/stare.glsl"
 uniform sampler2D gtexture;
 uniform int renderStage;
@@ -233,6 +234,18 @@ void main() {
     vMidUv[0] = unpackUnorm2x16(marks[0].y);
     vColor[0] = unpackUnorm4x8(marks[0].z);
     vId[0] = int(details[0].y);
+    bool ground = renderStage == MC_RENDER_STAGE_TERRAIN_SOLID || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED;
+    vec3 up = cross(vRest[1] - vRest[0], vRest[2] - vRest[0]);
+    bool close = max(abs(vRest[0].x), abs(vRest[0].z)) < float(VOL.x / 2) && abs(vRest[0].y) < float(VOL.y / 2);
+    if (ground && hasSkylight && up.y > 0.4 && up.y > 0.9 * length(up) && (vId[0] < 1 || vId[0] > 3) && vId[0] <= 40) {
+        ivec2 block = ivec2(floor((vRest[0].xz + vRest[1].xz + vRest[2].xz) / 3.0 + fract(cameraPosition.xz))) + ivec2(floor(cameraPosition.xz));
+        if (landTurn(block) == (frameCounter & 15)) { // all of a column in the same frame, or its low parts would be newer than its high ones
+            uint word = (landAge(block) << 12) | uint(clamp(ceil(max(vRest[0].y, max(vRest[1].y, vRest[2].y)) + cameraPosition.y - 0.02) + 2048.0, 1.0, 4095.0));
+            atomicMax(nodes[landAt(block)], word);
+            atomicMax(nodes[landChunkAt(block)], word);
+        }
+    }
+    if (!close && max(abs(vRest[0].x), abs(vRest[0].z)) > float(VOL.x / 2 + 6)) return;
     if (abs(vPos[0].y) > float(VOL.y / 2 + 4)) return;
     if (vId[0] > 40 && dot(vPos[0], vPos[0]) > 72.0 * 72.0) return; // grass that far away has no shadow worth the space
     bool terrain = renderStage == MC_RENDER_STAGE_TERRAIN_SOLID || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT
