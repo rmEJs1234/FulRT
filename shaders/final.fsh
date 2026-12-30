@@ -41,19 +41,48 @@ vec3 blurred(vec2 p, float lod) {
 
 uniform sampler2D bloomTex;
 #include "/lib/bloom.glsl"
-// The light around everything, see lib/blooming.glsl
+// Smooth read of one picture of the chain, see lib/blooming.glsl. a: the sun alone
+vec4 spread(vec2 p, int k) {
+    ivec4 at = bloomPlace(k);
+    vec2 all = vec2(textureSize(bloomTex, 0)), size = vec2(at.zw), q = p * size - 0.5, f = fract(q), c = floor(q) + 0.5;
+    vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3, a = w0 + w1, b = w2 + w3;
+    vec2 pa = (clamp(c - 1.0 + w1 / a, vec2(0.5), size - 0.5) + vec2(at.xy)) / all, pb = (clamp(c + 1.0 + w3 / b, vec2(0.5), size - 0.5) + vec2(at.xy)) / all;
+    return (textureLod(bloomTex, pa, 0.0) * a.x + textureLod(bloomTex, vec2(pb.x, pa.y), 0.0) * b.x) * a.y
+        + (textureLod(bloomTex, vec2(pa.x, pb.y), 0.0) * a.x + textureLod(bloomTex, pb, 0.0) * b.x) * b.y;
+}
+// The light around everything, and sunHalo: the same for the sun, far brighter. Every picture of the chain spreads the same light twice as wide, so together they fall off with the square of the
+// distance like light that a lens scatters. Only pixels that show the sun give any: half of it behind a wall is half the glare, all of it is none
+vec3 sunHalo = vec3(0.0);
 vec3 bloom(vec2 p) {
-    vec3 sum = vec3(0.0);
-    vec2 all = vec2(textureSize(bloomTex, 0));
+    float high = smoothstep(0.05, 0.45, sunDir().y);
+    vec3 near = mix(vec3(1.0, 0.84, 0.58), vec3(1.0, 0.99, 0.96), high), wide = mix(vec3(1.0, 0.56, 0.24), vec3(0.74, 0.87, 1.0), high), sum = vec3(0.0); // by day it is the blue sky that gets paler
     for (int k = 0; k < BLOOMS; k++) {
-        ivec4 at = bloomPlace(k);
-        vec2 size = vec2(at.zw), q = p * size - 0.5, f = fract(q), c = floor(q) + 0.5;
-        vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3, a = w0 + w1, b = w2 + w3;
-        vec2 pa = (clamp(c - 1.0 + w1 / a, vec2(0.5), size - 0.5) + vec2(at.xy)) / all, pb = (clamp(c + 1.0 + w3 / b, vec2(0.5), size - 0.5) + vec2(at.xy)) / all;
-        sum += ((textureLod(bloomTex, pa, 0.0).rgb * a.x + textureLod(bloomTex, vec2(pb.x, pa.y), 0.0).rgb * b.x) * a.y
-            + (textureLod(bloomTex, vec2(pa.x, pb.y), 0.0).rgb * a.x + textureLod(bloomTex, pb, 0.0).rgb * b.x) * b.y) * float[8](0.21, 0.19, 0.17, 0.14, 0.11, 0.08, 0.06, 0.04)[k];
+        vec4 c = spread(p, k);
+        sum += c.rgb * float[8](0.21, 0.19, 0.17, 0.14, 0.11, 0.08, 0.06, 0.04)[k];
+        sunHalo += c.a * float[8](0.10, 0.20, 0.38, 0.52, 0.52, 0.46, 0.38, 0.30)[k] * mix(near, wide, smoothstep(2.0, 6.0, float(k)));
     }
     return sum;
+}
+vec3 sunGlare(vec2 p) {
+    vec4 seen = texelFetch(bloomTex, textureSize(bloomTex, 0) - 1, 0); // see lib/blooming.glsl
+    if (seen.b <= 0.0) return vec3(0.0);
+    float size = 0.0087 * gbufferProjection[1][1]; // radius of the disc, 1 = height of the screen
+    vec3 sum = sunHalo * 0.0195 * seen.a / (size * size);
+    // What the edge of the aperture does to light: fine uneven threads all around and a star of six points, from the middle of what is seen of the sun
+    vec2 d = (p - seen.rg) * vec2(viewWidth / viewHeight, 1.0), way = d / max(length(d), 1e-4);
+    float r = length(d), uneven = noise2(way * 3.1 + 40.0) * 0.40 + noise2(way * 9.0 + 11.0) * 0.35 + noise2(way * 27.0 + 73.0) * 0.25; // around the circle, so without a seam
+    sum *= 1.0 + 0.9 * (uneven - 0.5) * smoothstep(size, size * 4.0, r) * smoothstep(0.45, 0.10, r);
+    vec3 reach = r / (vec3(1.0, 0.86, 0.72) * (0.030 + 0.030 * uneven)); // long waves are bent further, so the points end in red
+    for (int i = 0; i < 3; i++) {
+        float a = 0.33 + 1.0471976 * float(i);
+        sum += 5.0 * seen.b * mix(vec3(1.0, 0.84, 0.58), vec3(1.0, 0.99, 0.96), smoothstep(0.05, 0.45, sunDir().y)) * exp(-reach - abs(dot(d, vec2(-sin(a), cos(a)))) / (0.0007 + 0.0050 * exp(-r / 0.05)));
+    }
+    for (int i = 0; i < 6; i++) { // the glasses mirror it to each other: small pictures of it, upside down and out of focus
+        vec2 q = 0.5 - (p - 0.5) / float[6](0.22, 0.45, 0.66, 1.00, 1.45, -0.40)[i];
+        if (all(equal(q, clamp(q, 0.0, 1.0)))) sum += spread(q, 4).a * float[6](1.0, 0.6, 1.0, 0.45, 0.25, 0.6)[i] * smoothstep(0.10, 0.35, length((q - 0.5) * vec2(viewWidth / viewHeight, 1.0)))
+            * vec3[6](vec3(0.70, 0.45, 1.00), vec3(1.00, 0.62, 0.35), vec3(0.45, 0.80, 0.75), vec3(0.72, 0.50, 1.00), vec3(1.00, 0.70, 0.50), vec3(1.00, 0.50, 0.70))[i];
+    }
+    return sum * CAMERA * 2.0;
 }
 
 // Light of the lamps that a drop at p sends to the eye. Most of it goes nearly straight on, so rain in front of a lamp is the brightest.
@@ -299,7 +328,7 @@ void main() {
 #endif
     if (MOTION_BLUR > 0.0 && dry > 0.0) c = mix(c, motionBlur(c), dry);
     if (CAMERA > 0.0 && dry > 0.0) c = mix(c, cornerColours(depthOfField(c), p), dry);
-    if (BLOOM > 0.0) c = mix(c, bloom(p), mix(BLOOM * 0.55 * mix(1.0, 0.3, smoothstep(0.6, 3.0, max(c.r, max(c.g, c.b)))), min(BLOOM * 2.0, 0.4), inWater));
+    if (BLOOM > 0.0 || CAMERA > 0.0) c = mix(c, bloom(p), BLOOM == 0.0 ? 0.0 : mix(BLOOM * 0.55 * mix(1.0, 0.3, smoothstep(0.6, 3.0, max(c.r, max(c.g, c.b)))), min(BLOOM * 2.0, 0.4), inWater));
     if (isEyeInWater == 0) {
         ivec2 px = ivec2(clamp(p, 0.0, 0.9999) * vec2(viewWidth, viewHeight));
         bool glass = isGlass(texelFetch(colortex2, px, 0));
@@ -329,7 +358,7 @@ void main() {
     // In rooms and caves eyes get used to the light there: how much of it, and partly its colour
     if (ivec2(gl_FragCoord.xy) == ivec2(0)) { lookAround(); measureLens(); }
     c = max(c, vec3(0.0));
-    if (CAMERA > 0.0) c = (c + lensFlare(uv)) * cornerShade(uv);
+    if (CAMERA > 0.0) c = (c + sunGlare(uv)) * cornerShade(uv);
     c *= localExposure(c, p, texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r >= 1.0) * EXPOSURE * 0.62 * exp2(glare * CAMERA * 2.0);
     // At night the same goes for lamps in the open, under a roof on posts for example
     float room = closedIn * (1.0 - inWater), lamps = !hasSkylight ? 1.0 - inWater : max(closedIn, smoothstep(0.05, -0.08, sunDir().y) * smoothstep(1.0, 2.0, eyes.r / max(eyes.b, 1e-4))) * (1.0 - inWater);

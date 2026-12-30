@@ -2,9 +2,10 @@
 layout(local_size_x = 1) in;
 const ivec3 workGroups = ivec3(1, 1, 1);
 layout(std430, binding = 0) buffer LightList { uint lightCount; uint triCount; uint nodeCount; float closedIn; uint lights[]; };
-layout(std430, binding = 4) buffer Eyes { vec4 eyes, eyesNext; float inWater, splash, boltHere, boltAge; vec4 bolt; uint cleared, fresh; float focusNear, sunSeen; vec4 plants[1280]; float lit, gaze, glare; }; // eyesNext is written by final.fsh, taken over between two frames
+layout(std430, binding = 4) buffer Eyes { vec4 eyes, eyesNext; float inWater, splash, boltHere, boltAge; vec4 bolt; uint cleared, fresh; float focusNear; vec4 plants[1280]; float lit, gaze, glare; }; // eyesNext is written by final.fsh, taken over between two frames
 layout(std430, binding = 6) buffer Stares { uint stareCount; float roomSeen, roomSoft; uint heartCount; };
 uniform int isEyeInWater;
+uniform sampler2D bloomTex;
 uniform float frameTime;
 uniform vec4 lightningBoltPosition; // from the camera, w = 0 without a bolt
 uniform int frameCounter;
@@ -19,6 +20,8 @@ void main() {
     gaze = used ? mix(gaze, s, 1.0 - exp(-dt * (s > gaze ? 0.65 : 0.5))) : s; // getting used to the dark takes longer
     float off = s - gaze, want = clamp(sign(off) * max(abs(off) - 1.0, 0.0) * 0.8, -1.8, 2.3); // looking around in one place is less than that
     if (want > 0.0) want *= smoothstep(-4.5, -2.0, s); // a lamp at night does not blind
+    float sun = texelFetch(bloomTex, textureSize(bloomTex, 0) - 1, 0).b;
+    if (sun > 0.0 && sun <= 1.0) want -= 0.55 * sun;
     glare = used ? mix(glare, want, 1.0 - exp(-dt * 6.0)) : 0.0;
     float now = isEyeInWater == 1 ? 1.0 : 0.0; // inWater follows within a second, splash swells and fades on the way
     inWater = fresh == 0u && inWater >= 0.0 && inWater <= 1.0 ? mix(inWater, now, 1.0 - exp(-frameTime * 3.0)) : now;
