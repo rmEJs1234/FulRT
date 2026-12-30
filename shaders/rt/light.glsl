@@ -75,24 +75,92 @@ vec3 relativeEyePosition = frame.relativeEyePosition_.xyz;
 #define TAA
 #define UPSCALE_WITH 1 // [0 1 2] 0 = the own upscaler, 1 = DLSS, 2 = AMD FSR. Read by the FulRT DLSS mod from 1.1.4 on (2 from 1.2.0 on), without it the pack always takes the first
 #define UPSCALER 2 // [0 1 2] only without the DLSS mod. 0 plain TAA, 1 and 2 work like FSR 3: 1 at full resolution, 2 finishes a quarter of the pixels each frame
-#define RT_SPP 1 // [1 2 4 8]
-#define RT_BOUNCES 2 // [1 2 3 4]
-#define LIGHT_STRENGTH 10.0 // [2.0 3.5 5.0 7.0 10.0]
-#define BOUNCE_LIGHT 3.0 // [1.0 1.6 2.2 3.0 4.0]
-#define SUN_SOFTNESS 0.005 // [0.002 0.005 0.010 0.020 0.040]
-#define EXPOSURE 1.0 // [0.5 0.7 0.85 1.0 1.2 1.5 2.0]
+#define RT_SPP 1 // [1 2 3 4 6 8]
+#define RT_BOUNCES 2 // [1 2 3 4 5 6]
 #define REFLECTIONS
 #define QUARTZ_MIRROR // smooth quartz blocks are mirrors
 #define SELF_REFLECTION // mirrors show the player in first person as well
 #define CLOUDS
 #define LIGHT_SHAFTS
-#define MORNING_FOG 1.0 // [0.0 0.5 1.0 1.5 2.0]
-#define WIND 1.0 // [0.0 0.5 1.0 1.5 2.0]
-#define MOTION_BLUR 0.5 // [0.0 0.25 0.5 0.75 1.0]
-#define COLOR_GRADE 1.0 // [0.0 0.25 0.5 0.75 1.0]
-#define CAMERA 0.5 // [0.0 0.25 0.5 0.75 1.0]
-#define SHARPNESS 0.5 // [0.0 0.25 0.5 0.75 1.0]
-#define BLOOM 0.18 // [0.0 0.04 0.08 0.12 0.18 0.26]
+// Percent, 100 is how it is meant to look. makepack.py writes these together with the pages in shaders.properties and their names in lang
+#define SET_LAMPS 100 // [10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float LIGHT_STRENGTH = 10.0 * 0.01 * float(SET_LAMPS);
+#define SET_HAND 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float HAND_LIGHT = 1.0 * 0.01 * float(SET_HAND);
+#define SET_EYES 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float EYE_LIGHT = 1.0 * 0.01 * float(SET_EYES);
+#define SET_LAMP_HAZE 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float LAMP_HAZE = 1.0 * 0.01 * float(SET_LAMP_HAZE);
+#define SET_SUN 100 // [10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float SUN_LIGHT = 1.0 * 0.01 * float(SET_SUN);
+#define SET_MOON 100 // [10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200 205 210 215 220 225 230 235 240 245 250 255 260 265 270 275 280 285 290 295 300]
+const float MOON_LIGHT = 1.0 * 0.01 * float(SET_MOON);
+#define SET_BOUNCE 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float BOUNCE_LIGHT = 3.0 * 0.01 * float(SET_BOUNCE);
+#define SET_SUN_SIZE 100 // [0 25 50 75 100 125 150 175 200 250 300 400 600 800]
+const float SUN_SOFTNESS = 0.005 * 0.01 * float(SET_SUN_SIZE);
+#define SET_SHAFTS 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float SHAFTS = 1.0 * 0.01 * float(SET_SHAFTS);
+#define SET_EXPOSURE 100 // [30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200 205 210 215 220 225 230 235 240 245 250]
+const float EXPOSURE = 1.0 * 0.01 * float(SET_EXPOSURE);
+#define SET_ADAPT 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150]
+const float ADAPT = 1.0 * 0.01 * float(SET_ADAPT);
+#define SET_SATURATION 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float SATURATION = 1.0 * 0.01 * float(SET_SATURATION);
+#define SET_CONTRAST 100 // [50 52 54 56 58 60 62 64 66 68 70 72 74 76 78 80 82 84 86 88 90 92 94 96 98 100 102 104 106 108 110 112 114 116 118 120 122 124 126 128 130 132 134 136 138 140 142 144 146 148 150]
+const float CONTRAST = 1.0 * 0.01 * float(SET_CONTRAST);
+#define SET_WARMTH 0 // [-100 -95 -90 -85 -80 -75 -70 -65 -60 -55 -50 -45 -40 -35 -30 -25 -20 -15 -10 -5 0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100]
+const float WARMTH = 1.0 * 0.01 * float(SET_WARMTH);
+#define SET_GRADE 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100]
+const float COLOR_GRADE = 1.0 * 0.01 * float(SET_GRADE);
+#define SET_BLOOM 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float BLOOM = 0.18 * 0.01 * float(SET_BLOOM);
+#define SET_SUN_GLARE 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float SUN_GLARE = 1.0 * 0.01 * float(SET_SUN_GLARE);
+#define SET_LENS_FLARE 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float LENS_FLARE = 1.0 * 0.01 * float(SET_LENS_FLARE);
+#define SET_FOCUS 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float FOCUS_BLUR = 1.0 * 0.01 * float(SET_FOCUS);
+#define SET_MOTION_BLUR 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float MOTION_BLUR = 0.5 * 0.01 * float(SET_MOTION_BLUR);
+#define SET_VIGNETTE 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150]
+const float VIGNETTE = 1.0 * 0.01 * float(SET_VIGNETTE);
+#define SET_FRINGE 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float FRINGE = 1.0 * 0.01 * float(SET_FRINGE);
+#define SET_HEAT 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float HEAT_HAZE = 1.0 * 0.01 * float(SET_HEAT);
+#define SET_WET_LENS 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150]
+const float WET_LENS = 1.0 * 0.01 * float(SET_WET_LENS);
+#define SET_WAVES 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float WAVES = 1.0 * 0.01 * float(SET_WAVES);
+#define SET_CLARITY 100 // [25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 160 170 180 190 200 210 220 230 240 250 260 270 280 290 300 310 320 330 340 350 360 370 380 390 400]
+const float CLARITY = 1.0 * 0.01 * float(SET_CLARITY);
+#define SET_GLITTER 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float SUN_GLITTER = 1.0 * 0.01 * float(SET_GLITTER);
+#define SET_CAUSTICS 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float CAUSTICS = 1.0 * 0.01 * float(SET_CAUSTICS);
+#define SET_CLOUD_AMOUNT 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float CLOUD_AMOUNT = 1.0 * 0.01 * float(SET_CLOUD_AMOUNT);
+#define SET_AIR 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200 205 210 215 220 225 230 235 240 245 250 255 260 265 270 275 280 285 290 295 300]
+const float AIR_HAZE = 1.0 * 0.01 * float(SET_AIR);
+#define SET_MORNING_FOG 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float MORNING_FOG = 1.0 * 0.01 * float(SET_MORNING_FOG);
+#define SET_STARS 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200 205 210 215 220 225 230 235 240 245 250 255 260 265 270 275 280 285 290 295 300]
+const float STARS = 1.0 * 0.01 * float(SET_STARS);
+#define SET_AURORA 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float AURORA = 1.0 * 0.01 * float(SET_AURORA);
+#define SET_RAIN 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float RAIN_AMOUNT = 1.0 * 0.01 * float(SET_RAIN);
+#define SET_RAIN_SEEN 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float RAIN_SEEN = 1.0 * 0.01 * float(SET_RAIN_SEEN);
+#define SET_FLASH 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float LIGHTNING_FLASH = 1.0 * 0.01 * float(SET_FLASH);
+#define SET_PUDDLES 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150]
+const float PUDDLES = 1.0 * 0.01 * float(SET_PUDDLES);
+#define SET_WIND 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float WIND = 1.0 * 0.01 * float(SET_WIND);
+#define SET_SHARPNESS 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
+const float SHARPNESS = 0.5 * 0.01 * float(SET_SHARPNESS);
 
 const ivec3 VOL = ivec3(256, 128, 256);
 const ivec3 GRID = ivec3(16, 8, 16);
@@ -333,7 +401,7 @@ vec3 lightRadiance() {
     vec3 day = mix(vec3(2.5, 1.05, 0.32), vec3(2.9, 2.38, 1.80), smoothstep(0.0, 0.42, s));
     vec3 c = s > 0.0 ? day : vec3(0.300, 0.355, 0.490) * mix(0.45, 1.0, moonFull());
     c = mix(c, vec3(0.88, 1.00, 1.20) * lum(c), skyRain * 0.9);
-    return c * smoothstep(0.0, 0.1, abs(s)) * (1.0 - 0.9 * skyRain);
+    return c * smoothstep(0.0, 0.1, abs(s)) * (1.0 - 0.9 * skyRain) * (s > 0.0 ? SUN_LIGHT : MOON_LIGHT);
 }
 
 vec3 skyRadiance(vec3 d) {
@@ -372,6 +440,7 @@ vec3 skyFill(vec3 d) {
 vec3 ofLand(vec3 wastes, vec3 crimson, vec3 warped, vec3 soul, vec3 basalt) {
     return wastes * max(1.0 - inCrimson - inWarped - inSoul - inBasalt, 0.0) + crimson * inCrimson + warped * inWarped + soul * inSoul + basalt * inBasalt;
 }
+float indoors = 0.0; // how much of the look is inside of a house, see lib/indoors.glsl
 float airFrom = 10.0; // where it starts. Closed in, only behind everything that is dark there, see lib/room.glsl
 vec4 netherAir(vec3 dir, float dist) {
     const float SEA = 31.0, THICK = 16.0;
@@ -385,7 +454,7 @@ vec4 netherAir(vec3 dir, float dist) {
 float falling() { return rainStrength * smoothstep(0.40, 0.80, skyRain); }
 
 // The air itself turns distant things pale and blue, and hides where the world ends. Not from inside a cave, there it would glow
-float airAmount(float dist) { return isEyeInWater == 0 ? 1.0 - exp(-0.38 * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0) * dist * dist / (far * far)) : 0.0; }
+float airAmount(float dist) { dist = max(dist - indoors, 0.0); return isEyeInWater == 0 ? 1.0 - exp(-0.38 * AIR_HAZE * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0) * dist * dist / (far * far)) : 0.0; }
 float edgeAmount(float dist) { return smoothstep(0.74, 1.0, dist / far); }
 float fogAmount(float dist) { return 1.0 - (1.0 - airAmount(dist)) * (1.0 - edgeAmount(dist)); }
 // A low sun lights up the haze in front of it
@@ -393,7 +462,7 @@ vec3 goldenHaze(vec3 c, vec3 dir, float dist) {
     if (!hasSkylight || inEnd || isEyeInWater != 0) return c;
     vec3 sun = sunDir();
     float gold = pow(max(dot(dir, sun), 0.0), 5.0) * smoothstep(0.45, 0.10, sun.y) * smoothstep(-0.10, 0.04, sun.y) * (1.0 - skyRain) * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0);
-    return mix(c, vec3(1.35, 0.66, 0.24), gold * 0.6 * (1.0 - exp(-dist * 0.005)));
+    return mix(c, vec3(1.35, 0.66, 0.24), gold * 0.6 * (1.0 - exp(-max(dist - indoors, 0.0) * 0.005)));
 }
 vec3 applyFog(vec3 c, vec3 dir, float dist) {
     if (inNether) {
@@ -842,7 +911,7 @@ float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     d.y += lift;
     float d2 = dot(d, d);
     float reach = lightReach(l), window = max(1.0 - d2 / (reach * reach), 0.0);
-    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.03, 0.80, eyeShape(cell, -d)); // and a little light beside it
+    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.03, 0.80, eyeShape(cell, -d)) * sqrt(EYE_LIGHT); // and a little light beside it
     if (isLantern(l)) window *= sqrt(lanternShape(-d)); // it counts twice below
     if (lift > 0.0) window *= mix(1.0, n.y > 0.5 ? hasSkylight ? 0.65 : 0.45 : 0.8, min(lift * 1.55, 1.0)); // only its top shines there, and the Nether is red enough
     if (isLavaLight(l)) window *= sqrt((hasSkylight ? 0.35 : 0.2) * lavaShare(vec3(cell) + 0.5)); // there is mostly a lot of it
@@ -960,22 +1029,56 @@ vec3 emittedLight(uint v) {
 }
 bool isLava(uint v) { return ((v >> 29) & 1u) != 0u; }
 
+// A ray that hit nothing: did it get out into the open, or only to where the known world ends inside of a cave? skyVis = what the game's skylight says where it started
+// shortcut: below this height nothing is asked and only skyVis counts, worlds that lie deeper keep the hard line
+const float ROCK = 50.0;
+#ifndef RT_CORES
+#ifndef LAND_GLSL
+#define LAND_GLSL
+// How high the land is, seen from above: 1024 x 1024 blocks that repeat over the world, and behind them the highest of every chunk
+// A word is height + 2048 and above that when it was drawn, so newer ones win and nothing has to be cleared before
+const int LAND = 4000000, LAND_CHUNKS = LAND + 1024 * 1024;
+int landTurn(ivec2 block) { ivec2 c = (block >> 6) & 3; return c.x | (c.y << 2); } // see BoxCullerMixin in the mod
+uint landAge(ivec2 block) { return uint((frameCounter + 8 - landTurn(block)) >> 4); }
+int landAt(ivec2 block) { block &= 1023; return LAND + block.x + block.y * 1024; }
+int landChunkAt(ivec2 block) { block = (block >> 4) & 63; return LAND_CHUNKS + block.x + block.y * 64; }
+int landHeight(int at) { return int(nodes[at] & 4095u) - 2048; }
+#endif
+
+#endif
+float skyPast(float skyVis, vec3 o, vec3 d, float reach) {
+    if (!hasSkylight || skyVis >= 1.0) return skyVis;
+    vec3 on = mix(d, vec3(1e-6), lessThan(abs(d), vec3(1e-6))), leave = (vec3(greaterThan(on, vec3(0.0))) * vec3(VOL) - o) / on, end = o + d * min(reach, max(min(leave.x, min(leave.y, leave.z)) - 0.5, 0.0));
+    if (fromVoxel(end).y + cameraPosition.y < ROCK) return skyVis;
+#ifdef RT_CORES
+    vec3 dye = tint;
+    bool roof = trace(end, vec3(0.0, 1.0, 0.0), 1e9, ivec3(-1), true).hit;
+    tint = dye;
+#else
+    vec3 at = fromVoxel(end) + cameraPosition;
+    bool roof = at.y < float(landHeight(landAt(ivec2(floor(at.xz)))));
+#endif
+    return roof ? skyVis : 1.0;
+}
+
 // One ray towards the sun from what a pixel shows. tint = what glass on the way does to it
 float sunRay(vec3 pos, vec3 n, float skylight, bool leaf, bool hand) {
     bool behind = dot(n, lightDir()) <= 0.0;
-    if (!hasSkylight || skylight <= 0.01 || (behind && !leaf)) return 0.0; // deep in a cave there is no sun, a chunk that is not loaded yet must not let it in
+    if (!hasSkylight || (behind && !leaf)) return 0.0;
     vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS), a = abs(pos) / vec3(VOL / 2);
     // Past the traced volume skylight is the only hint left
     if (max(a.x, max(a.y, a.z)) > 0.97) return smoothstep(0.85, 0.95, skylight);
-    if (obstructed(toVoxel(pos) + (behind ? l * 1.1 : n * (0.01 + length(pos) * 0.0005)), l, 1e9, ivec3(-1), hand)) return 0.0;
+    if (obstructed(toVoxel(pos * 0.9995) + (behind ? l * 1.1 : n * (0.01 + length(pos) * 0.0005)), l, 1e9, ivec3(-1), hand)) return 0.0;
+    if (skylight <= 0.01 && skyPast(0.0, toVoxel(pos), l, 1e9) <= 0.0) return 0.0; // a chunk that is not loaded yet must not let it into a cave
     return min(tint.r, min(tint.g, tint.b)); // only one number per pixel is kept for the sun
 }
-vec3 sampleSun(vec3 p, vec3 n) {
+vec3 sampleSun(vec3 p, vec3 n, float skyVis) {
     vec3 radiance = lightRadiance();
     vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
     float ndl = dot(n, l);
     if (ndl <= 0.0 || radiance.x <= 0.0) return vec3(0.0);
-    return obstructed(p, l, 1e9, ivec3(-1), false) ? vec3(0.0) : dyed(radiance) * ndl;
+    if (obstructed(p, l, 1e9, ivec3(-1), false)) return vec3(0.0);
+    return dyed(radiance) * ndl * skyPast(skyVis, p, l, 1e9);
 }
 
 // Sun, ray-marched clouds and their shadows. Needs common.glsl.
@@ -1014,7 +1117,7 @@ float phase(float c, float g) { return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g
 
 float cloudCover(vec2 q) {
     float c = noise2(q * 0.0026) * 0.46 + noise2(q * 0.0070 + 17.0) * 0.34 + noise2(q * 0.0180 + 5.0) * 0.20;
-    return c - 0.09 * cold - mix(0.51, 0.04 - 0.12 * thunderStrength, skyRain * skyRain * (3.0 - 2.0 * skyRain));
+    return c + 0.25 * (CLOUD_AMOUNT - 1.0) * (1.0 - skyRain) - 0.09 * cold - mix(0.51, 0.04 - 0.12 * thunderStrength, skyRain * skyRain * (3.0 - 2.0 * skyRain));
 }
 // p in world blocks
 float cloudDensity(vec3 p, bool fine) {
@@ -1241,12 +1344,13 @@ layout(std430, binding = 5) buffer LightMemory { Memory memory[]; };
 const float MEMORY_UNIT = 1024.0;
 const uint TRUSTED = 32u, REMEMBERED = 128u; // samples before a face counts as known, and how many its average reaches back
 
+uint aside = 0u; // 32 = the other light that is remembered for the same face, see bouncedAt()
 // Place of a face in the table, -1 = full. p and n on the surface in voxel space
 int recall(vec3 p, vec3 n, bool sky) {
     ivec3 c = ivec3(floor(p - n * 0.01)) + ivec3(floor(cameraPosition));
     vec3 a = abs(n);
     int axis = a.x > a.y && a.x > a.z ? 0 : a.y > a.z ? 1 : 2;
-    uint side = uint(axis * 2 + (n[axis] > 0.0 ? 1 : 0)) + (sky ? 8u : 0u) + (hasSkylight ? 16u : 0u);
+    uint side = uint(axis * 2 + (n[axis] > 0.0 ? 1 : 0)) + (sky ? 8u : 0u) + (hasSkylight ? 16u : 0u) + aside;
     uint h = hash(uint(c.x) + hash(uint(c.y) + hash(uint(c.z) + hash(side)))), key = hash(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u ^ uint(c.z) * 83492791u ^ side * 2654435761u) | 1u;
     int empty = -1;
     for (uint i = 0u; i < 4u; i++) {
@@ -1292,10 +1396,10 @@ vec4 lightOn(Hit h, float skyVis, vec3 seen) {
     int bounces = ROUNDS(RT_BOUNCES);
     for (int b = 0; b < bounces; b++) {
         vec3 dye = b == 0 ? vec3(1.0) : sunTint(h.data, hitAlbedo(h));
-        if (skyVis > 0.0 && radiance.x > 0.0) {
-            vec3 sun = sampleSun(h.pos, h.normal), share = sun / max(radiance, vec3(1e-6));
+        if (radiance.x > 0.0) {
+            vec3 sun = sampleSun(h.pos, h.normal, skyVis), share = sun / max(radiance, vec3(1e-6));
             if (b == 0) light.a = min(share.r, min(share.g, share.b));
-            light.rgb += through * (sun - radiance * (b == 0 ? light.a : 0.0)) * skyVis * BOUNCE_LIGHT * dye; // of the first only what coloured glass added
+            light.rgb += through * (sun - radiance * (b == 0 ? light.a : 0.0)) * BOUNCE_LIGHT * dye; // of the first only what coloured glass added
         }
         light.rgb += through * sampleLights(h.pos, h.normal, 12u);
         if (b + 1 >= bounces) break;
@@ -1303,11 +1407,11 @@ vec4 lightOn(Hit h, float skyVis, vec3 seen) {
         vec3 left = seen * through;
         float go = clamp(max(left.r, max(left.g, left.b)), 0.12, 0.6);
         if (rand() > go) break;
-        vec3 dir = cosineDir(h.normal);
-        h = trace(h.pos, dir, 64.0, ivec3(-1), false);
+        vec3 dir = cosineDir(h.normal), from = h.pos;
+        h = trace(from, dir, 64.0, ivec3(-1), false);
         through *= tint / go;
         if (!h.hit) {
-            light.rgb += through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis;
+            light.rgb += through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyPast(skyVis, from, dir, 64.0);
             break;
         }
         if (isLava(h.data)) {
@@ -1320,7 +1424,7 @@ vec4 lightOn(Hit h, float skyVis, vec3 seen) {
         if (slot >= 0 && memory[slot].count >= TRUSTED) { // what is remembered came over all bounces before it, so light goes on for ever
             vec4 known = vec4(unpackHalf2x16(memory[slot].rg), unpackHalf2x16(memory[slot].bs));
             dye = sunTint(h.data, albedo);
-            light.rgb += through * (radiance * known.a * skyVis * BOUNCE_LIGHT * dye + known.rgb * mix(vec3(1.0), dye, 0.4));
+            light.rgb += through * (radiance * known.a * BOUNCE_LIGHT * dye + known.rgb * mix(vec3(1.0), dye, 0.4));
             break;
         }
     }
@@ -1328,18 +1432,13 @@ vec4 lightOn(Hit h, float skyVis, vec3 seen) {
     return light;
 }
 
-vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
-#if !defined RT_CORES && !defined VOXELRT_DLSS // DLSS follows moving shadows by itself
-    splitBodies = true;
-#endif
-    vec3 total = sampleLights(o, n, 32u), dir = cosineDir(n);
-#if !defined RT_CORES && !defined VOXELRT_DLSS
-    splitBodies = false;
-#endif
+// What reaches a point without the lamps and the sun that it sees itself
+vec3 bounced(vec3 o, vec3 n, float skyVis, float open, bool hand) {
+    vec3 total = vec3(0.0), dir = cosineDir(n);
     Hit h = trace(o, dir, 64.0, ivec3(-1), hand);
     vec3 through = tint;
-    if (!h.hit) return capped(total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis, 12.0);
-    if (isLava(h.data)) return capped(total + through * emittedLight(h.data) * (1.0 - 0.75 * lavaShare(h.pos)), 12.0);
+    if (!h.hit) return through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyPast(skyVis, o, dir, 64.0);
+    if (isLava(h.data)) return through * emittedLight(h.data) * (1.0 - 0.75 * lavaShare(h.pos));
     // Corners in the open are not as dark as two bounces make them. In a room with a hole in the roof the skylight level is
     // high as well, so a ray has to find the sky from there, or every edge of the room glows. Outside, full skylight is proof enough
     float fill = 0.75 * open * open * smoothstep(6.0, 0.0, length(h.pos - o));
@@ -1352,8 +1451,35 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
     through *= albedo;
     vec4 light = lightOn(h, skyVis, through);
     vec3 dye = sunTint(h.data, albedo);
-    total += through * (radiance * light.a * skyVis * BOUNCE_LIGHT * dye + light.rgb * mix(vec3(1.0), dye, 0.4));
-    return capped(total, 12.0);
+    total += through * (radiance * light.a * BOUNCE_LIGHT * dye + light.rgb * mix(vec3(1.0), dye, 0.4));
+    return total;
+}
+vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
+#if !defined RT_CORES && !defined VOXELRT_DLSS // DLSS follows moving shadows by itself
+    splitBodies = true;
+#endif
+    vec3 lamps = sampleLights(o, n, 32u);
+#if !defined RT_CORES && !defined VOXELRT_DLSS
+    splitBodies = false;
+#endif
+    return capped(lamps + bounced(o, n, skyVis, open, hand), 12.0);
+}
+// The same for what a mirror shows, without grain
+vec3 bouncedAt(Hit h, float skyVis) {
+    if (h.texel.x < 0) return bounced(h.pos, h.normal, skyVis, min(skyVis, 0.96), false); // mobs move on
+    aside = 32u;
+    vec3 beside = h.pos + (vec3(rand(), rand(), rand()) - 0.5) * (1.0 - abs(h.normal));
+    int here = recall(h.pos, h.normal, skyVis > 0.5), there = recall(beside, h.normal, skyVis > 0.5);
+    aside = 0u;
+    bool known = here >= 0 && memory[here].count >= TRUSTED;
+    vec3 light = vec3(0.0);
+    if (!known || rand() < 0.2) {
+        light = bounced(h.pos, h.normal, skyVis, min(skyVis, 0.96), false);
+        if (here >= 0 && !any(isnan(light))) remember(here, vec4(light, 0.0));
+    }
+    if (known) light = vec3(unpackHalf2x16(memory[here].rg), unpackHalf2x16(memory[here].bs).x);
+    if (there >= 0 && memory[there].count >= TRUSTED) light = vec3(unpackHalf2x16(memory[there].rg), unpackHalf2x16(memory[there].bs).x);
+    return light;
 }
 
 
@@ -1379,7 +1505,7 @@ vec4 lightAt(ivec2 px, float depth, vec4 g, vec4 material) {
     // Sky seen from places without skylight is just geometry missing from the volume
     float skyVis = hasSkylight ? smoothstep(0.0, 0.2, lm.y) : 1.0;
     vec3 light = vec3(0.0);
-    vec3 o = toVoxel(pos) + n * (0.01 + dist * 0.0005);
+    vec3 o = toVoxel(pos * 0.9995) + n * (0.01 + dist * 0.0005);
     float sun = 0.0;
     vec3 stained = vec3(0.0);
     tint = vec3(1.0);

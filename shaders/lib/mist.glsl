@@ -16,7 +16,7 @@ float mistAtEye() { return exp(-max(cameraPosition.y - MIST_LOW, 0.0) / MIST_HIG
 float throughMist(vec3 dir, float dist) {
     float much = morningMist();
     if (much <= 0.0) return 1.0;
-    dist = min(dist, 500.0);
+    dist = min(max(dist - indoors, 0.0), 500.0);
     float rise = dir.y / MIST_HIGH, x = clamp(rise * dist, -max(cameraPosition.y - MIST_LOW, 0.0) / MIST_HIGH - 0.5, 30.0);
     float depth = mistAtEye() * (abs(x) > 1e-3 ? (1.0 - exp(-x)) / x : 1.0) * dist, wisps = 0.0;
     for (int i = 0; i < 4; i++) { // slowly drifting banks

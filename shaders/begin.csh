@@ -12,11 +12,12 @@ uniform int frameCounter;
 uniform vec3 cameraPosition, previousCameraPosition;
 void main() {
     eyes = eyesNext;
-    fresh = cleared == 0x5A17u ? 0u : 1u; // new images hold garbage
-    cleared = 0x5A17u;
+    uint age = cleared - 0x5A17u; // frames since then, up to 60
+    fresh = age <= 60u ? 0u : 1u; // new images hold garbage
+    cleared = 0x5A17u + (fresh == 1u ? 0u : min(age + 1u, 60u));
     // lit: the light in the last picture. gaze: what the eyes are used to, in stops. glare: how many stops the picture is off
     float s = log2(lit > 0.002 ? min(lit, 4.0) : 0.002), dt = min(frameTime, 0.1);
-    bool used = fresh == 0u && gaze > -20.0 && gaze < 20.0 && abs(glare) < 4.0;
+    bool used = age == 60u && gaze > -20.0 && gaze < 20.0 && abs(glare) < 4.0;
     gaze = used ? mix(gaze, s, 1.0 - exp(-dt * (s > gaze ? 0.65 : 0.5))) : s; // getting used to the dark takes longer
     float off = s - gaze, want = clamp(sign(off) * max(abs(off) - 1.0, 0.0) * 0.8, -1.8, 2.3); // looking around in one place is less than that
     if (want > 0.0) want *= smoothstep(-4.5, -2.0, s); // a lamp at night does not blind

@@ -69,7 +69,7 @@ vec3 pastBodies(ivec2 px) {
 #endif
 
 #include "/lib/land.glsl"
-int landHeight(int at) { return int(nodes[at] & 4095u) - 2048; }
+#include "/lib/indoors.glsl"
 // Does the sun get past the land outside the traced volume
 float landSun(vec3 pos, vec3 n) {
     vec3 l = lightDir(), room = vec3(VOL / 2) * 0.97;
@@ -490,7 +490,7 @@ void main() {
             d = handLight(second == isRightHanded) - pos;
             float d2 = dot(d, d), level = float(held) / 15.0, window = max(1.0 - d2 / (LIGHT_RANGE * LIGHT_RANGE), 0.0), facing = dot(n, d) / sqrt(d2 + 1e-4);
             if (window <= 0.0 || (facing <= -0.3 && depth >= 0.56)) continue;
-            lamp = heldColor(item)
+            lamp = heldColor(item) * HAND_LIGHT
                 * (depth < 0.56 ? 0.05 : max(facing, 0.0) * 0.7 + 0.3) * level * level * (item == 20 || item == 21 || item == 23 ? flicker(flameNow(0.0) << 28) : 1.0) * window * window * LIGHT_STRENGTH / (d2 + 1.5)
                 * mix(0.25, 1.0, smoothstep(0.2, 1.4, d2)); // eyes would get used to what is right beside the flame
             if (depth < 0.56) { light += lamp; continue; } // the hand itself
@@ -529,6 +529,7 @@ void main() {
         color += min(lightRadiance() * ndl * sunSeen * cloudShadow(pos) * specularOf(material, base, lh) * a * a / (d * d) / (4.0 * max(lh * lh, 0.1) * (a + 0.5)), vec3(8.0));
     }
     vec3 dir = pos / dist;
+    indoors = underRoof(dir, dist);
     if (fadesIntoSky(dir, dist)) outColor = vec4(intoSky(color, dir, dist, cloud), 1.0);
     else outColor = vec4(applyFog(color, dir, dist) * cloud.a + cloud.rgb, 1.0);
 }

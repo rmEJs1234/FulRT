@@ -259,7 +259,7 @@ float lightWeight(uint l, vec3 p, vec3 n, out ivec3 cell) {
     d.y += lift;
     float d2 = dot(d, d);
     float reach = lightReach(l), window = max(1.0 - d2 / (reach * reach), 0.0);
-    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.03, 0.80, eyeShape(cell, -d)); // and a little light beside it
+    if (word >= BURNING && (word & AFLAME) == 0u) window *= mix(0.03, 0.80, eyeShape(cell, -d)) * sqrt(EYE_LIGHT); // and a little light beside it
     if (isLantern(l)) window *= sqrt(lanternShape(-d)); // it counts twice below
     if (lift > 0.0) window *= mix(1.0, n.y > 0.5 ? hasSkylight ? 0.65 : 0.45 : 0.8, min(lift * 1.55, 1.0)); // only its top shines there, and the Nether is red enough
     if (isLavaLight(l)) window *= sqrt((hasSkylight ? 0.35 : 0.2) * lavaShare(vec3(cell) + 0.5)); // there is mostly a lot of it
@@ -377,20 +377,43 @@ vec3 emittedLight(uint v) {
 }
 bool isLava(uint v) { return ((v >> 29) & 1u) != 0u; }
 
+// A ray that hit nothing: did it get out into the open, or only to where the known world ends inside of a cave? skyVis = what the game's skylight says where it started
+// shortcut: below this height nothing is asked and only skyVis counts, worlds that lie deeper keep the hard line
+const float ROCK = 50.0;
+#ifndef RT_CORES
+#include "/lib/land.glsl"
+#endif
+float skyPast(float skyVis, vec3 o, vec3 d, float reach) {
+    if (!hasSkylight || skyVis >= 1.0) return skyVis;
+    vec3 on = mix(d, vec3(1e-6), lessThan(abs(d), vec3(1e-6))), leave = (vec3(greaterThan(on, vec3(0.0))) * vec3(VOL) - o) / on, end = o + d * min(reach, max(min(leave.x, min(leave.y, leave.z)) - 0.5, 0.0));
+    if (fromVoxel(end).y + cameraPosition.y < ROCK) return skyVis;
+#ifdef RT_CORES
+    vec3 dye = tint;
+    bool roof = trace(end, vec3(0.0, 1.0, 0.0), 1e9, ivec3(-1), true).hit;
+    tint = dye;
+#else
+    vec3 at = fromVoxel(end) + cameraPosition;
+    bool roof = at.y < float(landHeight(landAt(ivec2(floor(at.xz)))));
+#endif
+    return roof ? skyVis : 1.0;
+}
+
 // One ray towards the sun from what a pixel shows. tint = what glass on the way does to it
 float sunRay(vec3 pos, vec3 n, float skylight, bool leaf, bool hand) {
     bool behind = dot(n, lightDir()) <= 0.0;
-    if (!hasSkylight || skylight <= 0.01 || (behind && !leaf)) return 0.0; // deep in a cave there is no sun, a chunk that is not loaded yet must not let it in
+    if (!hasSkylight || (behind && !leaf)) return 0.0;
     vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS), a = abs(pos) / vec3(VOL / 2);
     // Past the traced volume skylight is the only hint left
     if (max(a.x, max(a.y, a.z)) > 0.97) return smoothstep(0.85, 0.95, skylight);
-    if (obstructed(toVoxel(pos) + (behind ? l * 1.1 : n * (0.01 + length(pos) * 0.0005)), l, 1e9, ivec3(-1), hand)) return 0.0;
+    if (obstructed(toVoxel(pos * 0.9995) + (behind ? l * 1.1 : n * (0.01 + length(pos) * 0.0005)), l, 1e9, ivec3(-1), hand)) return 0.0;
+    if (skylight <= 0.01 && skyPast(0.0, toVoxel(pos), l, 1e9) <= 0.0) return 0.0; // a chunk that is not loaded yet must not let it into a cave
     return min(tint.r, min(tint.g, tint.b)); // only one number per pixel is kept for the sun
 }
-vec3 sampleSun(vec3 p, vec3 n) {
+vec3 sampleSun(vec3 p, vec3 n, float skyVis) {
     vec3 radiance = lightRadiance();
     vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS);
     float ndl = dot(n, l);
     if (ndl <= 0.0 || radiance.x <= 0.0) return vec3(0.0);
-    return obstructed(p, l, 1e9, ivec3(-1), false) ? vec3(0.0) : dyed(radiance) * ndl;
+    if (obstructed(p, l, 1e9, ivec3(-1), false)) return vec3(0.0);
+    return dyed(radiance) * ndl * skyPast(skyVis, p, l, 1e9);
 }

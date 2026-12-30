@@ -8,6 +8,8 @@
 #include "/lib/weather.glsl"
 #include "/lib/stare.glsl"
 #include "/lib/trace.glsl"
+#include "/lib/land.glsl"
+#include "/lib/indoors.glsl"
 #include "/lib/glow.glsl"
 #include "/lib/caustic.glsl"
 uniform sampler2D depthtex0;
@@ -192,12 +194,15 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
     float blur = viewHeight * 0.011 * thick / (thick + 3.0) / (1.0 + dist * 0.06), turn = dither(vec2(px) + 0.5) * 6.2831853;
     vec4 sum = vec4(0.0), found = vec4(0.0);
     vec3 most = vec3(0.0), second = vec3(0.0);
-    bool rays = false;
+    bool rays = false, past = false; // past: the ray got out of the known world
+    vec3 on = pos;
 #if defined VOXELRT_DLSS && defined VOXELRT_RT
     if (coresReady != 0u && isEyeInWater == 0) {
         rays = true;
         Glass look = lookInto(pos, pos / dist, n);
         found = uintBitsToFloat(mirrorWord(px / RT_STRIDE, 2));
+        past = found.a <= 0.0;
+        on = look.way;
         vec3 end = found.a > look.len + 0.01 ? look.back + look.way * (found.a - look.len) : pos + look.into * found.a;
         vec4 seen = gbufferModelView * (found.a > 0.0 ? vec4(end, 1.0) : vec4(look.way, 0.0)), clip = gbufferProjection * seen;
         vec2 size = vec2(viewWidth, viewHeight), at = (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
@@ -221,6 +226,10 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
         q = shadedPixel(q);
 #endif
         vec4 there = texelFetch(colortex2, q, 0);
+        if (past) {
+            float solid = texelFetch(depthtex1, q, 0).r;
+            if (solid < 1.0 && all(lessThan(abs(playerPos(q, solid)), vec3(VOL) * 0.45))) continue;
+        }
         if (isGlass(there) && !(rays && isPaint(there))) {
             vec3 c = min(texelFetch(colortex0, q, 0).rgb, vec3(20.0)) * more;
             sum += vec4(c, 1.0);
@@ -232,7 +241,7 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
         else if (found.a > 0.0) sum += vec4(found.rgb, 1.0);
     }
     if (rays) sum.rgb += second - most; // one spark in the raw light would be smeared into a flickering blob
-    vec3 seen = sum.a > 0.0 ? sum.rgb / sum.a : texelFetch(colortex0, px, 0).rgb;
+    vec3 seen = sum.a > 0.0 ? sum.rgb / sum.a : past ? skyView(on, 0.0) * more : texelFetch(colortex0, px, 0).rgb;
     if (found.a > 0.0) seen = clamp(seen, found.rgb * 0.8, found.rgb * 1.25); // DLSS cannot smooth what is behind glass. The light in the picture comes from single rays there, that of the ray through the glass from several and from what is remembered
     if (rays && isPaint(texelFetch(colortex2, px, 0))) seen = mix(seen, texelFetch(colortex0, px, 0).rgb, 0.3); // the frame and the streaks stay where they are, but faint
     float strong = 1.0 - min(dye.r, min(dye.g, dye.b)) / max(max(dye.r, max(dye.g, dye.b)), 1e-3); // orange times a blue sky is grey, but such glass should show its colour
@@ -255,6 +264,7 @@ vec2 steepness(vec3 pos, vec3 n, float dist, out vec3 spread) { // spread: xx, z
             p += (vec2(noise2(p * 1.9 + t * 0.12), noise2(p * 1.9 + 31.0 - t * 0.10)) - 0.5) * 0.5;
         }
         float angle = fine ? float(i) * 2.399963 : 0.5 + 1.5 * sin(float(i) * 12.9898), high = fine ? 0.38 * pow(11.0 / k, 0.35) * (0.5 + gust) * pow(noise2(p * k * 0.16 + float(i) * 7.7), 2.0) : size / 11.6 * gust;
+        high *= WAVES;
         vec2 dir = vec2(cos(angle), sin(angle));
         float x = dot(dir, p) * k + t * 0.55 * (fine ? 3.6 + 1.4 * sin(float(i) * 4.1) : sqrt(9.8 * k)) + float(i) * 2.4, h = exp(sin(x) - 1.0), d = h * cos(x), seen = k * dist * 0.0035;
         vec2 wide = k * foot * vec2(dot(dir, along), dot(dir, across));
@@ -337,6 +347,7 @@ void main() {
     float dist = length(view);
     vec4 material = texelFetch(colortex2, px, 0), g = texelFetch(colortex1, px, 0);
     vec3 pos = (gbufferModelViewInverse * vec4(view, 1.0)).xyz, n = decodeNormal(g.xy);
+    indoors = underRoof(pos / dist, depth >= 1.0 ? 500.0 : dist);
     float f0 = material.g;
     bool water = depth < 1.0 && isWater(material);
     if (water) {
@@ -346,7 +357,7 @@ void main() {
             color = color * cloud.a + cloud.rgb;
         }
         color = applyFog(color, pos / dist, dist);
-        if (isEyeInWater == 1 && hasSkylight && abs(n.y) > 0.5) color += sunFromBelow(pos, n, dist);
+        if (isEyeInWater == 1 && hasSkylight && abs(n.y) > 0.5) color += sunFromBelow(pos, n, dist) * SUN_GLITTER;
     } else if (depth < 1.0 && isGlass(material)) color = throughGlass(px, pos, n, dist, dyeOf(material));
     else if (isEyeInWater == 1 && depth >= 0.56 && depth < 1.0) color = withCaustics(color, pos, max(waterTop - pos.y, 0.0), px);
 #ifdef REFLECTIONS
@@ -356,7 +367,7 @@ void main() {
         vec3 fresnel = water ? vec3(waterFresnel(facing, isEyeInWater == 1)) : specularOf(material, ALBEDO(px), facing);
         fresnel *= (1.0 - smoothstep(0.65, 1.0, dist / far));
         color = color * (!water && isMetal(material) ? vec3(1.0) : 1.0 - fresnel) + mirrored.rgb * fresnel;
-        if (water && isEyeInWater == 0 && hasSkylight && n.y > 0.5 && g.w > 0.5) color += lightRoad(pos, n, dist) * (1.0 - smoothstep(0.65, 1.0, dist / far));
+        if (water && isEyeInWater == 0 && hasSkylight && n.y > 0.5 && g.w > 0.5) color += lightRoad(pos, n, dist) * SUN_GLITTER * (1.0 - smoothstep(0.65, 1.0, dist / far));
     }
 #endif
     if (depth < 1.0 && dist > far * 0.3 && isEyeInWater == 0 && isGlass(material)) { // what is behind it has its haze already, the glass itself needs it to vanish together with the wall
@@ -384,7 +395,7 @@ void main() {
         const float LOW = 62.0, THICK = 6.0; // shortcut: low means near sea level, valleys up in the mountains get none
         float rise = pos.y / THICK, down = exp(-max(cameraPosition.y - LOW, 0.0) / THICK);
         float mist = down * (abs(rise) > 1e-3 ? (1.0 - exp(-clamp(rise, -12.0, 12.0))) / rise : 1.0) * 0.048 * (0.20 + 1.3 * noise2((pos.xz + cameraPosition.xz) * 0.03 + frameTimeCounter * 0.05));
-        float air = exp(-max(dist - 14.0, 0.0) * (0.0026 + 0.0022 * thunderStrength + mist) * (0.65 + 0.7 * rainGust(pos.xz * 0.5 + cameraPosition.xz)) * falling() * smoothstep(0.1, 0.8, eyeSkyLight()));
+        float air = exp(-max(dist - max(14.0, indoors), 0.0) * (0.0026 + 0.0022 * thunderStrength + mist) * (0.65 + 0.7 * rainGust(pos.xz * 0.5 + cameraPosition.xz)) * falling() * smoothstep(0.1, 0.8, eyeSkyLight()));
         color = mix(skyRadiance(vec3(pos.x, 0.0, pos.z) / max(length(pos.xz), 1e-3)) * 0.50 + FLASH * flashNow() * 0.18, color, air);
     }
     if (isEyeInWater == 0 && depth >= 0.56) {
@@ -395,10 +406,10 @@ void main() {
     if (isEyeInWater == 0) {
         vec4 low = readLow(colortex12, depthtex0, px, depth, closedIn > 0.0 ? 2 : 1, true);
         if (depth >= 0.56) color += lampAir(pos / dist, depth >= 1.0 ? 1e9 : dist) * low.a * mix(0.22, 1.0, closedIn);
-        vec3 beam = low.rgb * (1.0 - rainStrength) * lightRadiance();
+        vec3 beam = low.rgb * SHAFTS * (1.0 - rainStrength) * lightRadiance();
         color += beam * mix(vec3(1.0), vec3(1.25, 0.97, 0.60) / (1.0 + 1.5 * lum(beam)), closedIn); // golden dust, not grey smoke in front of the wall
     }
-    else color += readLow(colortex11, depthtex0, px, depth, 1, false).rgb;
+    else color += readLow(colortex11, depthtex0, px, depth, 1, false).rgb * SHAFTS;
 #endif
     if (isEyeInWater == 0) color += stareLight(pos / dist, depth >= 1.0 ? 1e9 : dist);
     if (isEyeInWater == 2) color = mix(vec3(1.2, 0.25, 0.03), color, exp(-dist * 1.5));

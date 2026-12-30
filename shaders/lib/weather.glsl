@@ -8,7 +8,7 @@ float stroke(float age) {
     float again = (age - 0.30) / 0.07;
     return age <= 0.0 || age > 2.0 ? 0.0 : smoothstep(0.0, 0.05, age) * exp(-age * 4.5) + 0.22 * exp(-again * again);
 }
-float flashNow() { return hasSkylight ? stroke(boltAge) : 0.0; }
+float flashNow() { return hasSkylight ? stroke(boltAge) * LIGHTNING_FLASH : 0.0; }
 // In a thunderstorm most lightning stays inside the clouds. xyz where, w how bright
 vec4 sheetNow() {
     if (thunderStrength <= 0.0 || !hasSkylight) return vec4(0.0);
@@ -16,7 +16,7 @@ vec4 sheetNow() {
     int slot = int(frameTimeCounter / EVERY);
     if (hashCell(ivec3(slot, 21, 77)) > 0.55) return vec4(0.0);
     float a = hashCell(ivec3(slot, 22, 77)) * 6.2831853;
-    return vec4(vec3(cos(a), 0.25 + 0.5 * hashCell(ivec3(slot, 23, 77)), sin(a)) * 260.0, 0.6 * thunderStrength * stroke(mod(frameTimeCounter, EVERY) - 6.0 * hashCell(ivec3(slot, 24, 77))));
+    return vec4(vec3(cos(a), 0.25 + 0.5 * hashCell(ivec3(slot, 23, 77)), sin(a)) * 260.0, 0.6 * LIGHTNING_FLASH * thunderStrength * stroke(mod(frameTimeCounter, EVERY) - 6.0 * hashCell(ivec3(slot, 24, 77))));
 }
 vec3 litCloud(vec3 dir, vec3 from, float f) {
     if (f < 0.002) return vec3(0.0);
@@ -94,7 +94,7 @@ vec3 aurora(vec3 d, float jitter, int steps) {
         float dens = pow(fold, 11.0) * rays * where * smoothstep(0.0, 0.10, h) * exp(-h * 3.2);
         sum += dens * mix(mix(vec3(0.10, 1.00, 0.42), vec3(0.12, 0.50, 0.85), smoothstep(0.10, 0.45, h)), vec3(0.75, 0.16, 0.80), smoothstep(0.30, 0.80, h));
     }
-    return sum / float(steps) * much * 4.0;
+    return sum / float(steps) * much * 4.0 * AURORA;
 }
 
 // For whatever fadesIntoSky. cloud: what is behind it

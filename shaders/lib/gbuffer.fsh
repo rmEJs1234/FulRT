@@ -207,7 +207,7 @@ void main() {
     if (damp * rainHere > 0.02 && n.y > 0.9 && blockId != 10) {
         vec2 p = playerPos.xz + cameraPosition.xz;
         float dist = length(playerPos), wet = damp * rainHere * smoothstep(0.88, 0.96, lm.y); // skylight stands in for "rained on"
-        puddle = smoothstep(-0.05, 0.05, noise2(p * 0.23) * 0.65 + noise2(p * 0.9) * 0.35 - mix(1.05, 0.55, smoothstep(0.0, 0.85, wet))); // they shrink from the edge
+        puddle = smoothstep(-0.05, 0.05, noise2(p * 0.23) * 0.65 + noise2(p * 0.9) * 0.35 - mix(1.05, 1.05 - 0.50 * PUDDLES, smoothstep(0.0, 0.85, wet))); // they shrink from the edge
         albedo *= mix(1.0, 0.55, max(smoothstep(0.0, 0.35, wet - 0.50 * noise2(p * 0.55 + 9.0)), puddle * 0.9)); // dries in patches
         if (puddle > 0.5) {
             vec2 s = rainRings(p, dist);

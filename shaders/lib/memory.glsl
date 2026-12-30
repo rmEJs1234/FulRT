@@ -6,12 +6,13 @@ layout(std430, binding = 5) buffer LightMemory { Memory memory[]; };
 const float MEMORY_UNIT = 1024.0;
 const uint TRUSTED = 32u, REMEMBERED = 128u; // samples before a face counts as known, and how many its average reaches back
 
+uint aside = 0u; // 32 = the other light that is remembered for the same face, see bouncedAt()
 // Place of a face in the table, -1 = full. p and n on the surface in voxel space
 int recall(vec3 p, vec3 n, bool sky) {
     ivec3 c = ivec3(floor(p - n * 0.01)) + ivec3(floor(cameraPosition));
     vec3 a = abs(n);
     int axis = a.x > a.y && a.x > a.z ? 0 : a.y > a.z ? 1 : 2;
-    uint side = uint(axis * 2 + (n[axis] > 0.0 ? 1 : 0)) + (sky ? 8u : 0u) + (hasSkylight ? 16u : 0u);
+    uint side = uint(axis * 2 + (n[axis] > 0.0 ? 1 : 0)) + (sky ? 8u : 0u) + (hasSkylight ? 16u : 0u) + aside;
     uint h = hash(uint(c.x) + hash(uint(c.y) + hash(uint(c.z) + hash(side)))), key = hash(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u ^ uint(c.z) * 83492791u ^ side * 2654435761u) | 1u;
     int empty = -1;
     for (uint i = 0u; i < 4u; i++) {

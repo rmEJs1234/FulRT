@@ -26,8 +26,8 @@ Hit look(vec3 o, vec3 d, float tMax, bool skipEntities, bool mirrored) {
 // How much sky there is where a mirrored ray ended. The mirror may hang deep inside a room and still show what is out in the open. o, d = the ray
 float skyAtEnd(float skyVis, vec3 o, vec3 d, Hit h) {
     if (!hasSkylight || skyVis >= 1.0) return skyVis;
-    vec3 dye = tint, on = mix(d, vec3(1e-6), lessThan(abs(d), vec3(1e-6))), out3 = (vec3(greaterThan(on, vec3(0.0))) * vec3(VOL) - o) / on; // to the end of the known world
-    vec3 end = h.hit ? h.pos + h.normal * 0.01 : o + d * max(min(out3.x, min(out3.y, out3.z)) - 0.5, 0.0);
+    if (!h.hit) return skyPast(skyVis, o, d, 1e9);
+    vec3 dye = tint, end = h.pos + h.normal * 0.01;
     bool roof = trace(end, vec3(0.0, 1.0, 0.0), 1e9, ivec3(-1), true).hit;
     tint = dye;
     return roof ? skyVis : 1.0;

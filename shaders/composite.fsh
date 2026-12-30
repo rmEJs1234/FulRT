@@ -22,7 +22,8 @@ layout(location = 0) out vec4 outRefl;    // rgb, a = distance to what is mirror
 layout(location = 1) out vec4 outShafts;  // in water: rgb. In air: strength, distance to the beam, distance to the surface, frames gathered
 layout(location = 2) out vec4 outBeam;    // in air: the light of the beam, coloured by glass it came through
 
-uniform vec3 relativeEyePosition; // player to camera, not zero in third person
+#include "/lib/memory.glsl"
+#include "/lib/light.glsl"
 #include "/lib/mirror.glsl"
 #ifdef VOXELRT_RT
 #include "/lib/mirrored.glsl"
@@ -51,17 +52,7 @@ vec3 shadeHit(Hit h, float skyVis, vec3 way) {
     if (portalSeen(h.data, fromVoxel(h.pos), h.normal, way, portal)) return portal.rgb;
     vec3 shown;
     if (h.texel.x >= 0 && onScreen(fromVoxel(h.pos), shown)) return shown; // the screen shows a mob from the other side
-    vec3 light = skyRadiance(h.normal) * 0.5 * skyVis + sampleSun(h.pos, h.normal) * skyVis + 0.02;
-    int base = gridBase(h.pos);
-    if (base >= 0) {
-        uint count = grid[base] & 255u, tries = min(count, 48u);
-        float all = float(count) / float(max(tries, 1u)) * float(grid[base] >> 8) / 256.0;
-        for (uint i = 0u; i < tries; i++) {
-            ivec3 cell;
-            float w = all * lightWeight(grid[base + 1 + int((float(i) + (count > tries ? rand() : 0.0)) * float(count) / float(tries))], h.pos, h.normal, cell);
-            if (w > 0.002) light += lampColor(texelFetch(voxelTex, cell, 0).r) * w;
-        }
-    }
+    vec3 light = sampleLights(h.pos, h.normal, 32u) + bouncedAt(h, skyVis) + sampleSun(h.pos, h.normal, skyVis) * cloudShadow(fromVoxel(h.pos)) + mix(0.004, 0.0001, closedIn) + nightVision * 0.4;
     vec3 albedo = hitAlbedo(h);
     return albedo * (light + (((h.data >> 24) & 15u) != 0u ? emittedLight(h.data) : vec3(0.0)));
 }

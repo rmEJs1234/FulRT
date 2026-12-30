@@ -34,7 +34,7 @@ uniform float cold; // 1 in snowy biomes, where the air is clearer
 uniform float thunderStrength;
 float cloudCover(vec2 q) {
     float c = noise2(q * 0.0026) * 0.46 + noise2(q * 0.0070 + 17.0) * 0.34 + noise2(q * 0.0180 + 5.0) * 0.20;
-    return c - 0.09 * cold - mix(0.51, 0.04 - 0.12 * thunderStrength, skyRain * skyRain * (3.0 - 2.0 * skyRain));
+    return c + 0.25 * (CLOUD_AMOUNT - 1.0) * (1.0 - skyRain) - 0.09 * cold - mix(0.51, 0.04 - 0.12 * thunderStrength, skyRain * skyRain * (3.0 - 2.0 * skyRain));
 }
 // p in world blocks
 float cloudDensity(vec3 p, bool fine) {

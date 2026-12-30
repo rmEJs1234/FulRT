@@ -14,7 +14,7 @@ float blurOf(ivec2 q) {
     float d = texelFetch(depthtex0, q, 0).r;
     if (d < 0.56) return 0.0;
     float away = d >= 1.0 ? 0.0 : 1.0 / length(viewFromDepth((vec2(q) + 0.5) / vec2(viewWidth, viewHeight), d));
-    return max(focusNear * 0.85 - 0.04 - away, 0.0) * viewHeight * 0.022 * CAMERA;
+    return max(focusNear * 0.85 - 0.04 - away, 0.0) * viewHeight * 0.011 * FOCUS_BLUR;
 }
 vec3 depthOfField(vec3 sharp) {
     if (focusNear < 0.06) return sharp;
@@ -33,9 +33,9 @@ vec3 depthOfField(vec3 sharp) {
 }
 
 vec3 cornerColours(vec3 c, vec2 p) {
-    vec2 d = p - 0.5, split = d * dot(d, d) * 0.007 * CAMERA;
+    vec2 d = p - 0.5, split = d * dot(d, d) * 0.0035 * FRINGE;
     if (length(split) * viewHeight < 0.3) return c;
     vec3 mid = textureLod(colortex0, p, 0.0).rgb;
     return max(c + vec3(textureLod(colortex0, p + split, 0.0).r - mid.r, 0.0, textureLod(colortex0, p - split, 0.0).b - mid.b), 0.0);
 }
-float cornerShade(vec2 p) { return 1.0 - 0.55 * CAMERA * (1.0 - 0.5 * closedIn) * smoothstep(0.35, 1.05, length((p - 0.5) * vec2(viewWidth / viewHeight * 0.8, 1.0))); }
+float cornerShade(vec2 p) { return 1.0 - 0.275 * VIGNETTE * (1.0 - 0.5 * closedIn) * smoothstep(0.35, 1.05, length((p - 0.5) * vec2(viewWidth / viewHeight * 0.8, 1.0))); }

@@ -15,6 +15,6 @@ vec3 lampAir(vec3 dir, float len) {
     float b, a;
     vec2 span;
     for (uint i = 0u; i < min(glowCount, MAX_GLOWS); i++) sum += glows[i].light * airOf(glows[i].place, dir, min(len, 64.0), b, span, a);
-    sum *= LIGHT_STRENGTH * 0.0055;
+    sum *= LIGHT_STRENGTH * 0.0055 * LAMP_HAZE;
     return sum / (1.0 + 3.0 * lum(sum)); // a ceiling full of lamps must not hide the room
 }

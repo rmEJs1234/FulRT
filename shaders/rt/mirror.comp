@@ -25,19 +25,13 @@ vec3 shade(Hit h, vec3 way, float skyVis, vec3 through) {
     vec4 portal;
     if (portalSeen(h.data, fromVoxel(h.pos), h.normal, way, portal)) return portal.rgb;
     vec3 albedo = hitAlbedo(h);
-    float clear = skyVis * cloudShadow(fromVoxel(h.pos));
-    vec3 sun = vec3(0.0), rest = vec3(0.0), most = vec3(0.0), second = vec3(0.0);
+    float clear = cloudShadow(fromVoxel(h.pos));
+    vec3 sun = vec3(0.0), rest = vec3(0.0);
     for (int i = 0; i < LOOKS; i++) {
-        vec3 light = lightOn(h, skyVis, through * albedo).rgb;
-        rest += light;
-        if (lum(light) > lum(most)) {
-            second = most;
-            most = light;
-        } else if (lum(light) > lum(second)) second = light;
-        sun += sampleSun(h.pos, h.normal);
+        rest += sampleLights(h.pos, h.normal, 32u);
+        sun += sampleSun(h.pos, h.normal, skyVis);
     }
-    rest += second - most; // a lucky ray far brighter than the others would be a spark
-    vec3 light = (rest + sun * clear) / float(LOOKS) + mix(0.004, 0.0001, closedIn) + nightVision * 0.4;
+    vec3 light = (rest + sun * clear) / float(LOOKS) + capped(bouncedAt(h, skyVis), 12.0) + mix(0.004, 0.0001, closedIn) + nightVision * 0.4;
     sunShare = min(lum(sun) * clear / float(LOOKS) / max(lum(light), 1e-6), 1.0);
     return albedo * (light + (((h.data >> 24) & 15u) != 0u ? emittedLight(h.data) : vec3(0.0)));
 }
@@ -79,10 +73,8 @@ void main() {
         h.hit = false;
         float way = 0.0;
         vec3 start = toVoxel(pos) - view.side * 0.002;
-        if (view.whole) { // the sides of the frame, and what touches the back
-            h = look(start, view.into, view.len + 0.01, false, false);
-            way = length(h.pos - start);
-        }
+        h = look(start, view.into, view.len + 0.01, false, false); // the sides of the frame, and what touches the back
+        way = length(h.pos - start);
         if (!h.hit) {
             start = toVoxel(view.back) - view.side * 0.002;
             h = look(start, view.way, 1e9, false, false);

@@ -18,10 +18,10 @@ vec4 lightOn(Hit h, float skyVis, vec3 seen) {
     int bounces = ROUNDS(RT_BOUNCES);
     for (int b = 0; b < bounces; b++) {
         vec3 dye = b == 0 ? vec3(1.0) : sunTint(h.data, hitAlbedo(h));
-        if (skyVis > 0.0 && radiance.x > 0.0) {
-            vec3 sun = sampleSun(h.pos, h.normal), share = sun / max(radiance, vec3(1e-6));
+        if (radiance.x > 0.0) {
+            vec3 sun = sampleSun(h.pos, h.normal, skyVis), share = sun / max(radiance, vec3(1e-6));
             if (b == 0) light.a = min(share.r, min(share.g, share.b));
-            light.rgb += through * (sun - radiance * (b == 0 ? light.a : 0.0)) * skyVis * BOUNCE_LIGHT * dye; // of the first only what coloured glass added
+            light.rgb += through * (sun - radiance * (b == 0 ? light.a : 0.0)) * BOUNCE_LIGHT * dye; // of the first only what coloured glass added
         }
         light.rgb += through * sampleLights(h.pos, h.normal, 12u);
         if (b + 1 >= bounces) break;
@@ -29,11 +29,11 @@ vec4 lightOn(Hit h, float skyVis, vec3 seen) {
         vec3 left = seen * through;
         float go = clamp(max(left.r, max(left.g, left.b)), 0.12, 0.6);
         if (rand() > go) break;
-        vec3 dir = cosineDir(h.normal);
-        h = trace(h.pos, dir, 64.0, ivec3(-1), false);
+        vec3 dir = cosineDir(h.normal), from = h.pos;
+        h = trace(from, dir, 64.0, ivec3(-1), false);
         through *= tint / go;
         if (!h.hit) {
-            light.rgb += through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis;
+            light.rgb += through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyPast(skyVis, from, dir, 64.0);
             break;
         }
         if (isLava(h.data)) {
@@ -46,7 +46,7 @@ vec4 lightOn(Hit h, float skyVis, vec3 seen) {
         if (slot >= 0 && memory[slot].count >= TRUSTED) { // what is remembered came over all bounces before it, so light goes on for ever
             vec4 known = vec4(unpackHalf2x16(memory[slot].rg), unpackHalf2x16(memory[slot].bs));
             dye = sunTint(h.data, albedo);
-            light.rgb += through * (radiance * known.a * skyVis * BOUNCE_LIGHT * dye + known.rgb * mix(vec3(1.0), dye, 0.4));
+            light.rgb += through * (radiance * known.a * BOUNCE_LIGHT * dye + known.rgb * mix(vec3(1.0), dye, 0.4));
             break;
         }
     }
@@ -54,18 +54,13 @@ vec4 lightOn(Hit h, float skyVis, vec3 seen) {
     return light;
 }
 
-vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
-#if !defined RT_CORES && !defined VOXELRT_DLSS // DLSS follows moving shadows by itself
-    splitBodies = true;
-#endif
-    vec3 total = sampleLights(o, n, 32u), dir = cosineDir(n);
-#if !defined RT_CORES && !defined VOXELRT_DLSS
-    splitBodies = false;
-#endif
+// What reaches a point without the lamps and the sun that it sees itself
+vec3 bounced(vec3 o, vec3 n, float skyVis, float open, bool hand) {
+    vec3 total = vec3(0.0), dir = cosineDir(n);
     Hit h = trace(o, dir, 64.0, ivec3(-1), hand);
     vec3 through = tint;
-    if (!h.hit) return capped(total + through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyVis, 12.0);
-    if (isLava(h.data)) return capped(total + through * emittedLight(h.data) * (1.0 - 0.75 * lavaShare(h.pos)), 12.0);
+    if (!h.hit) return through * skyFill(dir) * (dir.y < 0.0 ? 0.45 : 1.3) * skyPast(skyVis, o, dir, 64.0);
+    if (isLava(h.data)) return through * emittedLight(h.data) * (1.0 - 0.75 * lavaShare(h.pos));
     // Corners in the open are not as dark as two bounces make them. In a room with a hole in the roof the skylight level is
     // high as well, so a ray has to find the sky from there, or every edge of the room glows. Outside, full skylight is proof enough
     float fill = 0.75 * open * open * smoothstep(6.0, 0.0, length(h.pos - o));
@@ -78,8 +73,35 @@ vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
     through *= albedo;
     vec4 light = lightOn(h, skyVis, through);
     vec3 dye = sunTint(h.data, albedo);
-    total += through * (radiance * light.a * skyVis * BOUNCE_LIGHT * dye + light.rgb * mix(vec3(1.0), dye, 0.4));
-    return capped(total, 12.0);
+    total += through * (radiance * light.a * BOUNCE_LIGHT * dye + light.rgb * mix(vec3(1.0), dye, 0.4));
+    return total;
+}
+vec3 tracePath(vec3 o, vec3 n, float skyVis, float open, bool hand) {
+#if !defined RT_CORES && !defined VOXELRT_DLSS // DLSS follows moving shadows by itself
+    splitBodies = true;
+#endif
+    vec3 lamps = sampleLights(o, n, 32u);
+#if !defined RT_CORES && !defined VOXELRT_DLSS
+    splitBodies = false;
+#endif
+    return capped(lamps + bounced(o, n, skyVis, open, hand), 12.0);
+}
+// The same for what a mirror shows, without grain
+vec3 bouncedAt(Hit h, float skyVis) {
+    if (h.texel.x < 0) return bounced(h.pos, h.normal, skyVis, min(skyVis, 0.96), false); // mobs move on
+    aside = 32u;
+    vec3 beside = h.pos + (vec3(rand(), rand(), rand()) - 0.5) * (1.0 - abs(h.normal));
+    int here = recall(h.pos, h.normal, skyVis > 0.5), there = recall(beside, h.normal, skyVis > 0.5);
+    aside = 0u;
+    bool known = here >= 0 && memory[here].count >= TRUSTED;
+    vec3 light = vec3(0.0);
+    if (!known || rand() < 0.2) {
+        light = bounced(h.pos, h.normal, skyVis, min(skyVis, 0.96), false);
+        if (here >= 0 && !any(isnan(light))) remember(here, vec4(light, 0.0));
+    }
+    if (known) light = vec3(unpackHalf2x16(memory[here].rg), unpackHalf2x16(memory[here].bs).x);
+    if (there >= 0 && memory[there].count >= TRUSTED) light = vec3(unpackHalf2x16(memory[there].rg), unpackHalf2x16(memory[there].bs).x);
+    return light;
 }
 
 
@@ -105,7 +127,7 @@ vec4 lightAt(ivec2 px, float depth, vec4 g, vec4 material) {
     // Sky seen from places without skylight is just geometry missing from the volume
     float skyVis = hasSkylight ? smoothstep(0.0, 0.2, lm.y) : 1.0;
     vec3 light = vec3(0.0);
-    vec3 o = toVoxel(pos) + n * (0.01 + dist * 0.0005);
+    vec3 o = toVoxel(pos * 0.9995) + n * (0.01 + dist * 0.0005);
     float sun = 0.0;
     vec3 stained = vec3(0.0);
     tint = vec3(1.0);

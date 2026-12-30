@@ -77,13 +77,14 @@ vec3 sunGlare(vec2 p) {
         float a = 0.33 + 1.0471976 * float(i);
         sum += 5.0 * seen.b * mix(vec3(1.0, 0.84, 0.58), vec3(1.0, 0.99, 0.96), smoothstep(0.05, 0.45, sunDir().y)) * exp(-reach - abs(dot(d, vec2(-sin(a), cos(a)))) / (0.0007 + 0.0050 * exp(-r / 0.05)));
     }
+    sum *= SUN_GLARE;
     for (int i = 0; i < 6; i++) { // the glasses mirror it to each other: small pictures of it, upside down and out of focus
         vec2 q = 0.5 - (p - 0.5) / float[6](0.22, 0.45, 0.66, 1.00, 1.45, -0.40)[i];
         vec2 rim = smoothstep(0.0, 0.12, q) * smoothstep(1.0, 0.88, q);
-        if (rim.x * rim.y > 0.0) sum += rim.x * rim.y * spread(q, 4).a * float[6](1.0, 0.6, 1.0, 0.45, 0.25, 0.6)[i] * smoothstep(0.10, 0.35, length((q - 0.5) * vec2(viewWidth / viewHeight, 1.0)))
+        if (rim.x * rim.y > 0.0) sum += LENS_FLARE * rim.x * rim.y * spread(q, 4).a * float[6](1.0, 0.6, 1.0, 0.45, 0.25, 0.6)[i] * smoothstep(0.10, 0.35, length((q - 0.5) * vec2(viewWidth / viewHeight, 1.0)))
             * vec3[6](vec3(0.70, 0.45, 1.00), vec3(1.00, 0.62, 0.35), vec3(0.45, 0.80, 0.75), vec3(0.72, 0.50, 1.00), vec3(1.00, 0.70, 0.50), vec3(1.00, 0.50, 0.70))[i];
     }
-    return sum * CAMERA * 2.0;
+    return sum;
 }
 
 // Light of the lamps that a drop at p sends to the eye. Most of it goes nearly straight on, so rain in front of a lamp is the brightest.
@@ -100,7 +101,7 @@ vec3 lampsInDrop(vec3 p, vec3 dir, out vec3 strongest, out float share) {
             bool own = dot(relativeEyePosition, relativeEyePosition) < 0.25;
             d = (own ? mat3(gbufferModelViewInverse) * vec3(second == isRightHanded ? -0.45 : 0.45, -0.35, -0.45) : -relativeEyePosition - vec3(0.0, 0.4, 0.0)) - p;
             float level = float(held) / 15.0;
-            light = heldColor(second ? heldItemId2 : heldItemId) * level * level * 0.45;
+            light = heldColor(second ? heldItemId2 : heldItemId) * HAND_LIGHT * level * level * 0.45;
         } else {
             d = glows[i].place - p;
             light = glows[i].light;
@@ -129,7 +130,7 @@ float rainStreaks(vec3 dir, float dist, out vec3 lit) {
     const vec3 UP = normalize(vec3(-WIND_LEAN.x, 1.0, -WIND_LEAN.y)); // where the drops come from
     const float GAP = 3.8, SPEED = 27.0; // blocks per second. Real drops fall at 9, but streaks this long seem to float then. Much faster, or closer together, and they flicker instead of falling
     vec2 d = dir.xz + WIND_LEAN * dir.y; // leaned over with the rain, so that drops fall straight down
-    float flatness = length(d), left = 1.0, near = 1.0, cellSize = 0.41, heavy = falling() * (0.55 + 0.50 * rainGust(cameraPosition.xz) + 0.25 * thunderStrength);
+    float flatness = length(d), left = 1.0, near = 1.0, cellSize = 0.41, heavy = falling() * (0.55 + 0.50 * rainGust(cameraPosition.xz) + 0.25 * thunderStrength) * RAIN_AMOUNT;
     if (flatness < 0.012) return 0.0;
     float pixel = 2.0 / (gbufferProjection[1][1] * viewHeight);
     vec2 inv = 1.0 / max(abs(d), vec2(1e-5));
@@ -190,7 +191,7 @@ float rainStreaks(vec3 dir, float dist, out vec3 lit) {
         vec3 w = cameraPosition + dir * t;
         vec2 q = (w.xz + WIND_LEAN * w.y) * float[2](2.9, 1.8)[i];
         float line = noise3(vec3(q.x, (w.y + frameTimeCounter * SPEED * 1.3) * float[2](0.30, 0.20)[i], q.y));
-        float veil = smoothstep(0.42, 0.95, line) * (0.08 + 0.34 * rainGust(w.xz)) * falling() * (0.75 + 0.25 * thunderStrength) * smoothstep(1.0, 1.15, dist / t);
+        float veil = smoothstep(0.42, 0.95, line) * (0.08 + 0.34 * rainGust(w.xz)) * RAIN_AMOUNT * falling() * (0.75 + 0.25 * thunderStrength) * smoothstep(1.0, 1.15, dist / t);
         if (veil > 0.02 && !trace(toVoxel(dir * t), UP, 1e9, ivec3(-1), true).hit) left *= 1.0 - veil; // not into caves and halls
     }
     lit *= smoothstep(0.012, 0.03, flatness);
@@ -280,9 +281,9 @@ vec3 motionBlur(vec3 sharp) {
 
 // The picture through water in front of the eye: colours split towards the edges, blurred right after going in or out
 vec3 throughWet(vec2 p) {
-    vec2 d = p - 0.5, split = d * dot(d, d) * (0.022 * inWater + 0.03 * splash);
+    vec2 d = p - 0.5, split = d * dot(d, d) * (0.022 * inWater + 0.03 * splash * WET_LENS);
     vec3 c = vec3(textureLod(colortex0, p + split, 0.0).r, textureLod(colortex0, p, 0.0).g, textureLod(colortex0, p - split, 0.0).b);
-    float lod = splash * splash * 4.5;
+    float lod = splash * splash * WET_LENS * 4.5;
     if (lod < 0.05) return c;
     vec3 soft = vec3(blurred(p + split, 1.0 + floor(lod)).r, blurred(p, 1.0 + floor(lod)).g, blurred(p - split, 1.0 + floor(lod)).b);
     vec3 less = lod < 1.0 ? c : vec3(blurred(p + split, floor(lod)).r, blurred(p, floor(lod)).g, blurred(p - split, floor(lod)).b);
@@ -316,10 +317,10 @@ void main() {
     bool wet = max(inWater, splash) > 0.0;
     if (isEyeInWater != 1 && wet) { // water running down the view
         vec2 q = p * vec2(viewWidth / viewHeight * 7.0, 2.6) + vec2(0.0, frameTimeCounter * 1.6);
-        p = clamp(p + (vec2(noise2(q), noise2(q + 19.0)) - 0.5) * vec2(0.05, 0.03) * splash, 0.0, 1.0);
+        p = clamp(p + (vec2(noise2(q), noise2(q + 19.0)) - 0.5) * vec2(0.05, 0.03) * splash * WET_LENS, 0.0, 1.0);
     }
     p = mix(p, (p - 0.5) * 0.994 + 0.5 + vec2(sin(p.y * 14.0 + frameTimeCounter * 1.4), cos(p.x * 12.0 + frameTimeCounter * 1.1)) * 0.0016, inWater);
-    vec2 haze = dry > 0.0 ? heatHaze(uv) * dry : vec2(0.0);
+    vec2 haze = dry > 0.0 ? heatHaze(uv) * dry * HEAT_HAZE : vec2(0.0);
     bool hazy = dot(haze, haze) > 1e-9;
     p = clamp(p + haze, 0.0, 1.0);
     aside = p - uv;
@@ -328,8 +329,8 @@ void main() {
     if (SHARPNESS > 0.0 && !wet) c = sharpened(p, c);
 #endif
     if (MOTION_BLUR > 0.0 && dry > 0.0) c = mix(c, motionBlur(c), dry);
-    if (CAMERA > 0.0 && dry > 0.0) c = mix(c, cornerColours(depthOfField(c), p), dry);
-    if (BLOOM > 0.0 || CAMERA > 0.0) c = mix(c, bloom(p), BLOOM == 0.0 ? 0.0 : mix(BLOOM * 0.55 * mix(1.0, 0.3, smoothstep(0.6, 3.0, max(c.r, max(c.g, c.b)))), min(BLOOM * 2.0, 0.4), inWater));
+    if (FOCUS_BLUR + FRINGE > 0.0 && dry > 0.0) c = mix(c, cornerColours(depthOfField(c), p), dry);
+    if (BLOOM > 0.0 || SUN_GLARE > 0.0) c = mix(c, bloom(p), BLOOM == 0.0 ? 0.0 : mix(BLOOM * 0.55 * mix(1.0, 0.3, smoothstep(0.6, 3.0, max(c.r, max(c.g, c.b)))), min(BLOOM * 2.0, 0.4), inWater));
     if (isEyeInWater == 0) {
         ivec2 px = ivec2(clamp(p, 0.0, 0.9999) * vec2(viewWidth, viewHeight));
         bool glass = isGlass(texelFetch(colortex2, px, 0));
@@ -354,19 +355,19 @@ void main() {
         lens = mix(lens, vec3(lum(lens)), 0.45); // water has no colour of its own
         vec3 lit;
         float drops = rainStreaks(dir, dist, lit);
-        c = mix(c, lens, drops * 0.27 * rainHere) + lit / (1.0 + 4.0 * lum(lit)) * 0.35 * rainHere;
+        c = mix(c, lens, drops * 0.27 * RAIN_SEEN * rainHere) + lit / (1.0 + 4.0 * lum(lit)) * 0.35 * RAIN_SEEN * rainHere;
     }
     // In rooms and caves eyes get used to the light there: how much of it, and partly its colour
     if (ivec2(gl_FragCoord.xy) == ivec2(0)) { lookAround(); measureLens(); }
     c = max(c, vec3(0.0));
-    if (CAMERA > 0.0) c = (c + sunGlare(uv)) * cornerShade(uv);
-    c *= localExposure(c, p, texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r >= 1.0) * EXPOSURE * 0.62 * exp2(glare * CAMERA * 2.0);
+    c = (c + sunGlare(uv)) * cornerShade(uv);
+    c *= pow(localExposure(c, p, texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r >= 1.0), ADAPT) * EXPOSURE * 0.62 * exp2(glare * ADAPT);
     // At night the same goes for lamps in the open, under a roof on posts for example
     float room = closedIn * (1.0 - inWater), lamps = !hasSkylight ? 1.0 - inWater : max(closedIn, smoothstep(0.05, -0.08, sunDir().y) * smoothstep(1.0, 2.0, eyes.r / max(eyes.b, 1e-4))) * (1.0 - inWater);
     if (isEyeInWater < 2 && lamps > 0.0 && eyes.a > 0.0) {
         float used = min(0.20 / eyes.a, 8.0);
         if (used < 0.4) used = 0.4 * pow(used / 0.4, 0.6); // a white room full of lamps stays bright, but must not dazzle
-        c *= used > 1.0 ? mix(1.0, pow(used, mix(0.28, 0.75, smoothstep(0.0, 160.0, float(eyeBrightnessSmooth.y)))), room) : mix(1.0, used, lamps); // only a little of that where no daylight gets to: caves are dark
+        c *= pow(used > 1.0 ? mix(1.0, pow(used, mix(0.28, 0.75, smoothstep(0.0, 160.0, float(eyeBrightnessSmooth.y)))), room) : mix(1.0, used, lamps), ADAPT); // only a little of that where no daylight gets to: caves are dark
         vec3 tint = pow(clamp(lum(eyes.rgb) / max(eyes.rgb, vec3(1e-4)), 0.4, 3.0), vec3(eyes.r > eyes.b ? 0.35 : 0.60 * smoothstep(0.75, 0.35, 1.0 - min(eyes.r, min(eyes.g, eyes.b)) / max(max(eyes.r, max(eyes.g, eyes.b)), 1e-4)))); // to fire and to pale light, not to a violet room
         float warm = smoothstep(0.3, 0.8, 1.0 - c.b / max(c.r, 1e-4)) * (1.0 - smoothstep(2.8, 4.5, lum(c))); // the flame itself keeps its colour
         float red = hasSkylight ? 1.0 : 1.0 - smoothstep(0.06, 0.25, lum(c)); // rock, not the lava itself

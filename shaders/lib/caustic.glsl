@@ -4,11 +4,12 @@ const float CELL = 0.125;
 const int CELLS = 512;
 int slopeSlot(ivec2 c) { c &= CELLS - 1; return c.y * CELLS + c.x; }
 // world = the ground, down = how far below the surface. Averages 1
+float asSet(float c) { return max(mix(1.0, c, CAUSTICS), 0.0); }
 float focused(vec3 world, float down) {
     vec3 l = lightInWater();
     vec2 at = world.xz + l.xz / l.y * down, away = abs(at - cameraPosition.xz);
     float known = smoothstep(31.0, 24.0, max(away.x, away.y));
-    if (known <= 0.0) return caustic(alongLight(world));
+    if (known <= 0.0) return asSet(caustic(alongLight(world)));
     float bend = 7.5 * (1.0 - exp(-down / 2.2)); // more than real where it is shallow, or only deep water would show any
     vec2 q = at / CELL;
     ivec2 base = ivec2(floor(q));
@@ -21,5 +22,5 @@ float focused(vec3 world, float down) {
         sum += w * w;
     }
     sum = min(sum / 4.189, 4.5);
-    return known >= 1.0 ? sum : mix(caustic(alongLight(world)), sum, known);
+    return asSet(known >= 1.0 ? sum : mix(caustic(alongLight(world)), sum, known));
 }

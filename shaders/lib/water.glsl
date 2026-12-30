@@ -24,7 +24,7 @@ vec2 waveSlope(vec2 p, float dist) {
         k *= 1.25;
         size *= 0.945;
     }
-    return slope / sum * gust * (0.50 + 0.3 * rainStrength);
+    return slope / sum * gust * WAVES * (0.50 + 0.3 * rainStrength);
 }
 
 // Rings from raindrops, as a slope. Two overlapping grids, one drop at a time in every cell
@@ -74,7 +74,7 @@ vec2 alongLight(vec3 world) {
 // peat and algae in swamps swallow the blue as well
 vec3 waterAbsorb(vec3 tint) {
     vec3 c = toLinear(tint);
-    return vec3(0.220, 0.048, 0.036) + smoothstep(0.15, 0.90, c.r / max(c.b, 0.001)) * vec3(0.08, 0.10, 0.30) + vec3(0.0, 0.0, 0.05) * smoothstep(1.0, 1.8, c.g / max(c.b, 0.001));
+    return (vec3(0.220, 0.048, 0.036) + smoothstep(0.15, 0.90, c.r / max(c.b, 0.001)) * vec3(0.08, 0.10, 0.30) + vec3(0.0, 0.0, 0.05) * smoothstep(1.0, 1.8, c.g / max(c.b, 0.001))) / CLARITY;
 }
 // Share of the light that very deep water sends back: what gets scattered before it is swallowed
 vec3 waterBody(vec3 tint) {
