@@ -92,8 +92,9 @@ vec3 sunGlare(vec2 p) {
 vec3 lampsInDrop(vec3 p, vec3 dir, out vec3 strongest, out float share) {
     vec3 sum = vec3(0.0);
     float most = 0.0;
-    bool second = heldBlockLightValue2 > heldBlockLightValue;
-    int held = second ? heldBlockLightValue2 : heldBlockLightValue, count = int(min(glowCount, MAX_GLOWS));
+    int held1 = heldLevel(heldItemId, heldBlockLightValue), held2 = heldLevel(heldItemId2, heldBlockLightValue2);
+    bool second = held2 > held1;
+    int held = second ? held2 : held1, count = int(min(glowCount, MAX_GLOWS));
     strongest = vec3(0.0);
     for (int i = held > 0 ? -1 : 0; i < count; i++) {
         vec3 d, light;

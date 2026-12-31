@@ -293,6 +293,10 @@ float oreSpeck(int id, vec3 albedo) {
     return id == 24 ? smoothstep(0.25, 0.50, (most - least) / max(most, 1e-3)) * smoothstep(0.06, 0.14, most) : smoothstep(0.08, 0.16, lum(albedo));
 }
 
+// Leaves and grass in autumn, red to yellow: 0..1. Neither blossoms, which are pink, nor redstone dust, which has no green at all
+float autumn(vec3 c) { return smoothstep(1.3, 2.4, c.r / max(c.g, 1e-3)) * smoothstep(22.0, 16.0, c.r / max(c.g, 1e-3)) * smoothstep(1.25, 1.10, c.b / max(c.g, 1e-3)); }
+vec3 faded(vec3 c, float much) { return mix(c, vec3(lum(c)) * vec3(1.12, 0.98, 0.72), 0.28 * much); }
+
 // Player space (camera-relative, world axes) <-> voxel volume space
 vec3 toVoxel(vec3 p) { return p + fract(cameraPosition) + vec3(VOL) * 0.5; }
 vec3 fromVoxel(vec3 v) { return v - fract(cameraPosition) - vec3(VOL) * 0.5; }
@@ -967,7 +971,10 @@ bool isLeafBlock(Hit h) { return h.texel.x >= 0 && (h.data >> 31) != 0u; }
 vec3 hitAlbedo(Hit h) {
     if (h.texel.x < 0) return voxelColor(h.data);
     vec3 c = toLinear(atlasColor(h.texel));
-    return ((h.data >> 24) & 15u) != 0u ? c : c * voxelColor(h.data);
+    if (((h.data >> 24) & 15u) != 0u) return c;
+    vec3 tint = voxelColor(h.data);
+    c *= tint;
+    return faded(c, isLeafBlock(h) ? autumn(c) : autumn(tint));
 }
 vec3 randomSphere() {
     float z = rand() * 2.0 - 1.0;
@@ -1660,6 +1667,7 @@ layout(std430, binding = 0) readonly buffer LightList { uint lightCount; uint tr
 // Sunlit things light up what is next to them, stronger and more colourful than real
 vec3 sunTint(uint word, vec3 albedo) {
     vec3 tint = voxelColor(word);
+    if (autumn(tint) > 0.0 || ((word >> 31) != 0u && albedo != tint && autumn(albedo) > 0.0)) return vec3(1.0); // red leaves on red grass are red enough
     float most = max(albedo.r, max(albedo.g, albedo.b)), colour = smoothstep(0.55, 0.92, 1.0 - min(albedo.r, min(albedo.g, albedo.b)) / max(most, 1e-3));
     if (((word >> 24) & 15u) == 0u && (word >> 31) == 0u && max(tint.r, max(tint.g, tint.b)) - min(tint.r, min(tint.g, tint.b)) > 0.08) colour = 0.0; // what a biome paints
     return min(max(mix(vec3(lum(albedo)), albedo, 1.35 + 0.35 * colour), 0.0) / max(albedo, vec3(0.004)), vec3(1.8 + 0.8 * colour)) * (1.0 + 2.4 * colour) * mix(1.0, clamp(0.30 / max(most, 0.01), 1.0, 2.4), colour); // green and blue concrete are dark and would hardly show

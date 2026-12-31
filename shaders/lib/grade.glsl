@@ -1,7 +1,7 @@
 // The colours of the finished picture, like a colourist would set them for the hour, the weather and the land. Needs common.glsl and room.glsl.
 // prepare1.csh puts all of it into one table (LUT), final.fsh only looks colours up there
 uniform float landHeat, landWet; // the biome's temperature and rainfall, slowly following the player, see shaders.properties. What is none of the lands below, biomes of mods for example, gets its look from these
-uniform float inDesert, inMesa, inSavanna, inJungle, inSwamp, inDark, inPale, inCherry, inForest, inTaiga, inPlains, inHeights, inSea, inMushroom, inLush, inDripstone, inDeep; // 1 inside, see shaders.properties
+uniform float inFall, inDesert, inMesa, inSavanna, inJungle, inSwamp, inDark, inPale, inCherry, inForest, inTaiga, inPlains, inHeights, inSea, inMushroom, inLush, inDripstone, inDeep; // 1 inside, see shaders.properties
 
 struct Look { vec3 dark, bright; float contrast, colour; }; // tint of the shadows and of the lights
 Look blend(Look a, Look b, float t) { return Look(mix(a.dark, b.dark, t), mix(a.bright, b.bright, t), mix(a.contrast, b.contrast, t), mix(a.colour, b.colour, t)); }
@@ -27,7 +27,7 @@ Look lookNow() {
     l = blend(l, Look(vec3(0.93, 0.96, 1.08), mix(vec3(1.11, 0.98, 0.79), vec3(1.05, 1.00, 0.90), smoothstep(0.04, 0.15, s)), 0.44, 1.12), smoothstep(0.42, 0.20, s) * smoothstep(-0.10, 0.00, s)); // golden hour
     l = blend(l, Look(vec3(0.90, 0.95, 1.15), vec3(1.08, 0.97, 0.96), 0.32, 1.08), smoothstep(0.02, -0.08, s)); // blue hour
     l = blend(l, Look(vec3(0.90, 0.97, 1.13), vec3(1.07, 1.00, 0.88), 0.20, 0.98), smoothstep(-0.12, -0.26, s)); // night: blue against the gold of lamps
-    float day = mix(0.35, 1.0, smoothstep(-0.10, 0.20, s)) * (1.0 - 0.5 * skyRain), other = day * max(1.0 - (inDesert + inMesa + inSavanna + inJungle + inSwamp + inDark + inPale + inCherry + inForest + inTaiga + inPlains + inHeights + inSea + inMushroom + inLush + inDripstone + inDeep), 0.0);
+    float day = mix(0.35, 1.0, smoothstep(-0.10, 0.20, s)) * (1.0 - 0.5 * skyRain), other = day * max(1.0 - (inFall + inDesert + inMesa + inSavanna + inJungle + inSwamp + inDark + inPale + inCherry + inForest + inTaiga + inPlains + inHeights + inSea + inMushroom + inLush + inDripstone + inDeep), 0.0);
     land(l, smoothstep(1.1, 1.8, landHeat) * smoothstep(0.30, 0.05, landWet) * other, vec3(1.07, 0.99, 0.91), vec3(1.05, 1.00, 0.89), 0.0, 0.0);
     land(l, smoothstep(0.65, 0.90, landWet) * smoothstep(0.60, 0.85, landHeat) * other, vec3(0.97, 1.01, 0.98), vec3(1.02, 1.01, 0.93), 0.08, 0.0);
     land(l, cold, vec3(0.86, 0.99, 1.14), vec3(0.90, 1.00, 1.12), 0.06, -0.42); // winter: hardly any colour, blue shadows, steel in the light
@@ -40,6 +40,7 @@ Look lookNow() {
     land(l, inPale * day, vec3(0.97, 1.00, 1.02), vec3(1.00, 1.00, 1.00), 0.05, -0.48);
     land(l, inCherry * day, vec3(1.05, 0.95, 1.08), vec3(1.05, 0.98, 1.00), -0.06, -0.12);
     land(l, inForest * day, vec3(0.95, 1.02, 0.98), vec3(1.04, 1.01, 0.91), 0.05, 0.02);
+    land(l, inFall * day, vec3(0.94, 1.01, 1.05), vec3(1.03, 1.01, 0.93), 0.00, -0.14);
     land(l, inTaiga * day, vec3(0.89, 1.01, 1.07), vec3(1.00, 1.01, 0.97), 0.07, -0.12);
     land(l, inPlains * day, vec3(0.98, 1.00, 1.02), vec3(1.05, 1.01, 0.90), 0.00, 0.04);
     land(l, inHeights * day, vec3(0.91, 0.99, 1.10), vec3(1.00, 1.00, 1.00), 0.08, -0.08);

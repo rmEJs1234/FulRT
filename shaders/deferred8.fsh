@@ -479,8 +479,9 @@ void main() {
     }
     if (depth > 0.56) light = light * lampPicture(pos, n) + portalPicture(pos, n);
     if (depth > 0.56 && hasSkylight) light += waterGlitter(pos, n) + metalGlitter(pos, n) + mirroredSun(pos, n);
-    bool second = heldBlockLightValue2 > heldBlockLightValue;
-    int held = second ? heldBlockLightValue2 : heldBlockLightValue, item = second ? heldItemId2 : heldItemId;
+    int held1 = heldLevel(heldItemId, heldBlockLightValue), held2 = heldLevel(heldItemId2, heldBlockLightValue2);
+    bool second = held2 > held1;
+    int held = second ? held2 : held1, item = second ? heldItemId2 : heldItemId;
     // The light in the hand and the hearts of wardens, both with their own hard shadows. shortcut: with a light in each hand only the brighter one shines, trace both if that is ever missed
     // Hearts are not lamps like others: averaged over many frames the beat would be gone
     vec3 from = toVoxel(pos) + n * (0.01 + length(pos) * 0.0005);

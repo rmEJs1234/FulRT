@@ -15,12 +15,14 @@ uniform int heldItemId2;
 uniform int heldBlockLightValue;
 uniform int heldBlockLightValue2;
 uniform bool isRightHanded;
+#include "/lib/held.glsl"
 float heldGlow(vec3 albedo) { // softer than a placed one, it is right before the eyes
     // Iris names the item only if it has a number as a block, so the side of the screen tells whose it is. A swinging hand reaches beyond the middle
     bool right = gl_FragCoord.x > viewWidth * 0.5;
-    int side = right == isRightHanded ? heldBlockLightValue : heldBlockLightValue2, level = side, item = right == isRightHanded ? heldItemId : heldItemId2;
-    if (side == 0 && abs(gl_FragCoord.x / viewWidth - 0.5) < 0.15) { level = max(heldBlockLightValue, heldBlockLightValue2); item = level == heldBlockLightValue ? heldItemId : heldItemId2; }
+    int held1 = heldLevel(heldItemId, heldBlockLightValue), held2 = heldLevel(heldItemId2, heldBlockLightValue2), side = right == isRightHanded ? held1 : held2, level = side, item = right == isRightHanded ? heldItemId : heldItemId2;
+    if (side == 0 && abs(gl_FragCoord.x / viewWidth - 0.5) < 0.15) { level = max(held1, held2); item = level == held1 ? heldItemId : heldItemId2; }
     if (item == 30) return 0.75 * smoothstep(0.08, 0.20, albedo.b) * smoothstep(1.3, 1.8, albedo.b / max(albedo.g, 0.001)); // tears and crystals, not the black stone
+    if (item == 32) return 0.80 * smoothstep(0.55, 0.80, 1.0 - albedo.b / max(albedo.r, 0.001)) * smoothstep(0.05, 0.15, albedo.r); // the lava, not the bucket
     return level < 2 ? 0.0 : item == 25 ? 0.75 : 0.75 * min(float(level) / 10.0, 1.0); // magma hardly lights anything but shines itself
 }
 #endif
@@ -253,6 +255,7 @@ void main() {
     if (rainStrength > 0.0 && c.b > 0.6 && c.b > c.g * 1.8 && c.b > c.r * 2.5) discard;
 #endif
 #ifdef TERRAIN
+    albedo = faded(albedo, max(blockId == 40 ? autumn(albedo) : 0.0, autumn(toLinear(color.rgb))));
     if (color.g > max(color.r, color.b) * 1.03) albedo = mix(vec3(lum(albedo)), albedo, 0.84) * vec3(1.09, 1.0, 0.95); // whatever the biome paints green: real leaves and grass are less of a pure green
     if (color.g > max(color.r, color.b) * 1.03 && blockId != 40) { // meadows are lush here and dry there
         vec2 p = playerPos.xz + cameraPosition.xz;

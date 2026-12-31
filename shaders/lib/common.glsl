@@ -217,6 +217,10 @@ float oreSpeck(int id, vec3 albedo) {
     return id == 24 ? smoothstep(0.25, 0.50, (most - least) / max(most, 1e-3)) * smoothstep(0.06, 0.14, most) : smoothstep(0.08, 0.16, lum(albedo));
 }
 
+// Leaves and grass in autumn, red to yellow: 0..1. Neither blossoms, which are pink, nor redstone dust, which has no green at all
+float autumn(vec3 c) { return smoothstep(1.3, 2.4, c.r / max(c.g, 1e-3)) * smoothstep(22.0, 16.0, c.r / max(c.g, 1e-3)) * smoothstep(1.25, 1.10, c.b / max(c.g, 1e-3)); }
+vec3 faded(vec3 c, float much) { return mix(c, vec3(lum(c)) * vec3(1.12, 0.98, 0.72), 0.28 * much); }
+
 // Player space (camera-relative, world axes) <-> voxel volume space
 vec3 toVoxel(vec3 p) { return p + fract(cameraPosition) + vec3(VOL) * 0.5; }
 vec3 fromVoxel(vec3 v) { return v - fract(cameraPosition) - vec3(VOL) * 0.5; }

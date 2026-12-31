@@ -4,6 +4,7 @@ uniform vec3 relativeEyePosition; // player to camera, not zero in third person
 // Sunlit things light up what is next to them, stronger and more colourful than real
 vec3 sunTint(uint word, vec3 albedo) {
     vec3 tint = voxelColor(word);
+    if (autumn(tint) > 0.0 || ((word >> 31) != 0u && albedo != tint && autumn(albedo) > 0.0)) return vec3(1.0); // red leaves on red grass are red enough
     float most = max(albedo.r, max(albedo.g, albedo.b)), colour = smoothstep(0.55, 0.92, 1.0 - min(albedo.r, min(albedo.g, albedo.b)) / max(most, 1e-3));
     if (((word >> 24) & 15u) == 0u && (word >> 31) == 0u && max(tint.r, max(tint.g, tint.b)) - min(tint.r, min(tint.g, tint.b)) > 0.08) colour = 0.0; // what a biome paints
     return min(max(mix(vec3(lum(albedo)), albedo, 1.35 + 0.35 * colour), 0.0) / max(albedo, vec3(0.004)), vec3(1.8 + 0.8 * colour)) * (1.0 + 2.4 * colour) * mix(1.0, clamp(0.30 / max(most, 0.01), 1.0, 2.4), colour); // green and blue concrete are dark and would hardly show

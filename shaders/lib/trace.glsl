@@ -194,7 +194,10 @@ bool isLeafBlock(Hit h) { return h.texel.x >= 0 && (h.data >> 31) != 0u; }
 vec3 hitAlbedo(Hit h) {
     if (h.texel.x < 0) return voxelColor(h.data);
     vec3 c = toLinear(atlasColor(h.texel));
-    return ((h.data >> 24) & 15u) != 0u ? c : c * voxelColor(h.data);
+    if (((h.data >> 24) & 15u) != 0u) return c;
+    vec3 tint = voxelColor(h.data);
+    c *= tint;
+    return faded(c, isLeafBlock(h) ? autumn(c) : autumn(tint));
 }
 vec3 randomSphere() {
     float z = rand() * 2.0 - 1.0;
