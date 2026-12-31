@@ -3,6 +3,7 @@
 // Skylight cannot tell: it also drops under a tree.
 #include "/lib/common.glsl"
 #define NO_TINT
+#define KEEP_RAYS // these few only measure how closed in the camera is, no pixel is drawn with them
 #include "/lib/trace.glsl"
 #include "/lib/stare.glsl"
 layout(local_size_x = 64) in;

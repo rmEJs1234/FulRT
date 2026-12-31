@@ -107,6 +107,9 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, boo
     return found;
 }
 
+#if defined RASTER && !defined KEEP_RAYS
+#include "/lib/raster.glsl"
+#else
 // Voxel DDA: full faces are tested on entry, triangle lists inside each voxel.
 // `stopCell` ends the ray early without a hit (used for shadow rays towards a light).
 Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
@@ -179,6 +182,7 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
     }
     return h;
 }
+#endif
 bool obstructed(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) { return trace(o, d, tMax, stopCell, skipEntities).hit; }
 vec3 atlasColor(ivec2 texel) { return texelFetch(atlasTex, texel, 0).rgb; }
 uint lampWord(ivec3 cell) { return texelFetch(voxelTex, cell, 0).r; }
@@ -428,6 +432,9 @@ float sunRay(vec3 pos, vec3 n, float skylight, bool leaf, bool hand) {
     vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS), a = abs(pos) / vec3(VOL / 2);
     // Past the traced volume skylight is the only hint left
     if (max(a.x, max(a.y, a.z)) > 0.97) return smoothstep(0.85, 0.95, skylight);
+#if defined RASTER && !defined KEEP_RAYS
+    if (!behind) pos += n * sunTexel(pos) * 1.5; // or the ground would throw shadows on itself
+#endif
     if (obstructed(toVoxel(pos * 0.9995) + (behind ? l * 1.1 : n * (0.01 + length(pos) * 0.0005)), l, 1e9, ivec3(-1), hand)) return 0.0;
     if (skylight <= 0.01 && skyPast(0.0, toVoxel(pos), l, 1e9) <= 0.0) return 0.0; // a chunk that is not loaded yet must not let it into a cave
     return min(tint.r, min(tint.g, tint.b)); // only one number per pixel is kept for the sun

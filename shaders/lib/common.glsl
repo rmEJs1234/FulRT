@@ -4,6 +4,7 @@
 #define UPSCALER 2 // [0 1 2] only without the DLSS mod. 0 plain TAA, 1 and 2 work like FSR 3: 1 at full resolution, 2 finishes a quarter of the pixels each frame
 #define RT_SPP 1 // [1 2 3 4 6 8]
 #define RT_BOUNCES 2 // [1 2 3 4 5 6]
+#define RAYTRACING // off: shadow map, light levels and what is on the screen, see lib/raster.glsl
 #define REFLECTIONS
 #define QUARTZ_MIRROR // smooth quartz blocks are mirrors
 #define SELF_REFLECTION // mirrors show the player in first person as well
@@ -89,6 +90,13 @@ const float WIND = 1.0 * 0.01 * float(SET_WIND);
 #define SET_SHARPNESS 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
 const float SHARPNESS = 0.5 * 0.01 * float(SET_SHARPNESS);
 
+#ifndef RAYTRACING
+#ifndef RT_CORES
+#define RASTER
+#undef VOXELRT_RT
+#endif
+#endif
+
 const ivec3 VOL = ivec3(256, 128, 256);
 const ivec3 GRID = ivec3(16, 8, 16);
 const float LIGHT_RANGE = 24.0;
@@ -113,7 +121,11 @@ const float shadowDistance = 128.0; // all of it would have to be drawn every fr
 #endif
 const float entityShadowDistanceMul = 0.25;
 const float shadowDistanceRenderMul = 1.0;
+#ifdef RASTER
+const int shadowMapResolution = 3072;
+#else
 const int shadowMapResolution = 128; // the shadow pass only collects geometry, nothing is rasterised
+#endif
 const float sunPathRotation = -30.0;
 
 uniform mat4 gbufferModelView;

@@ -40,6 +40,25 @@ layout(std430, binding = 10) readonly buffer CoreLight { vec4 coreLight[]; }; //
 #include "/lib/jobs.glsl"
 #endif
 
+#ifdef RASTER
+uniform sampler2D colortex0;
+uniform sampler2D depthtex1;
+#include "/lib/onscreen.glsl"
+// The same as lightAt without ray tracing
+vec4 rasterLight(ivec2 px, float depth, vec4 g, vec4 material) {
+    if (depth >= 1.0) return vec4(0.0);
+    initRng(px);
+    vec3 n = decodeNormal(g.xy), pos = (gbufferModelViewInverse * vec4(viewFromDepth(uvOf(px), depth), 1.0)).xyz, light = vec3(0.0), fill;
+    bool hand = depth < 0.56, near;
+    float sun = sunRay(pos, n, g.w, isLeaf(material), hand), least = min(tint.r, min(tint.g, tint.b));
+    if (sun > 0.0 && least < 0.99) light = max(dyed(lightRadiance()) - lightRadiance() * least, vec3(0.0)) * max(dot(n, lightDir()), 0.0) * cloudShadow(pos);
+    light += lampsAround(pos, n, g.z, !hand, fill) + around(pos, n, g.w, hand, near);
+    light += fill * (near ? 0.35 : 1.0);
+    if (any(isnan(light)) || any(isinf(light))) light = vec3(0.0);
+    return vec4(light, 1.0 + sun);
+}
+#endif
+
 void main() {
     ivec2 low = ivec2(gl_FragCoord.xy), px = rayPixel(low);
 #ifdef VOXELRT_RT
@@ -47,6 +66,10 @@ void main() {
         outLight = coreLight[low.y * CORE_WIDTH + low.x];
         return;
     }
+#endif
+#ifdef RASTER
+    outLight = rasterLight(px, texelFetch(depthtex0, px, 0).r, texelFetch(colortex1, px, 0), texelFetch(colortex2, px, 0));
+    return;
 #endif
     outLight = lightAt(px, texelFetch(depthtex0, px, 0).r, texelFetch(colortex1, px, 0), texelFetch(colortex2, px, 0));
     if (bodyInWay && outLight.a > 0.0) outLight.a += 2.0; // see deferred1.fsh

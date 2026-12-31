@@ -77,6 +77,7 @@ vec3 relativeEyePosition = frame.relativeEyePosition_.xyz;
 #define UPSCALER 2 // [0 1 2] only without the DLSS mod. 0 plain TAA, 1 and 2 work like FSR 3: 1 at full resolution, 2 finishes a quarter of the pixels each frame
 #define RT_SPP 1 // [1 2 3 4 6 8]
 #define RT_BOUNCES 2 // [1 2 3 4 5 6]
+#define RAYTRACING // off: shadow map, light levels and what is on the screen, see lib/raster.glsl
 #define REFLECTIONS
 #define QUARTZ_MIRROR // smooth quartz blocks are mirrors
 #define SELF_REFLECTION // mirrors show the player in first person as well
@@ -162,6 +163,13 @@ const float WIND = 1.0 * 0.01 * float(SET_WIND);
 #define SET_SHARPNESS 100 // [0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 185 190 195 200]
 const float SHARPNESS = 0.5 * 0.01 * float(SET_SHARPNESS);
 
+#ifndef RAYTRACING
+#ifndef RT_CORES
+#define RASTER
+#undef VOXELRT_RT
+#endif
+#endif
+
 const ivec3 VOL = ivec3(256, 128, 256);
 const ivec3 GRID = ivec3(16, 8, 16);
 const float LIGHT_RANGE = 24.0;
@@ -186,7 +194,11 @@ const float shadowDistance = 128.0; // all of it would have to be drawn every fr
 #endif
 const float entityShadowDistanceMul = 0.25;
 const float shadowDistanceRenderMul = 1.0;
+#ifdef RASTER
+const int shadowMapResolution = 3072;
+#else
 const int shadowMapResolution = 128; // the shadow pass only collects geometry, nothing is rasterised
+#endif
 const float sunPathRotation = -30.0;
 
 
@@ -797,6 +809,76 @@ bool hitTriangles(ivec3 cell, vec3 o, vec3 d, float tMax, bool skipEntities, boo
     return found;
 }
 
+#if defined RASTER && !defined KEEP_RAYS
+// Stands in for trace() when ray tracing is off. Towards the sun the shadow map answers, upwards the map of the land.
+// Everything else counts as open: what lamps and mirrors need comes from lib/onscreen.glsl
+#ifndef LAND_GLSL
+#define LAND_GLSL
+// How high the land is, seen from above: 1024 x 1024 blocks that repeat over the world, and behind them the highest of every chunk
+// A word is height + 2048 and above that when it was drawn, so newer ones win and nothing has to be cleared before
+const int LAND = 4000000, LAND_CHUNKS = LAND + 1024 * 1024;
+int landTurn(ivec2 block) { ivec2 c = (block >> 6) & 3; return c.x | (c.y << 2); } // see BoxCullerMixin in the mod
+uint landAge(ivec2 block) { return uint((frameCounter + 8 - landTurn(block)) >> 4); }
+int landAt(ivec2 block) { block &= 1023; return LAND + block.x + block.y * 1024; }
+int landChunkAt(ivec2 block) { block = (block >> 4) & 63; return LAND_CHUNKS + block.x + block.y * 64; }
+int landHeight(int at) { return int(nodes[at] & 4095u) - 2048; }
+#endif
+
+// Where something is on the shadow map, 0 to 1. p from the camera. Close things get most of the map. z grows by 1 in 512 blocks away from the sun
+const float SUN_WIDE = 192.0, SUN_CENTRE = 0.15;
+float sunPull(vec2 v) { return SUN_CENTRE + (1.0 - SUN_CENTRE) * length(v); }
+vec3 sunMapAt(vec3 p) {
+    vec3 l = lightDir(), x = normalize(cross(vec3(0.0, 0.0, 1.0), l)); // of its own, the light of the End does not come from where Iris thinks
+    vec2 v = vec2(dot(p, x), dot(p, cross(l, x))) / SUN_WIDE;
+    return vec3(v / sunPull(v), -dot(p, l) / 256.0) * 0.5 + 0.5;
+}
+// Size of one pixel of it, in blocks
+float sunTexel(vec3 p) {
+    vec3 l = lightDir();
+    float pull = sunPull(vec2(length(p - l * dot(p, l)) / SUN_WIDE, 0.0));
+    return SUN_WIDE * 2.0 / float(shadowMapResolution) * pull * pull / SUN_CENTRE;
+}
+
+
+
+
+Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
+    Hit h = Hit(false, o, vec3(0.0, 1.0, 0.0), 0u, ivec2(0));
+    tint = vec3(1.0);
+    if (tMax < 40.0 || !hasSkylight) return h;
+    vec3 p = fromVoxel(o), l = lightDir();
+    if (dot(d, l) > 0.99) {
+        vec3 e = d - l;
+        float away = 0.0;
+        p += l * (0.02 + sunTexel(p));
+        for (int i = 0; i < 3; i++) { // how far is what stands in the way? The further, the softer the edge
+            vec3 s = sunMapAt(p + e * float(i * 16 - 16));
+            away = max(away, (s.z - textureLod(shadowtex1, s.xy, 0.0).r) * 512.0);
+        }
+        vec3 s = sunMapAt(p + e * away);
+        s.xy += (vec2(rand(), rand()) - 0.5) * 1.4 / float(shadowMapResolution);
+        if (any(lessThan(s, vec3(0.0))) || any(greaterThan(s, vec3(1.0)))) return h;
+        float solid = textureLod(shadowtex1, s.xy, 0.0).r;
+        if (s.z > solid) {
+            h.hit = true;
+            h.pos = o + d * (s.z - solid) * 512.0;
+        } else if (s.z > textureLod(shadowtex0, s.xy, 0.0).r) DYE(toLinear(textureLod(shadowcolor0, s.xy, 0.0).rgb));
+    } else if (d.y > 0.2) {
+        vec3 w = p + cameraPosition;
+        for (int i = 0; i < 7 && !h.hit; i++) {
+            float t = float[7](0.0, 1.5, 3.0, 6.0, 12.0, 24.0, 48.0)[i];
+            vec3 q = w + d * t;
+            float top = float(landHeight(landAt(ivec2(floor(q.xz)))));
+            if (q.y + 0.02 < top) {
+                h.hit = true;
+                h.pos = o + d * (t + max(top - q.y - 1.0, 0.0) / d.y);
+            }
+        }
+    }
+    return h;
+}
+
+#else
 // Voxel DDA: full faces are tested on entry, triangle lists inside each voxel.
 // `stopCell` ends the ray early without a hit (used for shadow rays towards a light).
 Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
@@ -869,6 +951,7 @@ Hit trace(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) {
     }
     return h;
 }
+#endif
 bool obstructed(vec3 o, vec3 d, float tMax, ivec3 stopCell, bool skipEntities) { return trace(o, d, tMax, stopCell, skipEntities).hit; }
 vec3 atlasColor(ivec2 texel) { return texelFetch(atlasTex, texel, 0).rgb; }
 uint lampWord(ivec3 cell) { return texelFetch(voxelTex, cell, 0).r; }
@@ -1129,6 +1212,9 @@ float sunRay(vec3 pos, vec3 n, float skylight, bool leaf, bool hand) {
     vec3 l = normalize(lightDir() + randomSphere() * SUN_SOFTNESS), a = abs(pos) / vec3(VOL / 2);
     // Past the traced volume skylight is the only hint left
     if (max(a.x, max(a.y, a.z)) > 0.97) return smoothstep(0.85, 0.95, skylight);
+#if defined RASTER && !defined KEEP_RAYS
+    if (!behind) pos += n * sunTexel(pos) * 1.5; // or the ground would throw shadows on itself
+#endif
     if (obstructed(toVoxel(pos * 0.9995) + (behind ? l * 1.1 : n * (0.01 + length(pos) * 0.0005)), l, 1e9, ivec3(-1), hand)) return 0.0;
     if (skylight <= 0.01 && skyPast(0.0, toVoxel(pos), l, 1e9) <= 0.0) return 0.0; // a chunk that is not loaded yet must not let it into a cave
     return min(tint.r, min(tint.g, tint.b)); // only one number per pixel is kept for the sun

@@ -163,3 +163,5 @@ option.SET_WIND.comment=How much plants and leaves move in the wind.
 option.SET_SHARPNESS=Sharpness
 suffix.SET_SHARPNESS=%
 option.SET_SHARPNESS.comment=Brings back fine detail. Too much of it looks harsh.
+option.RAYTRACING=Ray tracing
+option.RAYTRACING.comment=Off: a shadow map and what is on the screen stand in for the rays. Much faster and similar, but mirrors and water only show what is on the screen, and light is less exact.

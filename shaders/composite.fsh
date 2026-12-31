@@ -29,6 +29,37 @@ layout(location = 2) out vec4 outBeam;    // in air: the light of the beam, colo
 #include "/lib/mirrored.glsl"
 #endif
 
+#ifdef RASTER
+#include "/lib/onscreen.glsl"
+// What a mirror shows, as far as it is in the picture. a = how sure that is, way = how far away. Steps grow with the distance, the last one is halved until it fits
+vec4 mirrorOnScreen(vec3 pos, vec3 r, out float way) {
+    const int N = 36;
+    float from = 0.10 + 0.006 * length(pos), grow = pow(far * 1.3 / from, 1.0 / float(N)), t = from * pow(grow, rand()), last = 0.0, gap;
+    ivec2 q;
+    way = 0.0;
+    for (int i = 0; i < N; i++) {
+        gap = behind(depthtex1, pos + r * t, q);
+        if (gap > 0.0 && gap < (t - last) * 1.5 + 0.2 + 0.01 * t) {
+            float lo = last, hi = t;
+            for (int k = 0; k < 6; k++) {
+                float mid = (lo + hi) * 0.5;
+                if (behind(depthtex1, pos + r * mid, q) > 0.0) hi = mid; else lo = mid;
+            }
+            gap = behind(depthtex1, pos + r * hi, q);
+            if (abs(gap) < 0.25 + 0.03 * hi) {
+                way = hi;
+                q = shadedPixel(q);
+                vec2 at = uvOf(q), rim = smoothstep(vec2(0.0), vec2(0.05, 0.08), min(at, 1.0 - at));
+                return vec4(capped(texelFetch(colortex0, q, 0).rgb, 20.0), rim.x * rim.y);
+            }
+        }
+        last = t;
+        t *= grow;
+    }
+    return vec4(0.0);
+}
+#endif
+
 bool onScreen(vec3 p, out vec3 shown) {
     // Use the rendered pixel when the hit point is on screen: full texture detail for free
     vec4 view = gbufferModelView * vec4(p, 1.0);
@@ -173,7 +204,13 @@ float lampsSeen(vec3 dir, float dist, out float gathered) {
     for (int i = 0; i < n; i++) { // most rays start where most of the light is
         vec3 p = toVoxel(dir * clamp(bOf + aOf * tan(mix(spanOf.x, spanOf.y, rand())), 0.0, len)), d = towardsLamp(cell, lamp, word, p, vec3(0.0, 1.0, 0.0));
         float far = length(d);
-        if (!lampDark(p, d / far, far, cell, lamp, word)) sum += lum(tint) * (isLantern(lamp) ? lanternShape(-d) : isStove(lamp, word) ? stoveLobe(word, -d) : 1.0); // shortcut: glass around a lamp only dims its glow, a colour would need two more numbers kept per pixel
+#ifdef RASTER // is the lamp itself hidden from the camera
+        ivec2 q;
+        bool dark = behind(depthtex0, fromVoxel(p + d), q) > 0.9;
+#else
+        bool dark = lampDark(p, d / far, far, cell, lamp, word);
+#endif
+        if (!dark) sum += lum(tint) * (isLantern(lamp) ? lanternShape(-d) : isStove(lamp, word) ? stoveLobe(word, -d) : 1.0); // shortcut: glass around a lamp only dims its glow, a colour would need two more numbers kept per pixel
     }
     return mix(old, sum / float(n), 1.0 / (gathered + 1.0));
 }
@@ -322,6 +359,22 @@ void main() {
         }
         traced = true;
     }
+#endif
+#ifdef RASTER
+    vec3 r = mirrorDir(v, n, a), fill;
+    float way;
+    vec4 seen = mirrorOnScreen(pos + n * 0.02, r, way), sky = beyond(r, pos, skyVis, a, fromBelow);
+    float inside = fromBelow ? 0.0 : closedIn;
+    if (hasSkylight && !fromBelow && !isWater(material)) for (int i = 0; i < 8 && inside < 1.0; i++) { // the way goes on under a roof, so it ends in the room
+        vec3 q = pos + cameraPosition + r * (1.0 + float(i * i) * 0.6);
+        if (q.y + 0.5 < float(landHeight(landAt(ivec2(floor(q.xz)))))) inside = 1.0;
+    }
+    if (inside > 0.0) { // off the screen a room shows about as much light as falls on the mirror
+        vec3 room = (lampsAround(pos, n, g.z, false, fill) + fill) * 0.3 + (skyFill(vec3(0.0, 1.0, 0.0)) * 0.4 + lightRadiance() * max(lightDir().y, 0.0) * vec3(0.20, 0.135, 0.075)) * g.w;
+        sky = vec4(mix(sky.rgb, room, inside), mix(sky.a, 4.0, inside));
+    }
+    outRefl = vec4(mix(sky.rgb, seen.rgb, seen.a), seen.a > 0.5 ? way : sky.a);
+    traced = true;
 #endif
     if (!traced) {
         vec3 r = mirrorDir(v, n, a);

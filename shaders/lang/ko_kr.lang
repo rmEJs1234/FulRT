@@ -163,3 +163,5 @@ option.SET_WIND.comment=풀이랑 나뭇잎이 바람에 흔들리는 정도예�
 option.SET_SHARPNESS=선명도
 suffix.SET_SHARPNESS=%
 option.SET_SHARPNESS.comment=흐려진 디테일을 다시 또렷하게 해줘요. 너무 올리면 거칠어 보여요.
+option.RAYTRACING=레이트레이싱
+option.RAYTRACING.comment=끄면 광선 대신 쉐도우 맵이랑 화면에 보이는 것만으로 비슷하게 그려요. 훨씬 가볍지만, 화면 밖에 있는 건 거울이랑 물에 안 비치고 벽 뒤 빛도 덜 정확해요.

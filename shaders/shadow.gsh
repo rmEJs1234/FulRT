@@ -3,7 +3,14 @@
 // triangle (plants, stairs, fences, mobs, players) into per-voxel triangle lists.
 #include "/lib/common.glsl"
 layout(triangles) in;
+#ifdef RASTER // draws the shadow map as well
+#include "/lib/sunmap.glsl"
+layout(triangle_strip, max_vertices = 3) out;
+out vec2 at;
+flat out vec4 dye; // a = 0: coloured glass, else what to multiply the texture with
+#else
 layout(points, max_vertices = 1) out; // never emits any
+#endif
 layout(r32ui) uniform uimage3D voxelImg;
 layout(r32ui) uniform uimage3D faceImg;
 layout(r32ui) uniform uimage3D headImg;
@@ -235,6 +242,17 @@ void main() {
     vMidUv[0] = unpackUnorm2x16(marks[0].y);
     vColor[0] = unpackUnorm4x8(marks[0].z);
     vId[0] = int(details[0].y);
+#ifdef RASTER
+    if (hasSkylight && vId[0] != 1 && vId[0] != 2 && entityId != 50 && dot(vPos[0], vPos[0]) < 200.0 * 200.0) {
+        for (int i = 0; i < 3; i++) {
+            at = vUv[i];
+            dye = vId[0] == 3 ? vec4(pow(glassDye(toLinear(textureLod(gtexture, vMidUv[0], 4.0).rgb)), vec3(1.0 / 2.2)), 0.0) : vColor[0];
+            gl_Position = vec4(sunMapAt(vPos[i]) * 2.0 - 1.0, 1.0);
+            EmitVertex();
+        }
+        EndPrimitive();
+    }
+#endif
     bool ground = renderStage == MC_RENDER_STAGE_TERRAIN_SOLID || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED;
     vec3 up = cross(vRest[1] - vRest[0], vRest[2] - vRest[0]);
     bool close = max(abs(vRest[0].x), abs(vRest[0].z)) < float(VOL.x / 2) && abs(vRest[0].y) < float(VOL.y / 2);
@@ -283,6 +301,9 @@ void main() {
     }
     if (!terrain && area < (textureSize(gtexture, 0) == ivec2(256) && dot(vRest[0], vRest[0]) < 20.0 * 20.0 ? 0.0025 : 0.0042)) return; // letters on signs are small as well and come from a picture of this size, nobody can read them from afar. // mods build skins out of thousands of single pixels, every ray close by would have to test them all. The body below them stays
     if (!terrain) {
+#ifdef RASTER
+        return; // no ray looks for them
+#endif
         vec3 mean;
         if (!bakeSkin(mean)) return;
         addTriangle((1u << 31) | (entityId == 52 ? OWN : 0u) | packWord(mean));
