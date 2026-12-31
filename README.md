@@ -2,9 +2,9 @@
 
 **Ray tracing shaders for Minecraft Java Edition.** Sunlight, shadows, lamps, reflections and bounced light are all traced with rays. With an NVIDIA RTX card, the optional mod adds NVIDIA DLSS Ray Reconstruction and runs the rays on RT cores. It also adds AMD FSR.
 
-[![Watch the trailer](media/preview.webp)](https://rmejs1234.github.io/FulRT/media/FulRT_trailer.mp4)
+[![Watch the trailer](media/preview.webp)](https://rmejs1234.github.io/FulRT/media/FulRT_trailer_v28.7.mp4)
 
-**[▶ Watch the trailer with sound](https://rmejs1234.github.io/FulRT/media/FulRT_trailer.mp4)** (77 seconds) · **[Download the latest version](../../releases/latest)** · [All versions](../../releases) · [한국어](#한국어)
+**[▶ Watch the trailer with sound](https://rmejs1234.github.io/FulRT/media/FulRT_trailer_v28.7.mp4)** (82 seconds) · [In 1440p](../../releases/download/v28.7/FulRT_trailer_1440p.mp4) (547 MB) · [First trailer](https://rmejs1234.github.io/FulRT/media/FulRT_trailer.mp4) · **[Download the latest version](../../releases/latest)** · [All versions](../../releases) · [한국어](#한국어)
 
 | | |
 |---|---|
@@ -13,7 +13,7 @@
 | ![The End](media/end.jpg) | ![The Nether](media/nether.jpg) |
 
 > [!NOTE]
-> **Made with AI.** FulRT was made using Claude, an AI by Anthropic: the code, this page, and the trailer with its music. If you don't like AI, please don't use it.
+> **Made with AI.** FulRT was made using Claude, an AI by Anthropic: the code, this page, and the trailers. The music of the new trailer was made with ChatGPT, that of the first one with Claude. If you don't like AI, please don't use it.
 
 ## Features
 
@@ -57,7 +57,7 @@ If it runs slowly, lower *Resolution of the rays* under *Quality and speed* in t
 - The mod contains NVIDIA DLSS, which is under the NVIDIA RTX SDKs License. The license and notices are inside the jar. This software contains source code provided by NVIDIA Corporation. NVIDIA and DLSS are trademarks of NVIDIA Corporation. FulRT is not made or endorsed by NVIDIA.
 - Since version 1.2.0 the mod also contains AMD FSR (FidelityFX SDK 2.4.0), unchanged, under the license of the AMD FSR SDK. The license and notices are inside the jar. AMD, Radeon and FidelityFX are trademarks of Advanced Micro Devices, Inc. FulRT is not made or endorsed by AMD.
 - Moon imagery: [NASA's Scientific Visualization Studio, CGI Moon Kit](https://svs.gsfc.nasa.gov/4720). NASA does not endorse this project.
-- Music in the trailer: written for FulRT, played with instruments from [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) (CC0).
+- Music in the trailer: made with ChatGPT for FulRT. Music in the first trailer: written for FulRT, played with instruments from [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) (CC0).
 - Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
 
 ---
@@ -66,10 +66,10 @@ If it runs slowly, lower *Resolution of the rays* under *Quality and speed* in t
 
 **마인크래프트 자바 에디션용 레이트레이싱 쉐이더.** 햇빛, 그림자, 램프 빛, 반사, 벽에 튕긴 빛을 전부 광선으로 계산해요. NVIDIA RTX 그래픽카드가 있으면 모드를 같이 넣어서 NVIDIA DLSS와 RT 코어도 쓸 수 있어요. AMD FSR도 모드에 들어 있어요.
 
-**[▶ 소개 영상 보기](https://rmejs1234.github.io/FulRT/media/FulRT_trailer.mp4)** · **[최신 버전 받기](../../releases/latest)** · [모든 버전](../../releases)
+**[▶ 트레일러 보기](https://rmejs1234.github.io/FulRT/media/FulRT_trailer_v28.7.mp4)** · [1440p로 받기](../../releases/download/v28.7/FulRT_trailer_1440p.mp4) (547MB) · [첫 번째 영상](https://rmejs1234.github.io/FulRT/media/FulRT_trailer.mp4) · **[최신 버전 받기](../../releases/latest)** · [모든 버전](../../releases)
 
 > [!NOTE]
-> **AI로 만들었어요.** FulRT는 Anthropic의 AI인 클로드(Claude)를 이용해서 만들었어요. 코드, 이 설명글, 소개 영상과 음악까지요. AI가 싫으면 사용하지 말아 주세요.
+> **AI로 만들었어요.** FulRT는 Anthropic의 AI인 클로드(Claude)를 이용해서 만들었어요. 코드, 이 설명글, 영상까지요. 새 트레일러 음악은 ChatGPT로, 첫 번째 영상 음악은 클로드로 만들었어요. AI가 싫으면 사용하지 말아 주세요.
 
 ### 필요한 것
 
