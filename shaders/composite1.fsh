@@ -287,6 +287,13 @@ float facing(vec3 h, vec2 slope, vec3 spread) {
     float det = max(spread.x * spread.y - spread.z * spread.z, 1e-12), far2 = (d.x * d.x * spread.y + d.y * d.y * spread.x - 2.0 * d.x * d.y * spread.z) / det;
     return far2 > 60.0 ? 0.0 : exp(-0.5 * far2) / (6.2831853 * sqrt(det) * h.y * h.y * h.y * h.y);
 }
+// Share of the sun or the moon that gets to the water at p. The further away what hides it, the softer the edge
+float openWater(vec3 p, vec3 l, float turn) {
+    vec3 side = normalize(vec3(-l.z, 0.0, l.x));
+    float open = 0.0;
+    for (int i = 0; i < ROUNDS(5); i++) if (!trace(p, normalize(l + side * ((float(i) + turn) / 5.0 - 0.5) * 0.10), 1e9, ivec3(-1), false).hit) open += 0.2;
+    return open;
+}
 // The sun or the moon on the waves: sparks close by, further away a shimmering road up to the horizon
 vec3 lightRoad(vec3 pos, vec3 n, float dist) {
     vec3 l = lightDir(), v = pos / dist, h = normalize(l - v), spread;
@@ -296,7 +303,7 @@ vec3 lightRoad(vec3 pos, vec3 n, float dist) {
     c /= 1.0 + lum(c) * 0.05;
     if (lum(c) < 0.002) return vec3(0.0);
     c *= cloudShadow(pos) * (1.0 - skyRain) * (1.0 - skyRain); // rain clouds hide the sun itself
-    return trace(toVoxel(pos) + vec3(0.0, 0.02, 0.0), l, 1e9, ivec3(-1), false).hit ? vec3(0.0) : c;
+    return c * openWater(toVoxel(pos) + vec3(0.0, 0.02, 0.0), l, dither(gl_FragCoord.xy));
 }
 // The same from below: every wave bends its own small sun down to the eye, all together they dance around the place where still water would show it
 vec3 sunFromBelow(vec3 pos, vec3 n, float dist) {

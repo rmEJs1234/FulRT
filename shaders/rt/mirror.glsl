@@ -1708,7 +1708,7 @@ vec4 lightAt(ivec2 px, float depth, vec4 g, vec4 material) {
 // Rough: mirror off one of its many tiny facets (GGX), the average over time is a blurred mirror
 vec3 mirrorDir(vec3 v, vec3 n, float a) {
     if (a <= 0.0025) return reflect(v, n);
-    float u = rand(), cosT = sqrt((1.0 - u) / (1.0 + (a * a - 1.0) * u)), sinT = sqrt(max(1.0 - cosT * cosT, 0.0)), phi = rand() * 6.2831853;
+    float u = rand() * 0.8, cosT = sqrt((1.0 - u) / (1.0 + (a * a - 1.0) * u)), sinT = sqrt(max(1.0 - cosT * cosT, 0.0)), phi = rand() * 6.2831853;
     vec3 t = normalize(cross(abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), n));
     vec3 r = reflect(v, t * cos(phi) * sinT + cross(n, t) * sin(phi) * sinT + n * cosT);
     return r - 2.0 * min(dot(r, n), 0.0) * n;
@@ -1831,6 +1831,7 @@ const int LOOKS = 4;   // rays for the light of what they show. Nothing averages
 // Share of light that it mirrors and roughness, by shine. The same as in lib/gbuffer.fsh
 const vec2 SHINE[8] = vec2[8](vec2(0.0), vec2(1.0, 0.26), vec2(1.0, 0.34), vec2(1.0, 0.50), vec2(0.04, 0.36), vec2(0.06, 0.16), vec2(0.06, 0.16), vec2(1.0, 0.0));
 
+int looks = LOOKS;
 float sunShare; // of the light that shade() found
 vec3 shade(Hit h, vec3 way, float skyVis, vec3 through) {
     sunShare = 0.0;
@@ -1839,12 +1840,12 @@ vec3 shade(Hit h, vec3 way, float skyVis, vec3 through) {
     vec3 albedo = hitAlbedo(h);
     float clear = cloudShadow(fromVoxel(h.pos));
     vec3 sun = vec3(0.0), rest = vec3(0.0);
-    for (int i = 0; i < LOOKS; i++) {
+    for (int i = 0; i < looks; i++) {
         rest += sampleLights(h.pos, h.normal, 32u);
         sun += sampleSun(h.pos, h.normal, skyVis);
     }
-    vec3 light = (rest + sun * clear) / float(LOOKS) + capped(bouncedAt(h, skyVis), 12.0) + mix(0.004, 0.0001, closedIn) + nightVision * 0.4;
-    sunShare = min(lum(sun) * clear / float(LOOKS) / max(lum(light), 1e-6), 1.0);
+    vec3 light = (rest + sun * clear) / float(looks) + capped(bouncedAt(h, skyVis), 12.0) + mix(0.004, 0.0001, closedIn) + nightVision * 0.4;
+    sunShare = min(lum(sun) * clear / float(looks) / max(lum(light), 1e-6), 1.0);
     return albedo * (light + glowSeen(h, albedo));
 }
 
@@ -1901,6 +1902,7 @@ void main() {
     if (fromBelow && waterFresnel(abs(dot(n, v)), true) < 0.02 + 1e-3) return; // looking straight out, nothing worth a ray
     float a = water ? 0.0 : (1.0 - material.a) * (1.0 - material.a), first = 0.0;
     bool rough = a > 0.0025;
+    if (rough) looks = 2; // soft ones are averaged later, over many frames
     vec3 r = mirrorDir(v, n, a), o = toVoxel(pos) + n * 0.01, sum = vec3(0.0), through = vec3(1.0);
     uint left = DONE;
     for (int k = 0; k < MIRRORS; k++) {

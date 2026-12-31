@@ -59,6 +59,45 @@ vec3 shadeHit(Hit h, float skyVis, vec3 way) {
 
 bool noDisc = false; // only a true mirror shows the sun as a disc. On waves it breaks up into sparks, see lightRoad in composite1.fsh, and in a puddle it would lie there like a ball
 // What a mirror shows where nothing is in the way, and how far that is
+bool behindRoom(vec3 p, float slack, out vec3 shown, out float gap) { // is something drawn at p, or up to slack in front of it
+    vec4 view = gbufferModelView * vec4(p, 1.0), clip = gbufferProjection * view;
+    vec2 at = (clip.xy / clip.w + taaJitter(frameCounter)) * 0.5 + 0.5;
+    gap = -1.0;
+    if (clip.w <= 0.0 || any(lessThan(at, vec2(0.0))) || any(greaterThanEqual(at, vec2(1.0)))) return false;
+    ivec2 q = shadedPixel(ivec2(at * vec2(viewWidth, viewHeight)));
+    float depth = texelFetch(depthtex1, q, 0).r;
+    if (depth >= 1.0) return false;
+    gap = length(view.xyz) - length(viewFromDepth((vec2(q) + 0.5) / vec2(viewWidth, viewHeight), depth));
+    if (gap < -slack * 0.25 || gap > slack) return false;
+    vec2 rim = smoothstep(vec2(0.0), vec2(0.04, 0.10), min(at, 1.0 - at));
+    shown = capped(texelFetch(colortex0, q, 0).rgb, 8.0);
+    gap = rim.x * rim.y;
+    return true;
+}
+// a = share of the sky that it hides, way = how far it is
+// shortcut: what is not on the screen is missing, above all when looking down at the water
+vec4 farAway(vec3 pos, vec3 r, float spread, out float way) {
+    const int N = 18;
+    vec3 leave = (sign(r) * vec3(VOL / 2) - pos) / (abs(r) + 1e-5) * sign(r), shown;
+    float from = any(greaterThan(abs(pos), vec3(VOL / 2))) ? 2.0 + 0.03 * length(pos) : max(min(leave.x, min(leave.y, leave.z)) - 6.0, 1.0), grow = pow(max(far * 1.2 / from, 1.01), 1.0 / float(N)), jitter = rand(), gap;
+    vec4 sum = vec4(0.0);
+    way = 0.0;
+    for (int tilt = 0; tilt < (spread > 0.0 ? 3 : 1) && way == 0.0; tilt++) { // waves too small to see also mirror what is a little lower
+        vec3 d = normalize(r - vec3(0.0, spread * float(tilt), 0.0));
+        float t = from * pow(grow, jitter);
+        for (int i = 0; i < N; i++) {
+            if (behindRoom(pos + d * t, t * (grow - 1.0) * 1.5 + 1.0, shown, gap)) { way = t; break; }
+            t *= grow;
+        }
+    }
+    if (way == 0.0) return sum;
+    int taps = spread > 0.0 ? 7 : 1;
+    for (int i = 0; i < taps; i++) { // and draw lights out into long streaks
+        float s = taps == 1 ? 0.0 : (float(i) + jitter) / float(taps) * 2.0 - 1.0;
+        if (behindRoom(pos + normalize(r + vec3(0.0, s * spread * 1.6, 0.0)) * way, way * 0.2 + 2.0, shown, gap)) sum += vec4(shown, 1.0) * gap;
+    }
+    return sum / float(taps);
+}
 vec4 beyond(vec3 r, vec3 pos, float skyVis, float a, bool fromBelow) {
     if (fromBelow) return vec4(vec3(0.0), 60.0);
     else if (r.y < 0.0 && a > 0.0025) return vec4(skyRadiance(vec3(r.x, 0.0, r.z)) * 0.3 * skyVis, 500.0);
@@ -68,6 +107,13 @@ vec4 beyond(vec3 r, vec3 pos, float skyVis, float a, bool fromBelow) {
         cloud.rgb += flashInClouds(r) * (1.0 - cloud.a) + aurora(r, rand(), 6) * cloud.a + (a > 0.0025 ? vec3(0.0) : boltView(pos, r, 1e9));
         return vec4((skyView(r, a > 0.0025 || noDisc ? 0.0 : 12.0) * cloud.a + cloud.rgb) * skyVis, 500.0);
     }
+}
+
+vec4 withFar(vec4 sky, vec3 pos, vec3 r, bool fromBelow, bool water) {
+    if (fromBelow || r.y > 0.8 || (!water && length(pos) > 128.0)) return sky; // far windows caught slanted streaks of whatever stood next to them
+    float way;
+    vec4 land = farAway(pos, r, water ? 0.035 : 0.0, way);
+    return vec4(sky.rgb * (1.0 - land.a) + land.rgb, land.a > 0.5 ? way : sky.a);
 }
 
 // Sunlight scattered by water on the way to the camera: broad curtains of light that fill the whole sea.
@@ -271,6 +317,7 @@ void main() {
         vec3 through = vec3(unpackHalf2x16(b.x), last.x), way = decodeNormal(unpackUnorm2x16(b.z));
         if (b.w == 2u || b.w == 4u) {
             vec4 sky = beyond(way, pos, b.w == 4u ? 1.0 : skyVis, last.y > 0.5 ? 1.0 : 0.0, fromBelow);
+            if (outRefl.a <= 0.0) sky = withFar(sky, pos, way, fromBelow, isWater(material));
             outRefl = vec4(outRefl.rgb + sky.rgb * through, outRefl.a > 0.0 ? outRefl.a : sky.a);
         }
         traced = true;
@@ -294,6 +341,7 @@ void main() {
         outRefl = gone < 1.0 ? vec4(shadeHit(h, skyVis, r), first) : vec4(0.0);
         if (gone > 0.0) {
             vec4 sky = beyond(r, pos, skyVis, a, fromBelow);
+            if (!h.hit && from == o) sky = withFar(sky, pos, r, fromBelow, isWater(material));
             outRefl = h.hit ? vec4(mix(outRefl.rgb, sky.rgb, gone), first) : sky;
         }
         outRefl.rgb *= glass;
