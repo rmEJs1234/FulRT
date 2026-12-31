@@ -161,7 +161,7 @@ void main() {
             n = normalize(waterNormal(w, length(playerPos)) - vec3(s.x, 0.0, s.y)) * sign(n.y);
         } // falling water is as smooth as a sheet of glass
     } else if (blockId == 4 || blockId == 6) {
-        Frozen ice = frozen(blockId, floor((playerPos + cameraPosition - n * 0.01) * 16.0) / 16.0, n, lum(albedo) / max(lum(toLinear(textureLod(gtexture, tileMid, 4.0).rgb * color.rgb)), 0.01), length(playerPos));
+        Frozen ice = frozen(blockId, floor((playerPos + cameraPosition - n * 0.01) * 16.0) / 16.0, n, 1.0, length(playerPos), vec4(albedo, c.a));
         albedo = ice.albedo;
         c.a = ice.cover;
         iceRough = ice.rough;
@@ -225,14 +225,15 @@ void main() {
     }
     float turn = ux.x * uy.y - ux.y * uy.x;
     if (blockId == 38 || blockId == 39) {
-        Frozen ice = frozen(blockId, grain, n, lum(albedo) / max(lum(toLinear(textureLod(gtexture, tileMid, 4.0).rgb * color.rgb)), 0.01), length(playerPos));
+        Frozen ice = frozen(blockId, grain, n, lum(albedo) / max(lum(toLinear(textureLod(gtexture, tileMid, 4.0).rgb * color.rgb)), 0.01), length(playerPos), vec4(albedo, 1.0));
         albedo = ice.albedo;
         iceRough = ice.rough;
     }
-    if (blockId == 5) { // wind has pressed it into low waves. Fresh snow is less white than its texture, or the sun would leave nothing of it to see
+    bool snow = blockId == 5 || (blockId == 7 && lum(albedo) > (albedo.b > albedo.r * 1.08 ? 0.25 : 0.45)); // the white pixels of grass under snow
+    if (snow) { // wind has pressed it into low waves. Fresh snow is less white than its texture, or the sun would leave nothing of it to see
         vec2 q = abs(n.y) > 0.5 ? grain.xz : vec2(grain.x + grain.z, grain.y);
         float wave = noise2(vec2(q.x * 0.9 + q.y * 0.5, q.y * 2.6 - q.x * 1.2)) * 0.6 + noise2(q * 0.35 + 20.0) * 0.4, speck = hashCell(ivec3(floor(q * 16.0 + 0.51), 311));
-        albedo = mix(vec3(0.47, 0.54, 0.63), vec3(0.69, 0.72, 0.76), smoothstep(0.20, 0.75, wave)) * (0.95 + 0.10 * speck) * pow(max(lum(albedo), 0.01), 1.6);
+        albedo = mix(vec3(0.53, 0.59, 0.67), vec3(0.73, 0.76, 0.79), smoothstep(0.20, 0.75, wave)) * (0.95 + 0.10 * speck) * pow(max(lum(albedo), 0.01), 1.6);
     }
     float film = 0.0, puddle = 0.0, washed = n.y > -0.5 && blockId != 10 && lm.y > 0.8 ? shoreWet(grain, n.y > 0.9 ? vec3(0.0) : n) : 0.0;
     albedo *= 1.0 - 0.45 * washed;
@@ -309,7 +310,7 @@ void main() {
             n = normalize(n - (t * slope.x + b * slope.y) * (ice ? 0.16 : shiny ? 0.45 : 0.9) * (1.0 - 0.4 * film) * max(1.0 - puddle * 2.0, 0.0) * smoothstep(32.0, 8.0, length(playerPos)));
         }
     }
-    if (blockId == 5 && f0 == 0.0) rough = 1.0 - SNOW_MARK;
+    if (snow && f0 == 0.0) rough = 1.0 - SNOW_MARK;
     if (film > 0.01 && f0 < 0.5) {
         rough = mix(f0 > 0.0 && puddle <= 0.5 ? rough : 1.0, 0.26, film) * sqrt(max(1.0 - puddle * 1.02, 0.0)); // a puddle gets clearer the deeper it is
         if (rough < 0.05) rough = 0.0;

@@ -20,21 +20,17 @@ float crackAway(vec2 p, float size) {
 
 struct Frozen { vec3 albedo; float cover, rough; }; // cover: how much it hides of what is behind it
 // grain: the pixel in the world, bump: how bright it is in the texture compared to all of it
-Frozen frozen(int id, vec3 grain, vec3 n, float bump, float dist) {
+Frozen frozen(int id, vec3 grain, vec3 n, float bump, float dist, vec4 own) { // own: the texture itself
     vec2 q = abs(n.y) > 0.5 ? grain.xz : vec2(grain.x + grain.z, grain.y);
     q += 1.0 / 32.0;
     float speck = hashCell(ivec3(floor(q * 16.0 + 0.01), 310)), near = smoothstep(56.0, 24.0, dist);
     float cloud = noise2(q * 0.45 + 3.0) * 0.55 + noise2(q * 1.3 + 17.0) * 0.30 + noise2(q * 3.7 + 5.0) * 0.15;
     vec2 bent = q + (vec2(noise2(q * 1.1 + 9.0), noise2(q * 1.1 + 71.0)) - 0.5) * 0.6 + (vec2(noise2(q * 3.1 + 13.0), noise2(q * 3.1 + 47.0)) - 0.5) * 0.18; // no crack is straight
     near *= mix(0.25, 1.0, smoothstep(0.32, 0.50, noise2(q * 0.37 + 23.0))); // some run on, some end
-    if (id == 4 || id == 6) { // a frozen lake: clear and dark where it froze slowly, white where frost sits on it
-        bool thin = id == 6; // what frost walkers leave is young and breaks into shards
-        float broken = near * (1.0 - smoothstep(0.022, 0.060, crackAway(bent, thin ? 0.55 : 2.3)));
-        float hair = near * (1.0 - smoothstep(0.018, 0.040, crackAway(bent + 31.0, thin ? 0.30 : 0.80))) * smoothstep(0.46, 0.62, noise2(q * 0.8 + 50.0)); // finer ones, here and there
-        float bubbles = near * step(0.93, speck) * smoothstep(0.52, 0.70, noise2(q * 1.7 + 90.0));
-        float frost = smoothstep(0.44, 0.72, cloud + (speck - 0.5) * 0.10) * (thin ? 1.0 : 0.85), white = max(max(broken * 0.85, hair * 0.45), bubbles * 0.7);
-        vec3 c = mix(vec3(0.085, 0.215, 0.275), vec3(0.50, 0.64, 0.72), frost);
-        return Frozen(mix(c, vec3(0.74, 0.84, 0.89), white) * bump, max(mix(thin ? 0.42 : 0.50, 0.80, frost), white * 0.92), mix(0.04, 0.42, max(frost, white)));
+    if (id == 4 || id == 6) { // the ice of the game, only less blue: it is seen by blue light already
+        float broken = near * (1.0 - smoothstep(0.016, 0.050, crackAway(bent, id == 6 ? 0.55 : 2.9))), frost = smoothstep(0.50, 0.78, cloud + (speck - 0.5) * 0.10), white = broken * (id == 6 ? 0.60 : 0.32);
+        vec3 c = mix(vec3(lum(own.rgb)), own.rgb, 0.50) * vec3(0.78, 1.02, 0.98);
+        return Frozen(mix(c, vec3(0.70, 0.79, 0.85), max(white, frost * 0.35)), min(own.a + 0.12 * frost + 0.30 * white, 1.0), mix(0.05, 0.30, max(frost, white)));
     }
     float band = noise2(vec2(q.x * 0.10, q.y * 1.9) + 40.0) * 0.6 + noise2(vec2(q.x * 0.25, q.y * 5.5) + 60.0) * 0.4; // years of snow, one upon the other
     if (abs(n.y) > 0.5) band = cloud;
