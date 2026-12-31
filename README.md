@@ -36,7 +36,7 @@
 
 ## Install
 
-1. Download `FulRT_v28.9.zip` from the [latest release](../../releases/latest) and put it into the `shaderpacks` folder. Do not unzip it.
+1. Download `FulRT_v29.zip` from the [latest release](../../releases/latest) and put it into the `shaderpacks` folder. Do not unzip it.
 2. Optional, for DLSS or AMD FSR: put `fulrt-dlss-1.2.3.jar` into the `mods` folder. Remove any older version of the mod first.
 3. In the game, open Video Settings > Shader Packs and choose FulRT.
 
@@ -80,7 +80,7 @@ If it runs slowly, lower *Resolution of the rays* under *Quality and speed* in t
 
 ### 설치
 
-1. [최신 버전](../../releases/latest)에서 `FulRT_v28.9.zip`을 받아 `shaderpacks` 폴더에 넣어요. 압축은 풀지 마세요.
+1. [최신 버전](../../releases/latest)에서 `FulRT_v29.zip`을 받아 `shaderpacks` 폴더에 넣어요. 압축은 풀지 마세요.
 2. DLSS나 AMD FSR을 쓰려면 `fulrt-dlss-1.2.3.jar`를 `mods` 폴더에 넣어요. 예전 버전 모드는 먼저 빼야 해요.
 3. 게임에서 비디오 설정 > 쉐이더팩을 열고 FulRT를 골라요.
 

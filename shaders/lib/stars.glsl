@@ -59,5 +59,6 @@ vec4 starView(vec3 d) {
         sum += mix(vec3(0.45, 0.62, 1.0), vec3(0.80, 0.80, 1.0), band) * band * 0.055 * mix(1.0, 0.45, moonFull());
     } else band = 0.0;
     sum += starField(q, band, mix(0.45, 0.10, d.y));
+    sum *= 1.0 - 0.9 * moonFull() * exp(-max(1.0 + dot(d, u), 0.0) * 2.0 / 0.05); // its light drowns the stars around it
     return vec4(((sum * STARS + meteor(d)) * dark * (1.0 - moon.a * 2.0) + moon.rgb) * (1.0 - skyRain), hides);
 }

@@ -19,7 +19,6 @@ uniform sampler2D colortex1;
 uniform sampler2D colortex2;
 uniform sampler2D atlasTex;
 uniform vec3 relativeEyePosition;
-uniform float cold;
 uniform float thunderStrength;
 layout(std430, binding = 8) writeonly buffer Frames { Frame frame; uvec4 gathered[]; };
 #endif

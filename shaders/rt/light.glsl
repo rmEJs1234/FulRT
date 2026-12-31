@@ -51,6 +51,7 @@ vec3 shadowLightPosition = frame.shadowLightPosition_.xyz;
 vec3 fogColor = frame.fogColor_.xyz;
 float rainStrength = frame.rainStrength_;
 float skyRain = frame.skyRain_;
+float cold = frame.cold_;
 float viewWidth = frame.viewWidth_;
 float viewHeight = frame.viewHeight_;
 float far = frame.far_;
@@ -67,7 +68,6 @@ float inWarped = frame.inWarped_;
 float inSoul = frame.inSoul_;
 float inBasalt = frame.inBasalt_;
 int moonPhase = frame.moonPhase_;
-float cold = frame.cold_;
 float thunderStrength = frame.thunderStrength_;
 vec3 relativeEyePosition = frame.relativeEyePosition_.xyz;
 // Vulkan, for the RT cores: the same light as deferred.fsh. dlss-bridge/rtcore/build.py makes rt/light.glsl of it, the mod compiles that
@@ -200,6 +200,7 @@ const int shadowMapResolution = 3072;
 const int shadowMapResolution = 128; // the shadow pass only collects geometry, nothing is rasterised
 #endif
 const float sunPathRotation = -30.0;
+
 
 
 
@@ -410,7 +411,7 @@ vec3 lightRadiance() {
     if (!hasSkylight) return vec3(0.0);
     if (inEnd) return vec3(0.40, 0.41, 0.64);
     float s = sunDir().y;
-    vec3 day = mix(vec3(2.5, 1.05, 0.32), vec3(2.9, 2.38, 1.80), smoothstep(0.0, 0.42, s));
+    vec3 day = mix(vec3(2.5, 1.05, 0.32), mix(vec3(2.9, 2.38, 1.80), vec3(1.95, 1.86, 1.80), cold), smoothstep(0.0, 0.42, s));
     vec3 c = s > 0.0 ? day : vec3(0.300, 0.355, 0.490) * mix(0.45, 1.0, moonFull());
     c = mix(c, vec3(0.88, 1.00, 1.20) * lum(c), skyRain * 0.9);
     return c * smoothstep(0.0, 0.1, abs(s)) * (1.0 - 0.9 * skyRain) * (s > 0.0 ? SUN_LIGHT : MOON_LIGHT);
@@ -421,8 +422,8 @@ vec3 skyRadiance(vec3 d) {
     if (inEnd) return mix(vec3(0.004, 0.009, 0.030), vec3(0.010, 0.028, 0.078), exp(-3.2 * abs(d.y)));
     vec3 sun = sunDir();
     float day = smoothstep(-0.12, 0.25, sun.y);
-    vec3 zenith = mix(vec3(0.002, 0.006, 0.028), vec3(0.070, 0.19, 0.66), day);
-    vec3 horizon = mix(vec3(0.009, 0.015, 0.046), vec3(0.47, 0.67, 1.06), day);
+    vec3 zenith = mix(vec3(0.002, 0.006, 0.028), mix(vec3(0.070, 0.19, 0.66), vec3(0.250, 0.320, 0.425), cold), day);
+    vec3 horizon = mix(vec3(0.009, 0.015, 0.046), mix(vec3(0.47, 0.67, 1.06), vec3(0.66, 0.73, 0.80), cold), day);
     vec3 c = mix(horizon, zenith, 1.0 - exp(-5.5 * max(d.y, 0.0)));
     // Sunset: violet blue overhead, pink below it, orange along the horizon and gold around the sun
     float dusk = smoothstep(0.34, 0.13, sun.y) * smoothstep(-0.26, -0.06, sun.y);
@@ -466,7 +467,7 @@ vec4 netherAir(vec3 dir, float dist) {
 float falling() { return rainStrength * smoothstep(0.40, 0.80, skyRain); }
 
 // The air itself turns distant things pale and blue, and hides where the world ends. Not from inside a cave, there it would glow
-float airAmount(float dist) { dist = max(dist - indoors, 0.0); return isEyeInWater == 0 ? 1.0 - exp(-0.38 * AIR_HAZE * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0) * dist * dist / (far * far)) : 0.0; }
+float airAmount(float dist) { dist = max(dist - indoors, 0.0); return isEyeInWater == 0 ? 1.0 - exp(-0.38 * (1.0 + 3.0 * cold) * AIR_HAZE * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0) * dist * dist / (far * far)) : 0.0; }
 float edgeAmount(float dist) { return smoothstep(0.74, 1.0, dist / far); }
 float fogAmount(float dist) { return 1.0 - (1.0 - airAmount(dist)) * (1.0 - edgeAmount(dist)); }
 // A low sun lights up the haze in front of it
@@ -1261,7 +1262,6 @@ float dither(vec2 p) {
 float phase(float c, float g) { return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5); }
 
 
-
 float cloudCover(vec2 q) {
     float c = noise2(q * 0.0026) * 0.46 + noise2(q * 0.0070 + 17.0) * 0.34 + noise2(q * 0.0180 + 5.0) * 0.20;
     return c + 0.25 * (CLOUD_AMOUNT - 1.0) * (1.0 - skyRain) - 0.09 * cold - mix(0.51, 0.04 - 0.12 * thunderStrength, skyRain * skyRain * (3.0 - 2.0 * skyRain));
@@ -1384,11 +1384,11 @@ vec4 moonDisc(vec2 p, float a) {
     float z = sqrt(max(1.0 - r * r, 0.0)), sun = dot(vec3(p, z), vec3(-sin(a), 0.0, cos(a))), lit = 2.0 * max(sun, 0.0) / (max(sun, 0.0) + z + 0.02); // dust throws light straight back: a full moon is as bright at its edge as in the middle
     vec3 c = moonPicture(p / max(r, 1.0));
     float grey = lum(c);
-    c = mix(vec3(grey), c, 0.4) / max(grey, 1e-3) * 2.3 * pow(grey, 1.75) * vec3(0.84, 0.98, 1.28); // what the camera does to bright things would leave it flat and yellow
-    c *= mix(0.62, 1.0, smoothstep(0.0, 0.75, z)); // a ball, not a coin
+    c = mix(vec3(grey), c, 0.4) / max(grey, 1e-3) * 2.6 * pow(grey, 1.30) * vec3(0.94, 0.99, 1.10); // what the camera does to bright things would leave it flat and yellow
+    c *= mix(0.78, 1.0, smoothstep(0.0, 0.75, z)); // a ball, not a coin
     float dusk = smoothstep(-0.02, 0.55, sun + 0.55 * max(cos(a), 0.0) * step(0.99, cos(a)));
     float cover = smoothstep(1.0 + soft, 1.0 - soft, r);
-    return vec4(c * (1.6 * min(lit, 1.3) * dusk + 0.004) * cover * cover, cover * (0.5 + 0.5 * smoothstep(0.0, 0.5, dusk * lit))); // squared: this bright, half a pixel of it would look like a whole one
+    return vec4(c * (2.4 * min(lit, 1.3) * dusk + 0.004) * cover * cover, cover * (0.5 + 0.5 * smoothstep(0.0, 0.5, dusk * lit))); // squared: this bright, half a pixel of it would look like a whole one
 }
 
 vec4 moonView(vec3 d) {
@@ -1444,6 +1444,12 @@ vec3 endSky(vec3 d) {
     return c;
 }
 
+// Glare falls off with the square of the distance to what dazzles. away2: that square
+vec3 moonGlow(float away2) {
+    float r = away2 / (MOON_SIZE * MOON_SIZE);
+    return mix(vec3(0.36, 0.50, 0.86), vec3(0.74, 0.82, 1.0), 1.0 / (1.0 + 0.25 * r)) * (0.62 / (1.0 + r * sqrt(r)) + 0.050 / (1.0 + 0.06 * r));
+}
+
 // Everything behind the clouds
 vec3 skyView(vec3 d, float sunDisc) {
     vec3 c = skyRadiance(d);
@@ -1457,7 +1463,7 @@ vec3 skyView(vec3 d, float sunDisc) {
     c += mix(tint, vec3(0.86, 0.93, 1.0), high) * (mix(0.16, 0.08, high) * pow(s, 8.0) + mix(1.10, 0.45, high) * pow(s, 90.0) + 5.0 * pow(s, 900.0)) * (sunDisc > 20.0 && isEyeInWater == 1 ? 0.0 : up);
     float m = max(dot(d, normalize(cross(SKY_AXIS, -sun) * (-0.5 * MOON_SIZE * sin(float(moonPhase) * 0.7853982)) - sun)), 0.0); // from the middle of the part that shines
     float night = smoothstep(0.02, -0.12, sun.y) * smoothstep(-0.02, 0.02, d.y) * (1.0 - skyRain);
-    if (night > 0.0) c += (vec3(0.44, 0.56, 0.88) * (0.09 * pow(m, 45.0) + 0.20 * pow(m, 260.0) + 0.34 * pow(m, 1100.0)) * mix(0.1, 1.0, moonFull()) + (sunDisc < 20.0 ? moonView(d).rgb : vec3(0.0))) * night; // the sky itself gets its moon in final.fsh
+    if (night > 0.0) c += (moonGlow(2.0 - 2.0 * m) * mix(0.1, 1.0, moonFull()) + (sunDisc < 20.0 ? moonView(d).rgb : vec3(0.0))) * night; // the sky itself gets its moon in final.fsh
     vec4 veil = cirrus(d);
     c = mix(c, max(veil.rgb, c * 1.15), veil.a) + tint * (sunDisc > 20.0 ? isEyeInWater == 1 ? 0.0 : smoothstep(0.99980, 0.99989, s) : smoothstep(0.99945, 0.99965, s)) * sunDisc * up;
     return c;

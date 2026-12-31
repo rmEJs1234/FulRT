@@ -57,6 +57,7 @@ uniform float damp; // see lib/weather.glsl
 uniform usampler3D faceTex;
 #endif
 #include "/lib/shore.glsl"
+#include "/lib/frozen.glsl"
 #endif
 
 #if defined SKY || defined COLOR_ONLY || (defined FORWARD && !defined WATER)
@@ -106,6 +107,7 @@ void main() {
     vec3 n = length(normal) > 0.1 ? normalize(normal) : vec3(0.0, 1.0, 0.0);
 #endif
 #if defined HAS_GBUFFER || defined FORWARD
+    float iceRough = 0.0;
     vec3 px = dFdx(playerPos), py = dFdy(playerPos);
     vec2 ux = dFdx(uv), uy = dFdy(uv);
 #ifdef VOXELRT_DLSS
@@ -158,6 +160,11 @@ void main() {
             vec2 w = playerPos.xz + cameraPosition.xz, s = surfSlope(w, shoreNear(playerPos));
             n = normalize(waterNormal(w, length(playerPos)) - vec3(s.x, 0.0, s.y)) * sign(n.y);
         } // falling water is as smooth as a sheet of glass
+    } else if (blockId == 4 || blockId == 6) {
+        Frozen ice = frozen(blockId, floor((playerPos + cameraPosition - n * 0.01) * 16.0) / 16.0, n, lum(albedo) / max(lum(toLinear(textureLod(gtexture, tileMid, 4.0).rgb * color.rgb)), 0.01), length(playerPos));
+        albedo = ice.albedo;
+        c.a = ice.cover;
+        iceRough = ice.rough;
     } else if (blockId == 2 || blockId == 3) { // rounded towards the edges of the block but flat again right at them, or what is behind would jump from block to block, and never perfectly flat in between
         // A pane is drawn in several strips, so the edges are those of the block and not of the piece
         vec3 w = playerPos + cameraPosition, t = abs(n.x) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), b = abs(n.y) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
@@ -217,6 +224,16 @@ void main() {
         albedo *= mix(vec3(0.72, 0.42, 0.26), vec3(1.18, 1.22, 1.00), smoothstep(0.26, 0.70, heat));
     }
     float turn = ux.x * uy.y - ux.y * uy.x;
+    if (blockId == 38 || blockId == 39) {
+        Frozen ice = frozen(blockId, grain, n, lum(albedo) / max(lum(toLinear(textureLod(gtexture, tileMid, 4.0).rgb * color.rgb)), 0.01), length(playerPos));
+        albedo = ice.albedo;
+        iceRough = ice.rough;
+    }
+    if (blockId == 5) { // wind has pressed it into low waves. Fresh snow is less white than its texture, or the sun would leave nothing of it to see
+        vec2 q = abs(n.y) > 0.5 ? grain.xz : vec2(grain.x + grain.z, grain.y);
+        float wave = noise2(vec2(q.x * 0.9 + q.y * 0.5, q.y * 2.6 - q.x * 1.2)) * 0.6 + noise2(q * 0.35 + 20.0) * 0.4, speck = hashCell(ivec3(floor(q * 16.0 + 0.51), 311));
+        albedo = mix(vec3(0.47, 0.54, 0.63), vec3(0.69, 0.72, 0.76), smoothstep(0.20, 0.75, wave)) * (0.95 + 0.10 * speck) * pow(max(lum(albedo), 0.01), 1.6);
+    }
     float film = 0.0, puddle = 0.0, washed = n.y > -0.5 && blockId != 10 && lm.y > 0.8 ? shoreWet(grain, n.y > 0.9 ? vec3(0.0) : n) : 0.0;
     albedo *= 1.0 - 0.45 * washed;
     if (damp * rainHere > 0.02 && n.y > 0.9 && blockId != 10) {
@@ -226,7 +243,7 @@ void main() {
         albedo *= mix(1.0, 0.55, max(smoothstep(0.0, 0.35, wet - 0.50 * noise2(p * 0.55 + 9.0)), puddle * 0.9)); // dries in patches
         if (color.g <= max(color.r, color.b) * 1.03 && emission < 0.5 && blockId != 2 && blockId != 36 && (blockId < 40 || blockId > 44)) film = smoothstep(0.02, 0.35, wet - 0.12 * noise2(p * 0.55 + 9.0)); // grass swallows it. All of the ground is wet before there are puddles
         if (puddle > 0.5) {
-            vec2 s = rainRings(p, dist) * 0.25 * smoothstep(0.5, 1.0, puddle);
+            vec2 s = rainRings(p, dist) * 1.05 * smoothstep(0.5, 0.8, puddle);
             n = normalize(vec3(-s.x, 1.0, -s.y));
         }
     }
@@ -269,27 +286,30 @@ void main() {
     float f0 = 0.0, rough = 0.0;
 #ifdef WATER
     f0 = blockId == 2 || blockId == 3 ? GLASS_F0 : 0.04;
+    rough = iceRough;
 #else
 #if defined TERRAIN && !defined FORWARD
     if (blockId == 36) f0 = 1.0;
     else if (puddle > 0.5 || washed > 0.5) f0 = 0.04;
     else if (blockId == 2) f0 = GLASS_F0;
     else if (blockId != 10 && (blockId < 40 || blockId > 44) && (emission < 0.5 || blockId == 35)) {
-        bool shiny = blockId >= 30;
+        bool shiny = blockId >= 30, ice = blockId >= 38;
         if (shiny) {
-        f0 = blockId < 33 ? 1.0 : blockId == 33 ? 0.04 : 0.06;
+        f0 = blockId < 33 ? 1.0 : blockId == 33 || blockId == 38 ? 0.04 : 0.06;
         // The texture stands in for the height of the surface: its bright parts are worn smooth, its dark lines are dents
         float mean = lum(toLinear(textureLod(gtexture, tileMid, 4.0).rgb * color.rgb));
-        rough = float[6](0.26, 0.34, 0.50, 0.36, 0.16, 0.16)[blockId - 30] * mix(1.45, 0.85, smoothstep(0.5, 1.2, lum(albedo) / max(mean, 0.01)));
+        rough = float[6](0.26, 0.34, 0.50, 0.36, 0.16, 0.16)[min(blockId - 30, 5)] * mix(1.45, 0.85, smoothstep(0.5, 1.2, lum(albedo) / max(mean, 0.01)));
+        if (ice) rough = iceRough;
         }
         vec2 texel = 1.0 / vec2(textureSize(gtexture, 0)), lo = tileMid - tileHalf + texel * 0.5, hi = tileMid + tileHalf - texel * 0.5;
         vec2 slope = vec2(lum(textureLod(gtexture, clamp(at + vec2(texel.x, 0.0), lo, hi), 0.0).rgb) - lum(textureLod(gtexture, clamp(at - vec2(texel.x, 0.0), lo, hi), 0.0).rgb),
             lum(textureLod(gtexture, clamp(at + vec2(0.0, texel.y), lo, hi), 0.0).rgb) - lum(textureLod(gtexture, clamp(at - vec2(0.0, texel.y), lo, hi), 0.0).rgb));
         if (abs(turn) > 0.0) {
             vec3 t = normalize((px * uy.y - py * ux.y) * sign(turn)), b = normalize((py * ux.x - px * uy.x) * sign(turn));
-            n = normalize(n - (t * slope.x + b * slope.y) * (shiny ? 0.45 : 0.9) * (1.0 - 0.4 * film) * max(1.0 - puddle * 2.0, 0.0) * smoothstep(32.0, 8.0, length(playerPos)));
+            n = normalize(n - (t * slope.x + b * slope.y) * (ice ? 0.16 : shiny ? 0.45 : 0.9) * (1.0 - 0.4 * film) * max(1.0 - puddle * 2.0, 0.0) * smoothstep(32.0, 8.0, length(playerPos)));
         }
     }
+    if (blockId == 5 && f0 == 0.0) rough = 1.0 - SNOW_MARK;
     if (film > 0.01 && f0 < 0.5) {
         rough = mix(f0 > 0.0 && puddle <= 0.5 ? rough : 1.0, 0.26, film) * sqrt(max(1.0 - puddle * 1.02, 0.0)); // a puddle gets clearer the deeper it is
         if (rough < 0.05) rough = 0.0;

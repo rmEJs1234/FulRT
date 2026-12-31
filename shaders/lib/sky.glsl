@@ -30,7 +30,6 @@ float dither(vec2 p) {
 // Henyey-Greenstein, scaled so that 1 means "the same in every direction"
 float phase(float c, float g) { return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5); }
 
-uniform float cold; // 1 in snowy biomes, where the air is clearer
 uniform float thunderStrength;
 float cloudCover(vec2 q) {
     float c = noise2(q * 0.0026) * 0.46 + noise2(q * 0.0070 + 17.0) * 0.34 + noise2(q * 0.0180 + 5.0) * 0.20;
@@ -182,6 +181,12 @@ vec3 endSky(vec3 d) {
     return c;
 }
 
+// Glare falls off with the square of the distance to what dazzles. away2: that square
+vec3 moonGlow(float away2) {
+    float r = away2 / (MOON_SIZE * MOON_SIZE);
+    return mix(vec3(0.36, 0.50, 0.86), vec3(0.74, 0.82, 1.0), 1.0 / (1.0 + 0.25 * r)) * (0.62 / (1.0 + r * sqrt(r)) + 0.050 / (1.0 + 0.06 * r));
+}
+
 // Everything behind the clouds
 vec3 skyView(vec3 d, float sunDisc) {
     vec3 c = skyRadiance(d);
@@ -195,7 +200,7 @@ vec3 skyView(vec3 d, float sunDisc) {
     c += mix(tint, vec3(0.86, 0.93, 1.0), high) * (mix(0.16, 0.08, high) * pow(s, 8.0) + mix(1.10, 0.45, high) * pow(s, 90.0) + 5.0 * pow(s, 900.0)) * (sunDisc > 20.0 && isEyeInWater == 1 ? 0.0 : up);
     float m = max(dot(d, normalize(cross(SKY_AXIS, -sun) * (-0.5 * MOON_SIZE * sin(float(moonPhase) * 0.7853982)) - sun)), 0.0); // from the middle of the part that shines
     float night = smoothstep(0.02, -0.12, sun.y) * smoothstep(-0.02, 0.02, d.y) * (1.0 - skyRain);
-    if (night > 0.0) c += (vec3(0.44, 0.56, 0.88) * (0.09 * pow(m, 45.0) + 0.20 * pow(m, 260.0) + 0.34 * pow(m, 1100.0)) * mix(0.1, 1.0, moonFull()) + (sunDisc < 20.0 ? moonView(d).rgb : vec3(0.0))) * night; // the sky itself gets its moon in final.fsh
+    if (night > 0.0) c += (moonGlow(2.0 - 2.0 * m) * mix(0.1, 1.0, moonFull()) + (sunDisc < 20.0 ? moonView(d).rgb : vec3(0.0))) * night; // the sky itself gets its moon in final.fsh
     vec4 veil = cirrus(d);
     c = mix(c, max(veil.rgb, c * 1.15), veil.a) + tint * (sunDisc > 20.0 ? isEyeInWater == 1 ? 0.0 : smoothstep(0.99980, 0.99989, s) : smoothstep(0.99945, 0.99965, s)) * sunDisc * up;
     return c;

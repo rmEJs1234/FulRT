@@ -77,7 +77,7 @@ float rainGust(vec2 p) { return smoothstep(0.25, 0.75, noise2(p * 0.028 - vec2(0
 // Some nights in the north
 float auroraNow() {
     if (cold <= 0.0 || !hasSkylight) return 0.0;
-    return cold * smoothstep(0.30, 0.75, hashCell(ivec3(worldDay, 11, 77))) * smoothstep(-0.12, -0.30, sunDir().y) * (1.0 - skyRain);
+    return cold * mix(1.0, 0.62, moonFull()) * smoothstep(0.30, 0.75, hashCell(ivec3(worldDay, 11, 77))) * smoothstep(-0.12, -0.30, sunDir().y) * (1.0 - skyRain);
 }
 // Light in curtains high above the clouds
 vec3 aurora(vec3 d, float jitter, int steps) {

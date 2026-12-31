@@ -3,6 +3,7 @@
 #include "/lib/common.glsl"
 #include "/lib/trace.glsl"
 #include "/lib/sky.glsl"
+#include "/lib/frozen.glsl"
 #include "/lib/weather.glsl"
 #include "/lib/room.glsl"
 #include "/lib/water.glsl"
@@ -528,6 +529,7 @@ void main() {
         float nh = max(dot(n, h), 0.0), lh = max(dot(lightDir(), h), 0.0), d = nh * nh * (a * a - 1.0) + 1.0;
         color += min(lightRadiance() * ndl * sunSeen * cloudShadow(pos) * specularOf(material, base, lh) * a * a / (d * d) / (4.0 * max(lh * lh, 0.1) * (a + 0.5)), vec3(8.0));
     }
+    if (sunSeen > 0.0 && isSnow(material) && hasSkylight) color += lightRadiance() * sunSeen * cloudShadow(pos) * snowGlint(pos, n) * 1.1;
     vec3 dir = pos / dist;
     indoors = underRoof(dir, dist);
     if (fadesIntoSky(dir, dist)) outColor = vec4(intoSky(color, dir, dist, cloud), 1.0);

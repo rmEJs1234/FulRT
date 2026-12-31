@@ -338,7 +338,7 @@ void main() {
             vec4 stars = starView(rayDir(p + taaJitter(frameCounter) * 0.5)); // the picture does not shake any more
             if (stars.r > 0.0) {
                 float clear = readLow(colortex10, depthtex1, px, 1.0, 1, false).a * (glass ? 0.6 : 1.0) * throughMist(rayDir(p), 1e9);
-                c = c * (1.0 - stars.a * clear) + stars.rgb * clear;
+                c = max(c - skyRadiance(rayDir(p)) * stars.a * clear, vec3(0.0)) + stars.rgb * clear; // only the blue of the empty sky goes: northern lights and veils of cloud are in front of the moon
             }
         }
     }

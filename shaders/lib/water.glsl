@@ -27,27 +27,31 @@ vec2 waveSlope(vec2 p, float dist) {
     return slope / sum * gust * WAVES * (0.50 + 0.3 * rainStrength);
 }
 
-// Rings from raindrops, as a slope. Two overlapping grids, one drop at a time in every cell
+// Rings from raindrops, as a slope. Five grids turned against each other, one drop at a time in every cell: about seventy rings on a block of water
 vec2 rainRings(vec2 p, float dist) {
     vec2 slope = vec2(0.0);
-    float strength = falling() * smoothstep(40.0, 12.0, dist) * rainHere;
+    float strength = falling() * smoothstep(34.0, 9.0, dist) * rainHere;
     if (strength <= 0.0) return slope;
-    for (int i = 0; i < 3; i++) {
-        vec2 q = p * (1.7 + 0.45 * float(i)) + float(i) * 7.31;
+    const float SPEED = 0.26; // blocks per second, as fast as such small waves are
+    for (int i = 0; i < 5; i++) {
+        float cells = float[5](1.4, 2.2, 3.1, 4.3, 5.9)[i], turn = 0.4 + 1.1 * float(i), room = 0.30 / cells;
+        mat2 to = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
+        vec2 q = to * p * cells + float(i) * 7.31;
         ivec2 cell = ivec2(floor(q));
-        float clock = frameTimeCounter * 1.7 + hashCell(ivec3(cell, i));
-        int drop = int(floor(clock));
-        vec2 centre = 0.3 + 0.4 * vec2(hashCell(ivec3(cell, drop * 2 + 100)), hashCell(ivec3(cell, drop * 2 + 101)));
-        vec2 d = fract(q) - centre;
-        float r = length(d), age = fract(clock), x = (r - age * 0.36) * 34.0;
-        slope += d / max(r, 1e-3) * sin(x) * exp(-x * x * 0.09) * (1.0 - age) * (1.0 - age);
+        float clock = frameTimeCounter * SPEED / room + hashCell(ivec3(cell, i)) * 9.0;
+        int drop = int(clock);
+        vec2 d = (fract(q) - 0.3 - 0.4 * vec2(hashCell(ivec3(cell, drop * 2 + 100)), hashCell(ivec3(cell, drop * 2 + 101)))) / cells;
+        float r = length(d), age = fract(clock), x = r - age * room;
+        float ring = cos(x * (x > 0.0 ? 170.0 : 120.0)) * exp(-x * x * (x > 0.0 ? 4000.0 : 900.0)) * smoothstep(0.0, 0.12, age) * (1.0 - age) * (1.0 - age); // a steep front, longer waves follow it
+        float dent = exp(-r * r * 3000.0) * r * 70.0 * smoothstep(0.18, 0.0, age); // where the drop has just gone in
+        slope += d * to / max(r, 1e-4) * (ring + dent) * (0.35 + 0.65 * hashCell(ivec3(cell, drop + 9000)));
     }
-    return slope * strength * 0.5;
+    return slope * strength * 0.34;
 }
 
 // p in world blocks
 vec3 waterNormal(vec2 p, float dist) {
-    vec2 s = waveSlope(p, dist) + rainRings(p, dist) * 1.9;
+    vec2 s = waveSlope(p, dist) + rainRings(p * 0.5, dist * 0.8) * 3.8; // deep water carries wider rings than a film on the ground
     return normalize(vec3(-s.x, 1.0, -s.y));
 }
 

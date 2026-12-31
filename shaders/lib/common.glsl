@@ -142,6 +142,7 @@ uniform vec3 shadowLightPosition;
 uniform vec3 fogColor;
 uniform float rainStrength;
 uniform float skyRain; // follows rainStrength slowly, see shaders.properties: the game changes the weather within 5 seconds
+uniform float cold; // 1 in snowy lands, follows slowly
 uniform float rainHere; // 1 where it rains, 0 in dry and in snowy biomes, follows slowly
 uniform int biome_precipitation; // where the camera is: 0 dry, 1 rain, 2 snow
 uniform float viewWidth;
@@ -337,7 +338,7 @@ vec3 lightRadiance() {
     if (!hasSkylight) return vec3(0.0);
     if (inEnd) return vec3(0.40, 0.41, 0.64);
     float s = sunDir().y;
-    vec3 day = mix(vec3(2.5, 1.05, 0.32), vec3(2.9, 2.38, 1.80), smoothstep(0.0, 0.42, s));
+    vec3 day = mix(vec3(2.5, 1.05, 0.32), mix(vec3(2.9, 2.38, 1.80), vec3(1.95, 1.86, 1.80), cold), smoothstep(0.0, 0.42, s));
     vec3 c = s > 0.0 ? day : vec3(0.300, 0.355, 0.490) * mix(0.45, 1.0, moonFull());
     c = mix(c, vec3(0.88, 1.00, 1.20) * lum(c), skyRain * 0.9);
     return c * smoothstep(0.0, 0.1, abs(s)) * (1.0 - 0.9 * skyRain) * (s > 0.0 ? SUN_LIGHT : MOON_LIGHT);
@@ -348,8 +349,8 @@ vec3 skyRadiance(vec3 d) {
     if (inEnd) return mix(vec3(0.004, 0.009, 0.030), vec3(0.010, 0.028, 0.078), exp(-3.2 * abs(d.y)));
     vec3 sun = sunDir();
     float day = smoothstep(-0.12, 0.25, sun.y);
-    vec3 zenith = mix(vec3(0.002, 0.006, 0.028), vec3(0.070, 0.19, 0.66), day);
-    vec3 horizon = mix(vec3(0.009, 0.015, 0.046), vec3(0.47, 0.67, 1.06), day);
+    vec3 zenith = mix(vec3(0.002, 0.006, 0.028), mix(vec3(0.070, 0.19, 0.66), vec3(0.250, 0.320, 0.425), cold), day);
+    vec3 horizon = mix(vec3(0.009, 0.015, 0.046), mix(vec3(0.47, 0.67, 1.06), vec3(0.66, 0.73, 0.80), cold), day);
     vec3 c = mix(horizon, zenith, 1.0 - exp(-5.5 * max(d.y, 0.0)));
     // Sunset: violet blue overhead, pink below it, orange along the horizon and gold around the sun
     float dusk = smoothstep(0.34, 0.13, sun.y) * smoothstep(-0.26, -0.06, sun.y);
@@ -393,7 +394,7 @@ vec4 netherAir(vec3 dir, float dist) {
 float falling() { return rainStrength * smoothstep(0.40, 0.80, skyRain); }
 
 // The air itself turns distant things pale and blue, and hides where the world ends. Not from inside a cave, there it would glow
-float airAmount(float dist) { dist = max(dist - indoors, 0.0); return isEyeInWater == 0 ? 1.0 - exp(-0.38 * AIR_HAZE * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0) * dist * dist / (far * far)) : 0.0; }
+float airAmount(float dist) { dist = max(dist - indoors, 0.0); return isEyeInWater == 0 ? 1.0 - exp(-0.38 * (1.0 + 3.0 * cold) * AIR_HAZE * smoothstep(0.2, 0.8, float(eyeBrightnessSmooth.y) / 240.0) * dist * dist / (far * far)) : 0.0; }
 float edgeAmount(float dist) { return smoothstep(0.74, 1.0, dist / far); }
 float fogAmount(float dist) { return 1.0 - (1.0 - airAmount(dist)) * (1.0 - edgeAmount(dist)); }
 // A low sun lights up the haze in front of it
