@@ -230,7 +230,7 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
             float solid = texelFetch(depthtex1, q, 0).r;
             if (solid < 1.0 && all(lessThan(abs(playerPos(q, solid)), vec3(VOL) * 0.45))) continue;
         }
-        if (isGlass(there) && !(rays && isPaint(there))) {
+        if (isGlass(there) && !isPaint(there)) {
             vec3 c = min(texelFetch(colortex0, q, 0).rgb, vec3(20.0)) * more;
             sum += vec4(c, 1.0);
             if (lum(c) > lum(most)) {
@@ -243,7 +243,7 @@ vec3 throughGlass(ivec2 px, vec3 pos, vec3 n, float dist, vec3 dye) {
     if (rays) sum.rgb += second - most; // one spark in the raw light would be smeared into a flickering blob
     vec3 seen = sum.a > 0.0 ? sum.rgb / sum.a : past ? skyView(on, 0.0) * more : texelFetch(colortex0, px, 0).rgb;
     if (found.a > 0.0) seen = clamp(seen, found.rgb * 0.8, found.rgb * 1.25); // DLSS cannot smooth what is behind glass. The light in the picture comes from single rays there, that of the ray through the glass from several and from what is remembered
-    if (rays && isPaint(texelFetch(colortex2, px, 0))) seen = mix(seen, texelFetch(colortex0, px, 0).rgb, 0.3); // the frame and the streaks stay where they are, but faint
+    if (isPaint(texelFetch(colortex2, px, 0))) seen = mix(seen, texelFetch(colortex0, px, 0).rgb, 0.3); // the frame and the streaks stay where they are, but faint
     float strong = 1.0 - min(dye.r, min(dye.g, dye.b)) / max(max(dye.r, max(dye.g, dye.b)), 1e-3); // orange times a blue sky is grey, but such glass should show its colour
     seen = mix(seen, vec3(lum(seen)) * 2.3, 0.5 * strong);
     return seen * mix(vec3(1.0), dye, 0.9) * exp(-0.46 / max(abs(dot(side, pos)) / dist, 0.35)); // more glass to pass at an angle

@@ -364,7 +364,7 @@ void main() {
     vec3 r = mirrorDir(v, n, a), fill;
     float way;
     vec4 seen = mirrorOnScreen(pos + n * 0.02, r, way), sky = beyond(r, pos, skyVis, a, fromBelow);
-    float inside = fromBelow ? 0.0 : closedIn;
+    float inside = fromBelow ? 0.0 : max(closedIn, smoothstep(0.0, -0.08, r.y)); // there is no sky below
     if (hasSkylight && !fromBelow && !isWater(material)) for (int i = 0; i < 8 && inside < 1.0; i++) { // the way goes on under a roof, so it ends in the room
         vec3 q = pos + cameraPosition + r * (1.0 + float(i * i) * 0.6);
         if (q.y + 0.5 < float(landHeight(landAt(ivec2(floor(q.xz)))))) inside = 1.0;

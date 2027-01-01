@@ -363,8 +363,9 @@ void main() {
     c = max(c, vec3(0.0));
     c = (c + sunGlare(uv)) * cornerShade(uv);
     c *= pow(localExposure(c, p, texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r >= 1.0), ADAPT) * EXPOSURE * 0.62 * exp2(glare * ADAPT);
-    // At night the same goes for lamps in the open, under a roof on posts for example
-    float room = closedIn * (1.0 - inWater), lamps = !hasSkylight ? 1.0 - inWater : max(closedIn, smoothstep(0.05, -0.08, sunDir().y) * smoothstep(1.0, 2.0, eyes.r / max(eyes.b, 1e-4))) * (1.0 - inWater);
+    // At night the same goes for lamps in the open, under a roof on posts for example, and by day right between lamps that outshine it, under a roof of glass
+    float byDay = smoothstep(0.0, 0.15, sunDir().y) * smoothstep(50.0, 110.0, float(eyeBrightnessSmooth.x)) * smoothstep(1.4, 2.4, eyes.r / max(eyes.g, 1e-4));
+    float room = closedIn * (1.0 - inWater), lamps = !hasSkylight ? 1.0 - inWater : max(closedIn, max(smoothstep(0.05, -0.08, sunDir().y) * smoothstep(1.0, 2.0, eyes.r / max(eyes.b, 1e-4)), 0.55 * byDay)) * (1.0 - inWater);
     if (isEyeInWater < 2 && lamps > 0.0 && eyes.a > 0.0) {
         float used = min(0.20 / eyes.a, 8.0);
         if (used < 0.4) used = 0.4 * pow(used / 0.4, 0.6); // a white room full of lamps stays bright, but must not dazzle
@@ -377,7 +378,7 @@ void main() {
             red *= 1.0 - netherAir(rayDir(uv), depth >= 1.0 ? 1e9 : length(viewFromDepth(uv, depth))).a;
         }
         c *= mix(vec3(1.0), tint, lamps * red * (1.0 - smoothstep(0.25, 1.0, lum(c)) * (1.0 - max(warm, eyes.r < eyes.b ? smoothstep(0.1, 0.35, 1.0 - c.r / max(max(c.g, c.b), 1e-4)) : 0.0)))); // what is nearly white already would turn blue
-        c = mix(c, vec3(lum(c)), (hasSkylight ? 0.14 : 0.48 * red) * warm * lamps) / (1.0 + 1.8 * lum(c) * warm * lamps); // wood beside a torch is the brightest and the most orange thing there is
+        c = mix(c, vec3(lum(c)), (hasSkylight ? 0.14 + 0.36 * byDay : 0.48 * red) * warm * lamps) / (1.0 + 1.8 * lum(c) * warm * lamps); // wood beside a torch is the brightest and the most orange thing there is
     }
     float most = max(c.r, max(c.g, c.b));
     c = mix(film(c), c / max(most, 1e-4) * film(vec3(most)), texelFetch(depthtex0, ivec2(gl_FragCoord.xy), 0).r < 1.0 ? 0.5 * smoothstep(1.0, 3.0, most) : 0.0); // each channel for itself turns every bright colour white, which only the sun should be
